@@ -123,7 +123,13 @@ final class AddressInterpreterTests: XCTestCase {
         XCTAssertEqual(registry.apps.filter(\.footer).map(\.id), ["fabric"])
         XCTAssertEqual(registry.signIn?.label, "Sign In")
         let raw = try JSONSerialization.jsonObject(with: bundled) as! [String: Any]
-        XCTAssertNil(try CumulusConfigReader.read(raw))
+        // The shipped registry turns on the full Cumulus://ID sign-in (PKCE, public client "veil").
+        let cid = try XCTUnwrap(try CumulusConfigReader.read(raw))
+        XCTAssertEqual(cid.issuerString, "https://id.cumuluscloud.app/realms/cumulus")
+        XCTAssertEqual(cid.authorizeURL.absoluteString, "https://id.cumuluscloud.app/realms/cumulus/protocol/openid-connect/auth")
+        XCTAssertEqual(cid.tokenURL.absoluteString, "https://id.cumuluscloud.app/realms/cumulus/protocol/openid-connect/token")
+        XCTAssertEqual(cid.clientID, "veil")
+        XCTAssertEqual(cid.redirectURI.absoluteString, "https://infinitumveil.app/cid/callback")
     }
 
     func testStartPageCopyAndColorsMatchTheBrowser() throws {
