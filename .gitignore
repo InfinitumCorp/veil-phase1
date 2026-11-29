@@ -6,5 +6,9 @@ __pycache__/
 fingerprint-report.json
 veil-chrome/src/generated/
 work/
+apps/apple/DerivedData/
+apps/apple/VeilLogic/.build/
+xcuserdata/
+*.xcuserstate
 # v2fly geoip.dat and geosite.dat, fetched and hash-checked. Never commit the binaries.
 veil-browser/data/geo/cache/
