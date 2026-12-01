@@ -34,6 +34,8 @@ const LEAK_SAFE = {
   "network.proxy.no_proxies_on": "",
   "network.trr.mode": 5,
   "network.dns.disablePrefetch": true,
+  "network.dns.disabled": true,
+  "network.http.http3.enable": false,
   "media.peerconnection.enabled": false,
   "media.navigator.enabled": false,
 };
@@ -320,6 +322,8 @@ test("leak rules refuse WebRTC, direct fallback, and DNS prefetch before any dia
   assert.equal(problems[0].pref, "media.peerconnection.enabled");
   assert.ok(leakProblems(name => ({ ...LEAK_SAFE, "network.proxy.failover_direct": true }[name])).length);
   assert.ok(leakProblems(name => ({ ...LEAK_SAFE, "network.proxy.socks_remote_dns": false }[name])).length);
+  assert.ok(leakProblems(name => ({ ...LEAK_SAFE, "network.dns.disabled": false }[name])).length);
+  assert.ok(leakProblems(name => ({ ...LEAK_SAFE, "network.http.http3.enable": true }[name])).length);
 });
 
 test("HTTP CONNECT routes through the mock node and does not dial or resolve the destination", async () => {

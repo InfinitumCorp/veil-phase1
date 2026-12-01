@@ -16,11 +16,11 @@ VEIL-Reason: VEIL VPN must be optional, Tor must stay in front of every site, an
 ---
  browser/app/profile/000-tor-browser.js        |   4 +
  browser/components/veil/VeilBrowser.sys.mjs   |   4 +
- browser/components/veil/VeilVpn.sys.mjs       | 662 ++++++++++++++++++
+ browser/components/veil/VeilVpn.sys.mjs       | 664 ++++++++++++++++++
  browser/components/veil/VeilVpnBlake3.sys.mjs | 153 ++++
  browser/components/veil/VeilVpnTunnel.sys.mjs | 451 ++++++++++++
  browser/components/veil/moz.build             |   3 +
- 6 files changed, 1277 insertions(+)
+ 6 files changed, 1279 insertions(+)
  create mode 100644 browser/components/veil/VeilVpn.sys.mjs
  create mode 100644 browser/components/veil/VeilVpnBlake3.sys.mjs
  create mode 100644 browser/components/veil/VeilVpnTunnel.sys.mjs
@@ -77,10 +77,10 @@ index 355695a166b12450f12776cdc2e41107f8053294..f1ce3ff910995cbd324c467a2c56848c
  };
 diff --git a/browser/components/veil/VeilVpn.sys.mjs b/browser/components/veil/VeilVpn.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..93fae54f5768cfba9bfc9c1594784348d769e312
+index 0000000000000000000000000000000000000000..c3c0ad8dbddf47002b72e7835c3e5e92a33dd779
 --- /dev/null
 +++ b/browser/components/veil/VeilVpn.sys.mjs
-@@ -0,0 +1,662 @@
+@@ -0,0 +1,664 @@
 +/* Optional VEIL VPN in front of Tor. Off unless veil.vpn.enabled is exactly
 + * true. While it is off this module does not open a socket, fetch a directory,
 + * or change Tor. While it is on, Tor's own upstream proxy is the loopback
@@ -131,6 +131,8 @@ index 0000000000000000000000000000000000000000..93fae54f5768cfba9bfc9c1594784348
 +  ["network.proxy.http", v => v === undefined || v === "", "no HTTP proxy may bypass Tor"],
 +  ["network.proxy.ssl", v => v === undefined || v === "", "no HTTPS proxy may bypass Tor"],
 +  ["network.trr.mode", v => v === undefined || v === 0 || v === 5, "DNS over HTTPS must stay off"],
++  ["network.dns.disabled", v => v === true || v === undefined, "the browser must not resolve names itself"],
++  ["network.http.http3.enable", v => v === false || v === undefined, "HTTP/3 (UDP) must stay off"],
 +  ["network.dns.disablePrefetch", v => v === true, "DNS prefetch must stay off"],
 +  ["media.peerconnection.enabled", v => v === false, "WebRTC must stay off"],
 +  ["media.navigator.enabled", v => v === false, "media devices must stay off"],

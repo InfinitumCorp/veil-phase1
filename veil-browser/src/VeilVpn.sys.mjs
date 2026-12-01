@@ -48,6 +48,8 @@ export const LEAK_RULES = Object.freeze([
   ["network.proxy.http", v => v === undefined || v === "", "no HTTP proxy may bypass Tor"],
   ["network.proxy.ssl", v => v === undefined || v === "", "no HTTPS proxy may bypass Tor"],
   ["network.trr.mode", v => v === undefined || v === 0 || v === 5, "DNS over HTTPS must stay off"],
+  ["network.dns.disabled", v => v === true || v === undefined, "the browser must not resolve names itself"],
+  ["network.http.http3.enable", v => v === false || v === undefined, "HTTP/3 (UDP) must stay off"],
   ["network.dns.disablePrefetch", v => v === true, "DNS prefetch must stay off"],
   ["media.peerconnection.enabled", v => v === false, "WebRTC must stay off"],
   ["media.navigator.enabled", v => v === false, "media devices must stay off"],
