@@ -13,7 +13,9 @@ const XUL_NS = "http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul";
 
 export function createSidePanel(win, { onClose, onOpenInTab, onResize }) {
   const doc = win.document;
-  const container = doc.getElementById("browser");          // hbox: sidebar | appcontent
+  // ESR 153: hbox#browser holds the sidebar, #tabbrowser-tabbox and the
+  // (collapsed) AI window box; the panel goes last, right of the page area.
+  const container = doc.getElementById("browser");
   const make = (tag, attrs = {}) => {
     const el = doc.createElementNS(XUL_NS, tag);
     for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);

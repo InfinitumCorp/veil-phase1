@@ -57,20 +57,21 @@ Instead, fetch only the files the patches touch, by the git blob ids the
 patches already name, and import them; both steps reject any file whose hash
 doesn't match:
 
-    python3 veil-browser/tools/fetch_upstream_subset.py work/subset.tar
-    python3 veil-browser/tools/import_upstream_subset.py work/subset.tar work/subset
- Point `VEIL_UPSTREAM_SUBSET` at the result and
-`VEIL_UPSTREAM_TBB` at a tor-browser-build clone with tag `tbb-16.0-build1`.
+    make upstream-subset      # work/subset.tar, then work/subset
+
+Point `VEIL_UPSTREAM_SUBSET` at `work/subset` and `VEIL_UPSTREAM_TBB` at a
+tor-browser-build clone with tag `tbb-16.0-build1`, then `make patches`.
 
 ## Checked against upstream (2 December 2026)
 
-- `browser/components/urlbar/metrics.yaml` names providers only inside the
-  `provider` field's description text; no schema or test enforces the list
-  (it already omits several providers), so `VeilUrlbarProvider` needs no entry.
-- `abouttor/HomepageOverride.sys.mjs` does not mention `about:tor`; it only
-  sets `browser.startup.homepage` from `TOR_DEFAULT_HOMEPAGE` when the user
-  has not set one, which still works with `about:veil-home` as the default.
-
+- The pending series was recut against the verified subset. 0002-0008 and
+  `series` are byte-for-byte the cutter's output (that recut fixed a
+  malformed hunk header in 0007 and a placeholder blob id in 0003), and the
+  whole series applies with `git am`. 0001 was replayed from the committed
+  patch because `rsvg-convert` was not on that host; a Linux build host
+  regenerates it with `make patches`.
+- `veil-build/patches/pending` matches a fresh `cut_build_patches.py` cut
+  of tor-browser-build `tbb-16.0-build1`.
 - A grep of upstream `browser/` and `toolkit/` for `about:tor` found six
   places that treat it as the start page or send users to it; 0002 now
   handles each for `about:veil-home`. The rest are Tor's own about:tor
@@ -79,16 +80,18 @@ doesn't match:
 - Tor Browser sets `network.dns.disabled=true` and
   `network.http.http3.enable=false` to prevent proxy bypasses; the
   anonymity guard (0003) now fails closed if either is changed.
+- `browser/components/urlbar/metrics.yaml` names providers only inside the
+  `provider` field's description text; no schema or test enforces the list,
+  so `VeilUrlbarProvider` needs no entry.
+- `abouttor/HomepageOverride.sys.mjs` does not mention `about:tor`; it only
+  sets `browser.startup.homepage` from `TOR_DEFAULT_HOMEPAGE` when the user
+  has not set one, which still works with `about:veil-home` as the default.
+- The side panel attaches to `hbox#browser`, which ESR 153 still has
+  (`browser-box.inc.xhtml`: sidebar container and box, `#tabbrowser-tabbox`,
+  the collapsed AI window box); VEIL's splitter and panel go last, to the
+  right of the page area.
 
-## Still to check on a full build
+## Still to check on a running build
 
-- The pending series was recut on 2 December 2026 against the verified
-  subset (see above). 0002-0008 and `series` are byte-for-byte the cutter's
-  output; that recut fixed a malformed hunk header in 0007 and a placeholder
-  blob id in 0003, and the whole series applies with `git am`. 0001 was
-  replayed from the committed patch because `rsvg-convert` was not on that
-  host; a Linux build host regenerates it with `make patches`.
-- `veil-build/patches/pending` matches a fresh `cut_build_patches.py` cut
-  of tor-browser-build `tbb-16.0-build1`.
-
-- The side panel's XUL layout next to Firefox's own sidebar in ESR 153.
+- How the panel looks next to Firefox's sidebar when that is moved to the
+  right (`sidebar.position_start=false`).

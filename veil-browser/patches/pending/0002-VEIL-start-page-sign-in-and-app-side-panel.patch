@@ -45,7 +45,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/VeilAppPanel.sys.mjs  | 120 +++++++
  browser/components/veil/VeilBrowser.sys.mjs   | 118 +++++++
  browser/components/veil/VeilCumulusID.sys.mjs | 214 ++++++++++++
- browser/components/veil/VeilSidePanel.sys.mjs |  62 ++++
+ browser/components/veil/VeilSidePanel.sys.mjs |  64 ++++
  browser/components/veil/VeilSignIn.sys.mjs    | 101 ++++++
  .../veil/content/generated/.gitignore         |   3 +
  .../components/veil/content/home/home.html    |  60 ++++
@@ -60,7 +60,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/jar.mn                |  16 +
  browser/components/veil/moz.build             |  18 +
  .../modules/RemotePageAccessManager.sys.mjs   |  16 +
- 35 files changed, 1696 insertions(+), 7 deletions(-)
+ 35 files changed, 1698 insertions(+), 7 deletions(-)
  create mode 100644 browser/components/veil/AboutVeilHomeChild.sys.mjs
  create mode 100644 browser/components/veil/AboutVeilHomeParent.sys.mjs
  create mode 100644 browser/components/veil/VeilAppPanel.sys.mjs
@@ -904,10 +904,10 @@ index 0000000000000000000000000000000000000000..fb2c7887f652eba45d4a04c5f0fa0f84
 +}
 diff --git a/browser/components/veil/VeilSidePanel.sys.mjs b/browser/components/veil/VeilSidePanel.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..6d7b6e6db6afb5e8b23ce05362d1e3184b64ef87
+index 0000000000000000000000000000000000000000..6db8aa067141ca9a28387050a1d8eb1ef7783cfa
 --- /dev/null
 +++ b/browser/components/veil/VeilSidePanel.sys.mjs
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,64 @@
 +/* VEIL side panel: a docked web view for /CNDCTR/ and SCALVS.ai (patch 0002).
 + *
 + * Builds, per browser window, a resizable panel to the right of the page
@@ -923,7 +923,9 @@ index 0000000000000000000000000000000000000000..6d7b6e6db6afb5e8b23ce05362d1e318
 +
 +export function createSidePanel(win, { onClose, onOpenInTab, onResize }) {
 +  const doc = win.document;
-+  const container = doc.getElementById("browser");          // hbox: sidebar | appcontent
++  // ESR 153: hbox#browser holds the sidebar, #tabbrowser-tabbox and the
++  // (collapsed) AI window box; the panel goes last, right of the page area.
++  const container = doc.getElementById("browser");
 +  const make = (tag, attrs = {}) => {
 +    const el = doc.createElementNS(XUL_NS, tag);
 +    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
