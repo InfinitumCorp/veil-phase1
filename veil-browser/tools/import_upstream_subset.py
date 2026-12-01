@@ -70,6 +70,8 @@ def import_subset(tar_path: Path, work: Path) -> str:
     git = ["git", "-C", str(work), "-c", "user.name=Upstream subset", "-c", "user.email=upstream@invalid",
            "-c", "commit.gpgSign=false"]
     subprocess.run(["git", "init", "-q", "-b", "upstream", str(work)], check=True)
+    # Keep upstream bytes as they are, whatever the host's core.autocrlf says.
+    subprocess.run(git + ["config", "core.autocrlf", "false"], check=True)
     subprocess.run(git + ["add", "-A"], check=True)
     msg = (f"upstream subset of {manifest['tag']} ({manifest['commit']})\n\n"
            f"{len(manifest['files'])} files from {manifest['repo']}, each checked against its git blob id.")

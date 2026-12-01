@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Infinitum Corporation <info@theinfinitumcorporation.com>
 Date: Fri, 6 Nov 2026 00:00:00 +0000
-Subject: [PATCH 4/5] Remove the way to run with Tor turned off
+Subject: [PATCH 4/7] Remove the way to run with Tor turned off
 
 Tor Browser can be started with TOR_PROVIDER=none, which builds the
 browser with no Tor provider at all. VEIL has one always-anonymous

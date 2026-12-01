@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Infinitum Corporation <info@theinfinitumcorporation.com>
 Date: Fri, 6 Nov 2026 00:00:00 +0000
-Subject: [PATCH 2/5] VEIL start page, sign-in and app side panel
+Subject: [PATCH 2/7] VEIL start page, sign-in and app side panel
 
 Add browser/components/veil: VEIL's start page (about:veil-home), the
 Cumulus://ID sign-in flow, and the side panel for VEIL's apps.

@@ -87,6 +87,7 @@ def cut(tree: Path, out: Path) -> list[Path]:
     t = Tree(tree)
     if t.git("status", "--porcelain").strip():
         raise SystemExit(f"{tree} has uncommitted changes")
+    t.lf_checkout()
     base = t.git("rev-parse", "HEAD").strip()
     for _, fn in SERIES:
         fn(t)

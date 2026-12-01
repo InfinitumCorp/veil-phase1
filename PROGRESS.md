@@ -8,7 +8,7 @@ Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and 
 
 | Check | Result on DESKTOP-TUMOL3M (Windows 10, Python 3.14, Node 26) |
 | --- | --- |
-| `pytest veil-qa/tests` | 107 passed, 3 skipped (the three `test_bootstrap_e2e` tests need `VEIL_UPSTREAM_SUBSET` / `VEIL_UPSTREAM_TBB`) |
+| `pytest veil-qa/tests` | 111 passed, 3 skipped (the three `test_bootstrap_e2e` tests need `VEIL_UPSTREAM_SUBSET` / `VEIL_UPSTREAM_TBB`) |
 | Patch lint, reviewed series (`veil_patches.py lint veil-browser/patches`) | passes (0 reviewed patches yet) |
 | Patch lint, pending series (`--pending`) | 7 patches (0001–0004, 0006–0008), all awaiting review |
 | `bash -n` on `bootstrap.sh`, `build.sh` | passes |
@@ -50,12 +50,22 @@ python -m pytest -q veil-qa/tests
      no chrome UI, no default pref.
 5. **CI**: `ci.yml` cancels superseded runs and pins Node 22 (README minimum).
 
+6. **Real recut of the pending series against upstream.** New
+   `veil-browser/tools/fetch_upstream_subset.py` downloads the 43 upstream
+   files the patches touch by their blob ids (GitLab API, no Firefox clone)
+   and verifies each. Cutting on that subset fixed 0007 (its hunk header
+   pointed at line 1 of `000-tor-browser.js` instead of line 60) and 0003
+   (placeholder blob id); 0001-0008 now apply cleanly with `git am`.
+   `cut_patches.py`/`cut_build_patches.py` re-check the tree out with LF and
+   `import_upstream_subset.py` turns off autocrlf, so a Windows host cuts the
+   same bytes. The tor-browser-build series matches a fresh cut.
+
 ### Still open (needs something this host does not have)
 
-- **Full recut of `patches/pending`** against the tor-browser tree
-  (`make patches` with `VEIL_UPSTREAM_SUBSET`/`VEIL_UPSTREAM_TBB`). 0007 and
-  0008 were cut without it; a full recut sets the `[PATCH n/7]` subjects and
-  makes `test_committed_patches_match_a_fresh_cut` pass.
+- **0001 regeneration** needs `rsvg-convert` (Linux build host, `make patches`);
+  it was replayed from the committed patch, subject renumbered to 1/7.
+- **`test_bootstrap_e2e.py`** needs a Linux host (rsvg-convert, POSIX
+  `bootstrap.sh`); set `VEIL_UPSTREAM_SUBSET` and `VEIL_UPSTREAM_TBB` there.
 - **0005 [update]**: VEIL's MAR certificates replace Tor's. Needs the key
   ceremony; no certificate is invented here.
 - **Reviews**: every pending patch needs its `Reviewed-by:` trailers

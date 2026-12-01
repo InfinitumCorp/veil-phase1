@@ -52,22 +52,26 @@ and MAR channel IDs; without it, the build would produce stock Tor Browser.
 
 ## Getting the upstream trees
 
-The full tor-browser clone needs gitlab.torproject.org. Without it, fetch only the
-files the patches touch, by git blob id, and import them with
-`veil-browser/tools/import_upstream_subset.py`, which rejects any file whose
-hash doesn't match. Point `VEIL_UPSTREAM_SUBSET` at the result and
+The full tor-browser clone needs gitlab.torproject.org and a lot of disk.
+Instead, fetch only the files the patches touch, by the git blob ids the
+patches already name, and import them; both steps reject any file whose hash
+doesn't match:
+
+    python3 veil-browser/tools/fetch_upstream_subset.py work/subset.tar
+    python3 veil-browser/tools/import_upstream_subset.py work/subset.tar work/subset
+ Point `VEIL_UPSTREAM_SUBSET` at the result and
 `VEIL_UPSTREAM_TBB` at a tor-browser-build clone with tag `tbb-16.0-build1`.
 
 ## Still to check on a full build
 
-- Recut `patches/pending` with `cut_patches.py` once the upstream tree is
-  available. 0007 matches that cutter's edit (modules, `veil.vpn.enabled`
-  defaulting to false, no chrome), but its patch bytes were formatted
-  without the upstream checkout, so `test_committed_patches_match_a_fresh_cut`
-  will ask for a recut. 0008 was cut by `cut_patches.p0008_geodata` on a tree
-  holding only `browser/components/veil` rebuilt from 0001-0007 (it touches no
-  upstream file), so its bytes match a full cut except the `[PATCH n/m]`
-  subject numbering, which the next full recut sets.
+- The pending series was recut on 2 December 2026 against the verified
+  subset (see above). 0002-0008 and `series` are byte-for-byte the cutter's
+  output; that recut fixed a malformed hunk header in 0007 and a placeholder
+  blob id in 0003, and the whole series applies with `git am`. 0001 was
+  replayed from the committed patch because `rsvg-convert` was not on that
+  host; a Linux build host regenerates it with `make patches`.
+- `veil-build/patches/pending` matches a fresh `cut_build_patches.py` cut
+  of tor-browser-build `tbb-16.0-build1`.
 
 - `browser/components/urlbar/metrics.yaml` lists provider names for telemetry
   (Tor Browser disables telemetry, but a test may compare the lists).

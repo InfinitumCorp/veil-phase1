@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Infinitum Corporation <info@theinfinitumcorporation.com>
 Date: Fri, 6 Nov 2026 00:00:00 +0000
-Subject: [PATCH 3/5] Anonymity guard: go offline if Tor could be bypassed
+Subject: [PATCH 3/7] Anonymity guard: go offline if Tor could be bypassed
 
 Install VeilAnonymityGuard and start it first in _beforeUIStartup (and
 again, idempotently, from VeilBrowser.init). At startup and on every
@@ -40,7 +40,7 @@ index 13112da9038f621cdbbefa7ce5fa50a5e3b7ce81..7c65e5b0ab013f24057ea95c758e3021
      try {
 diff --git a/browser/components/veil/VeilAnonymityGuard.sys.mjs b/browser/components/veil/VeilAnonymityGuard.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..0000000000000000000000000000000000000000
+index 0000000000000000000000000000000000000000..52d84106caa5c8e77dbef59cfda1651e7f035829
 --- /dev/null
 +++ b/browser/components/veil/VeilAnonymityGuard.sys.mjs
 @@ -0,0 +1,207 @@

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Infinitum Corporation <info@theinfinitumcorporation.com>
-Date: Tue, 10 Nov 2026 00:00:00 +0000
-Subject: [PATCH] Optional VEIL VPN in front of Tor, off by default
+Date: Fri, 6 Nov 2026 00:00:00 +0000
+Subject: [PATCH 6/7] Optional VEIL VPN in front of Tor, off by default
 
 Add VeilVpn and keep it idle unless veil.vpn.enabled is exactly true.
 When that preference is on, Tor's upstream proxy becomes a loopback
@@ -26,10 +26,10 @@ VEIL-Reason: VEIL VPN must be optional, Tor must stay in front of every site, an
  create mode 100644 browser/components/veil/VeilVpnTunnel.sys.mjs
 
 diff --git a/browser/app/profile/000-tor-browser.js b/browser/app/profile/000-tor-browser.js
-index 1f3b19195a2c3ad936450814423079efa55a7432..62041ef8185ac9f4e9dc74a79a24b855df8d47e0 100644
+index 9a91f8c88b33e9e75c1c22b679f96c578a0cd742..24b398f22e3d35696384cfc5094c099a4a1db829 100644
 --- a/browser/app/profile/000-tor-browser.js
 +++ b/browser/app/profile/000-tor-browser.js
-@@ -1,5 +1,9 @@
+@@ -60,6 +60,10 @@ pref("extensions.torbutton.use_nontor_proxy", false);
  // Browser home page
  pref("browser.startup.homepage", "about:veil-home");
  
@@ -39,6 +39,7 @@ index 1f3b19195a2c3ad936450814423079efa55a7432..62041ef8185ac9f4e9dc74a79a24b855
 +
  // tor-browser#43864, tor-browser#40899: general browser support url.
  pref("browser.base-browser-support-url", "https://support.torproject.org/tor-browser");
+ // Point to our feedback url rather than Mozilla's
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
 index 355695a166b12450f12776cdc2e41107f8053294..f1ce3ff910995cbd324c467a2c56848c4162f9d7 100644
 --- a/browser/components/veil/VeilBrowser.sys.mjs

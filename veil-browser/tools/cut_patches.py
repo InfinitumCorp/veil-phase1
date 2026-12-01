@@ -76,6 +76,23 @@ class Tree:
         return subprocess.run(["git", "-C", str(self.path), "-c", "commit.gpgSign=false", *args],
                               capture_output=True, text=True, check=True, env=env, **kw).stdout
 
+    def lf_checkout(self) -> None:
+        """Check the clean tree out again with LF line endings.
+
+        A host with core.autocrlf=true (Git for Windows' default) checks
+        upstream files out with CRLF, so anchors would not match and edits
+        would be written back with CRLF. The tree must already be clean, so
+        rewriting its files loses nothing.
+        """
+        self.git("config", "core.autocrlf", "false")
+        self.git("config", "core.eol", "lf")
+        tracked = self.git("ls-files", "-z").split("\0")
+        for rel in filter(None, tracked):
+            f = self.p(rel)
+            if f.is_file() or f.is_symlink():
+                f.unlink()
+        self.git("checkout", "-q", "--", ".")
+
     def commit(self, tag: str, subject: str, body: str, reason: str) -> None:
         self.git("add", "-A")
         msg = f"{subject}\n\n{body.strip()}\n\nVEIL-Tag: {tag}\nVEIL-Reason: {reason}\n"
@@ -422,6 +439,7 @@ def cut(tree: Path, out: Path) -> list[Path]:
     t = Tree(tree)
     if t.git("status", "--porcelain").strip():
         raise SystemExit(f"{tree} has uncommitted changes")
+    t.lf_checkout()
     base = t.git("rev-parse", "HEAD").strip()
     # In a verified subset, the base commit names the upstream commit it holds.
     m = re.search(r"\(([0-9a-f]{40})\)", t.git("log", "-1", "--format=%s", base))
