@@ -95,11 +95,31 @@ def test_pending_series_passes_lint_except_reviews(root):
 def test_pending_series_is_the_planned_order(root):
     names = [l for l in (root / "veil-browser/patches/pending/series").read_text(encoding="utf-8").splitlines()
              if l and not l.startswith("#")]
-    assert [n[:4] for n in names] == ["0001", "0002", "0003", "0004", "0006", "0007"]
+    assert [n[:4] for n in names] == ["0001", "0002", "0003", "0004", "0006", "0007", "0008"]
     tags = [veil_patches.parse_patch(root / "veil-browser/patches/pending" / n, pending=True).tag for n in names]
-    assert tags == ["branding", "chrome", "network", "network", "chrome", "network"]
-    vpn = (root / "veil-browser/patches/pending" / names[-1]).read_text(encoding="utf-8")
+    assert tags == ["branding", "chrome", "network", "network", "chrome", "network", "chrome"]
+    vpn = (root / "veil-browser/patches/pending" / names[-2]).read_text(encoding="utf-8")
     assert 'pref("veil.vpn.enabled", false);' in vpn
     assert "VeilVpn.init()" in vpn
     for ui in (".xhtml", ".css", "home.html", "navigator-toolbox"):
         assert ui not in vpn, ui
+
+
+def test_geo_patch_wires_blocking_without_ui_or_prefs(root):
+    pending = root / "veil-browser/patches/pending"
+    geo = next(pending.glob("0008-*.patch")).read_text(encoding="utf-8")
+    for f in ("VeilGeoData.sys.mjs", "VeilGeoBlock.sys.mjs", "VeilGeoNavigation.sys.mjs", "content/geo/geo-lock.json"):
+        assert f"+++ b/browser/components/veil/{f}" in geo, f
+    assert "+    lazy.VeilGeoNavigation.init();" in geo
+    # Only VEIL's own component: no upstream file, no default pref, no chrome UI.
+    touched = {l[6:] for l in geo.splitlines() if l.startswith("+++ b/")}
+    assert all(t.startswith("browser/components/veil/") for t in touched), touched
+    assert not [t for t in touched if t.endswith((".xhtml", ".css", ".html", ".ftl"))], touched
+    assert "000-tor-browser.js" not in geo
+    # Earlier patches do not refer to the module they do not install.
+    for older in sorted(pending.glob("000[1-7]-*.patch")):
+        assert "VeilGeoNavigation" not in older.read_text(encoding="utf-8"), older.name
+    # The pinned hash in the patch is the committed lock's.
+    import json
+    lock = json.loads((root / "veil-browser/data/geo/geo-lock.json").read_text(encoding="utf-8"))
+    assert lock["datasets"][1]["sha256"] in geo

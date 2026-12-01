@@ -42,7 +42,8 @@ change would, it does not ship; raise it with the security engineer instead.
 | --- | --- | --- |
 | `VeilAnonymityGuard.sys.mjs` | 0003 | Checks Tor proxy settings at startup and on every change; goes offline if any would let traffic bypass Tor. Also goes offline when `veil.vpn.blocked` is true |
 | `VeilVpn.sys.mjs` | 0007 | Optional VEIL VPN in front of Tor. Off unless `veil.vpn.enabled` is true. No browser chrome |
-| `VeilGeoData.sys.mjs` | 0008 (next cut) | Local geo lists. Extra ad and tracker blocking stays off until the user turns it on. It does not resolve names or choose a route |
+| `VeilGeoData.sys.mjs` | 0008 | Local geo lists. Extra ad and tracker blocking stays off until the user turns it on. It does not resolve names or choose a route |
+| `VeilGeoBlock.sys.mjs` | 0008 | Turns `veil.geosite.extraBlocking` into a decision: loads `geosite.dat` only when on, only if its SHA-256 matches `geo-lock.json`, and blocks only top-level http(s) navigations to ad and tracker hosts. Wired by `glue/VeilGeoNavigation.sys.mjs` |
 | `VeilSignIn.sys.mjs` | 0002 | Sign In: runs Cumulus://ID sign-in when configured, otherwise opens the Cumulus://ID page; tracks signed-in state for the start page |
 | `VeilCumulusID.sys.mjs` | 0002 | Sign-in with Cumulus://ID: OpenID Connect code flow with PKCE, over Tor; checks state, nonce, issuer, audience and expiry; tokens kept in memory only |
 | `VeilAppCommands.sys.mjs` | 0006 | Address-bar commands: `@scalvs …` or `@cndctr …` opens the app in the side panel with that request; never sent to the search engine or saved in history |
@@ -88,3 +89,18 @@ python3 tools/veil_patches.py lint patches/
 python3 tools/veil_patches.py new patches/ --tag chrome --subject "Add VEIL about:home"
 python3 tools/veil_patches.py apply patches/ ../work/tor-browser
 ```
+
+## Extra ad and tracker blocking (optional, off)
+
+Patch 0008. Set `veil.geosite.extraBlocking` to `true` in `about:config`,
+then put the pinned `geosite.dat` (from `tools/fetch_geo.py`, the
+`data/geo/cache/` copy) in a `veil-geo` folder inside the profile, or
+inside the browser's install directory. The browser checks the file's
+SHA-256 against `geo-lock.json` and, if it matches, cancels top-level
+navigations to hosts in `category-ads`, `category-ads-all` and
+`category-ads-and-telemetry` before they are sent.
+
+Subresources are not blocked, so sites see the same browser as stock Tor
+Browser. A missing or wrong-hash file blocks nothing. Status is announced
+on the `veil-geo-block-status` observer topic (`off`, `loading`, `on`,
+`unavailable: <reason>`).

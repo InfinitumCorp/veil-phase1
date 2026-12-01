@@ -161,7 +161,7 @@ def p0002_chrome(t: Tree) -> None:
     for m in P0002_MODULES:
         # VeilVpn is wired in patch 0007. Drop those lines here so this patch
         # does not refer to a module it does not install.
-        drop = ("VeilAnonymityGuard", "VeilVpn") if m == "VeilBrowser.sys.mjs" else ()
+        drop = ("VeilAnonymityGuard", "VeilVpn", "VeilGeoNavigation") if m == "VeilBrowser.sys.mjs" else ()
         t.write(f"{COMPONENT}/{m}", module_text(m, without=drop))
     copy_home(t)
     write_component(t, P0002_MODULES, HOME_CONTENT)
@@ -254,7 +254,7 @@ Cumulus://ID sign-in flow, and the side panel for VEIL's apps.
 def p0003_guard(t: Tree) -> None:
     modules = P0002_MODULES + ["VeilAnonymityGuard.sys.mjs"]
     t.write(f"{COMPONENT}/VeilAnonymityGuard.sys.mjs", module_text("VeilAnonymityGuard.sys.mjs"))
-    t.write(f"{COMPONENT}/VeilBrowser.sys.mjs", module_text("VeilBrowser.sys.mjs", without=("VeilVpn",)))
+    t.write(f"{COMPONENT}/VeilBrowser.sys.mjs", module_text("VeilBrowser.sys.mjs", without=("VeilVpn", "VeilGeoNavigation")))
     write_component(t, modules, HOME_CONTENT)
     t.insert_before("browser/components/BrowserGlue.sys.mjs",
                     "\n    // VEIL: registry, sign-in and side panels, before the first window.\n",
@@ -327,7 +327,7 @@ def p0007_vpn(t: Tree) -> None:
                                 "VeilUrlbarProvider.sys.mjs"] + VPN_MODULES)
     for name in VPN_MODULES:
         t.write(f"{COMPONENT}/{name}", module_text(name))
-    t.write(f"{COMPONENT}/VeilBrowser.sys.mjs", module_text("VeilBrowser.sys.mjs"))
+    t.write(f"{COMPONENT}/VeilBrowser.sys.mjs", module_text("VeilBrowser.sys.mjs", without=("VeilGeoNavigation",)))
     write_component(t, modules, {**HOME_CONTENT, **ICONS})
     t.insert_after("browser/app/profile/000-tor-browser.js",
                    'pref("browser.startup.homepage", "about:veil-home");\n',
@@ -374,21 +374,33 @@ provider API (async isActive, object-form UrlbarResult).""",
              "Run VEIL's apps from the address bar without leaking the request")
 
 
-def p0008_geodata(t: Tree) -> None:
-    t.write(f"{COMPONENT}/VeilGeoData.sys.mjs", module_text("VeilGeoData.sys.mjs"))
-    t.insert_before(f"{COMPONENT}/moz.build",
-                    '    "VeilSidePanel.sys.mjs",\n',
-                    '    "VeilGeoData.sys.mjs",\n')
-    t.commit("chrome", "Local geo lists for optional ad and tracker blocking", """
-Add VeilGeoData. It reads local geo list bytes and can block a hostname
-that is already in the address when the user turns on extra ad and
-tracker categories. The setting defaults off, and while it is off the
-lists are not consulted.
+GEO_MODULES = ["VeilGeoData.sys.mjs", "VeilGeoBlock.sys.mjs", "VeilGeoNavigation.sys.mjs"]
+GEO_LOCK = ROOT / "veil-browser" / "data" / "geo" / "geo-lock.json"
 
-The module does not resolve names and does not change the preferences
-the anonymity guard watches. It cannot add a route that leaves Tor.
-The dat files are not in this patch; fetch_geo.py checks their SHA-256
-and writes a gitignored cache.""",
+
+def p0008_geodata(t: Tree) -> None:
+    modules = (P0002_MODULES + ["VeilAnonymityGuard.sys.mjs", "VeilAppCommands.sys.mjs",
+                                "VeilUrlbarProvider.sys.mjs"] + VPN_MODULES + GEO_MODULES)
+    for name in GEO_MODULES:
+        t.write(f"{COMPONENT}/{name}", module_text(name))
+    t.write(f"{COMPONENT}/VeilBrowser.sys.mjs", module_text("VeilBrowser.sys.mjs"))
+    # The pin travels with the browser; the dat files do not.
+    t.write(f"{COMPONENT}/content/geo/geo-lock.json", GEO_LOCK.read_text(encoding="utf-8"))
+    write_component(t, modules, {**HOME_CONTENT, **ICONS, "geo/geo-lock.json": "content/geo/geo-lock.json"})
+    t.commit("chrome", "Local geo lists for optional ad and tracker blocking", """
+Add VeilGeoData, VeilGeoBlock and VeilGeoNavigation. With
+veil.geosite.extraBlocking set to true, the local geosite list is read
+from the profile's (or the browser's) veil-geo folder, checked against
+the SHA-256 pinned in geo-lock.json, and a top-level navigation to a host
+in an extra ad or tracker category is cancelled before it is sent. The
+setting is off unless the user turns it on, and while it is off the
+lists are not read. A missing or wrong-hash list blocks nothing.
+
+Subresources are never touched, so pages look the same to websites as
+in stock Tor Browser. The modules do not resolve names and do not change
+the preferences the anonymity guard watches. They cannot add a route
+that leaves Tor. The dat files are not in this patch; fetch_geo.py checks
+their SHA-256 and writes a gitignored cache.""",
              "Optional local ad blocking must not weaken Tor")
 
 

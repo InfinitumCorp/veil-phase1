@@ -71,3 +71,13 @@ def test_sign_in_redirect_is_cancelled_before_it_is_sent(root):
     assert '"http-on-modify-request"' in p
     assert "channel.cancel(Cr.NS_BINDING_ABORTED)" in p
     assert "VeilAnonymityGuard.init()" in p
+
+
+def test_geo_blocking_is_top_level_only_and_cancelled_before_send(root):
+    p = glue(root, "VeilGeoNavigation.sys.mjs")
+    assert '"http-on-modify-request"' in p
+    assert "Ci.nsIContentPolicy.TYPE_DOCUMENT" in p
+    assert "channel.cancel(Cr.NS_ERROR_BLOCKED_BY_POLICY)" in p
+    assert 'getBoolPref(lazy.PREF, false)' in p          # missing pref is off
+    assert "network.proxy" not in p and "setBoolPref" not in p and "setCharPref" not in p
+    assert "lazy.VeilGeoNavigation.init();" in glue(root, "VeilBrowser.sys.mjs")
