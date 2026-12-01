@@ -1,0 +1,90 @@
+name: VEIL patches on upstream
+
+# Applies VEIL's patch series to the real upstream sources and checks that
+# the committed patches are exactly what the cutters produce. Runs only when
+# something that feeds the patches changes (or by hand), because it downloads
+# upstream files: the tor-browser files the patches touch, by git blob id
+# from the GitLab API (no Firefox clone), and tor-browser-build at its tag.
+
+on:
+  push:
+    paths:
+      - "veil-browser/**"
+      - "veil-build/**"
+      - "veil-chrome/**"
+      - "veil-qa/tests/test_bootstrap_e2e.py"
+      - ".github/workflows/upstream.yml"
+  pull_request:
+    paths:
+      - "veil-browser/**"
+      - "veil-build/**"
+      - "veil-chrome/**"
+      - "veil-qa/tests/test_bootstrap_e2e.py"
+      - ".github/workflows/upstream.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bootstrap:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q librsvg2-bin
+          pip install pytest cryptography pillow
+
+      - name: Fetch the upstream tor-browser subset (checked by blob id)
+        run: |
+          mkdir -p "$RUNNER_TEMP/up"
+          python3 -I veil-browser/tools/fetch_upstream_subset.py "$RUNNER_TEMP/up/subset.tar"
+          python3 -I veil-browser/tools/import_upstream_subset.py "$RUNNER_TEMP/up/subset.tar" "$RUNNER_TEMP/up/subset"
+
+      - name: Fetch tor-browser-build and verify its tag
+        run: |
+          . veil-build/veil.conf
+          git clone -q --branch "$TOR_BROWSER_BUILD_TAG" "$TOR_BROWSER_BUILD_URL" "$RUNNER_TEMP/up/tbb"
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -m 700 "$GNUPGHOME"
+          gpg -q --import veil-build/keys/*.gpg
+          git -C "$RUNNER_TEMP/up/tbb" verify-tag "$TOR_BROWSER_BUILD_TAG"
+
+      - name: Bootstrap end to end, and committed patches match a fresh cut
+        env:
+          VEIL_UPSTREAM_SUBSET: ${{ runner.temp }}/up/subset
+          VEIL_UPSTREAM_TBB: ${{ runner.temp }}/up/tbb
+        run: python3 -m pytest -q -rs veil-qa/tests/test_bootstrap_e2e.py
+
+      # A Linux cut of both series, so a reviewer can take patch 0001 (whose
+      # icons need rsvg-convert) from a known host when it is stale.
+      - name: Cut both series on Linux
+        if: always()
+        run: |
+          set -e
+          for spec in "veil-browser/tools/cut_patches.py:$RUNNER_TEMP/up/subset:upstream:browser" \
+                      "veil-build/tools/cut_build_patches.py:$RUNNER_TEMP/up/tbb:tbb-16.0-build1:build"; do
+            IFS=: read -r script src base name <<<"$spec"
+            [ -d "$src" ] || continue
+            rm -rf "$RUNNER_TEMP/cut-$name"
+            git clone -q "$src" "$RUNNER_TEMP/cut-$name"
+            git -C "$RUNNER_TEMP/cut-$name" checkout -q -B cut "$base"
+            python3 -I "$script" "$RUNNER_TEMP/cut-$name" "$RUNNER_TEMP/patches/$name"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-cut-patches
+          path: ${{ runner.temp }}/patches
+          retention-days: 7
+          if-no-files-found: ignore
