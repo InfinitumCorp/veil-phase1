@@ -85,9 +85,9 @@ def main() -> None:
     ROOT.mkdir(parents=True, exist_ok=True)
     for size in (16, 32, 64, 128, 256, 512, 1024):
         draw(size, detailed=size >= 48).save(ROOT / f"icon_{size}.png", "PNG")
-    (ROOT / "Contents.json").write_text(CONTENTS, encoding="utf-8")
+    (ROOT / "Contents.json").write_text(CONTENTS, encoding="utf-8", newline="\n")
     (ROOT.parent / "Contents.json").write_text(
-        '{ "info" : { "author" : "xcode", "version" : 1 } }\n', encoding="utf-8"
+        '{ "info" : { "author" : "xcode", "version" : 1 } }\n', encoding="utf-8", newline="\n"
     )
 
 

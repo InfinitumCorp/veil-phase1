@@ -4,12 +4,11 @@ import sys
 
 import pytest
 
+from _platform import find_chrome
+
 
 def _browser():
-    for name in ("google-chrome", "chromium", "chromium-browser"):
-        if shutil.which(name):
-            return shutil.which(name)
-    return None
+    return find_chrome()
 
 
 @pytest.mark.skipif(_browser() is None, reason="no headless Chrome/Chromium available")

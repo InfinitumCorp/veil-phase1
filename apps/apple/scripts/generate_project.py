@@ -527,10 +527,10 @@ def main() -> None:
 
     project_dir = PROJ
     project_dir.mkdir(parents=True, exist_ok=True)
-    (project_dir / "project.pbxproj").write_text(pbx, encoding="utf-8")
+    (project_dir / "project.pbxproj").write_text(pbx, encoding="utf-8", newline="\n")
     scheme_dir = project_dir / "xcshareddata" / "xcschemes"
     scheme_dir.mkdir(parents=True, exist_ok=True)
-    (scheme_dir / "Veil.xcscheme").write_text(scheme(APP, TESTS, UITESTS), encoding="utf-8")
+    (scheme_dir / "Veil.xcscheme").write_text(scheme(APP, TESTS, UITESTS), encoding="utf-8", newline="\n")
     print(f"wrote {project_dir / 'project.pbxproj'}")
 
 

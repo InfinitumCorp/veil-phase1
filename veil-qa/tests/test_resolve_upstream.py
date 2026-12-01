@@ -2,27 +2,38 @@
 import os
 import shutil
 import subprocess
+import tempfile
 
 import pytest
 
 import resolve_upstream as ru
+from _platform import tool_path
 
 pytestmark = pytest.mark.skipif(shutil.which("gpg") is None or shutil.which("git") is None, reason="needs git and gpg")
 
 
 def sh(*cmd, cwd=None, env=None):
-    return subprocess.run(cmd, cwd=cwd, env=env, check=True, capture_output=True, text=True).stdout
+    r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise AssertionError(f"{cmd[0]} failed ({r.returncode}): {r.stderr.strip()}")
+    return r.stdout
 
 
 @pytest.fixture
-def signer(tmp_path):
-    home = tmp_path / "gnupg"
-    home.mkdir(mode=0o700)
-    env = {**os.environ, "GNUPGHOME": str(home)}
-    sh("gpg", "--batch", "--passphrase", "", "--quick-gen-key", "Upstream Test <up@example.test>", "ed25519", "sign", "never", env=env)
-    fpr = [l.split(":")[9] for l in sh("gpg", "--with-colons", "--list-secret-keys", env=env).splitlines()
-           if l.startswith("fpr:")][0]
-    return env, fpr
+def signer():
+    # A short home: gpg-agent's socket path must fit in sun_path (about 108
+    # bytes), which pytest's nested tmp_path can exceed.
+    home = tempfile.mkdtemp(prefix="vg")
+    os.chmod(home, 0o700)
+    env = {**os.environ, "GNUPGHOME": tool_path(home, "gpg")}
+    try:
+        sh("gpg", "--batch", "--passphrase", "", "--quick-gen-key", "Upstream Test <up@example.test>", "ed25519", "sign", "never", env=env)
+        fpr = [l.split(":")[9] for l in sh("gpg", "--with-colons", "--list-secret-keys", env=env).splitlines()
+               if l.startswith("fpr:")][0]
+        yield env, fpr
+    finally:
+        subprocess.run(["gpgconf", "--kill", "gpg-agent"], env=env, capture_output=True)
+        shutil.rmtree(home, ignore_errors=True)
 
 
 def make_repo(path, tags, env, signed=True, key=None):
@@ -44,7 +55,7 @@ def make_conf(tmp_path, build_url, browser_url):
         "TOR_BROWSER_VERSION=16.0\nTOR_BROWSER_ESR=153.6.0esr\n"
         f"TOR_BROWSER_BUILD_URL={build_url}\nTOR_BROWSER_URL={browser_url}\n"
         "TOR_BROWSER_BUILD_TAG=CHANGE-ME-run-resolve_upstream\nTOR_BROWSER_TAG=CHANGE-ME-run-resolve_upstream\n"
-        "UPSTREAM_SIGNER_FPRS=\n")
+        "UPSTREAM_SIGNER_FPRS=\n", encoding="utf-8", newline="\n")
     return conf
 
 
@@ -76,10 +87,10 @@ def test_resolves_tags_reports_signer_and_writes_only_trusted(tmp_path, signer, 
         assert "TOR_BROWSER_BUILD_TAG=tbb-16.0-build2" in out
         assert "TOR_BROWSER_TAG=tor-browser-153.6.0esr-16.0-1-build3" in out
         assert f"signer  {fpr}" in out
-        assert "CHANGE-ME" in conf.read_text()                      # report only
+        assert "CHANGE-ME" in conf.read_text(encoding="utf-8")                      # report only
 
         assert ru.main(["--conf", str(conf), "--write", "--trust", "0" * 40]) == 1   # signer not trusted
-        assert "CHANGE-ME" in conf.read_text()
+        assert "CHANGE-ME" in conf.read_text(encoding="utf-8")
 
         assert ru.main(["--conf", str(conf), "--write", "--trust", fpr]) == 0
         values = ru.read_conf(conf)
@@ -95,7 +106,7 @@ def test_refuses_to_write_unsigned_tags(tmp_path, signer):
     conf = make_conf(tmp_path, make_repo(tmp_path / "build.git", BUILD_TAGS, env, signed=False),
                      make_repo(tmp_path / "browser.git", BROWSER_TAGS, env, signed=False))
     assert ru.main(["--conf", str(conf), "--write"]) == 1
-    assert "CHANGE-ME" in conf.read_text()
+    assert "CHANGE-ME" in conf.read_text(encoding="utf-8")
 
 
 def test_missing_release_tag_is_an_error(tmp_path, signer):

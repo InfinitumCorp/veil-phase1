@@ -25,8 +25,8 @@ def env(tmp_path, root):
     art.mkdir()
     (art / "veil-1.1.0-linux-x86_64.tar.xz").write_bytes(b"browser bytes" * 100)
     (art / "veil-1.1.0-linux-x86_64.mar").write_bytes(b"mar bytes" * 50)
-    (art / "sha256sums.txt").write_text("ignored")
-    (tmp_path / "pin.lock").write_text(PIN)
+    (art / "sha256sums.txt").write_text("ignored", encoding="utf-8", newline="\n")
+    (tmp_path / "pin.lock").write_text(PIN, encoding="utf-8", newline="\n")
     return tmp_path, keys, art
 
 
@@ -128,4 +128,4 @@ def test_cli_round_trip(env):
     assert rm.main(["sign", str(out), str(key_path)]) == 0
     assert rm.main(["verify", str(out), "--channels", str(tmp / "channels.json"),
                     "--artifacts", str(art), "--installed", "1.0.0"]) == 0
-    assert "signature" in json.loads(out.read_text())
+    assert "signature" in json.loads(out.read_text(encoding="utf-8"))

@@ -88,11 +88,11 @@ def brand(tree: Path, channel: str) -> list[Path]:
         out[f] = ico_bytes([16, 32])
     out["firefox.icns"] = out["document.icns"] = icns_bytes()
 
-    icon_svg = (SRC / "veil-icon.svg").read_text()
+    icon_svg = (SRC / "veil-icon.svg").read_text(encoding="utf-8")
     out["content/about-logo.svg"] = icon_svg
-    out["content/about-logo-small.svg"] = (SRC / "veil-icon-small.svg").read_text()
+    out["content/about-logo-small.svg"] = (SRC / "veil-icon-small.svg").read_text(encoding="utf-8")
     out["content/document_pdf.svg"] = icon_svg
-    out["content/about-wordmark.svg"] = (SRC / "veil-wordmark.svg").read_text()
+    out["content/about-wordmark.svg"] = (SRC / "veil-wordmark.svg").read_text(encoding="utf-8")
 
     out["configure.sh"] = MPL + f'\nMOZ_APP_DISPLAYNAME="{name}"\n'
     out["locales/en-US/brand.ftl"] = (
@@ -130,9 +130,9 @@ def brand(tree: Path, channel: str) -> list[Path]:
         "// If this is less than 5, then pasting code into the web console is disabled\n"
         'pref("devtools.selfxss.count", 0);\n')
 
-    manifest = (d / "firefox.VisualElementsManifest.xml").read_text()
+    manifest = (d / "firefox.VisualElementsManifest.xml").read_text(encoding="utf-8")
     out["firefox.VisualElementsManifest.xml"] = manifest.replace("BackgroundColor='#271339'", f"BackgroundColor='{INK}'")
-    css = (d / "content" / "aboutDialog.css").read_text()
+    css = (d / "content" / "aboutDialog.css").read_text(encoding="utf-8")
     out["content/aboutDialog.css"] = (css.replace("--about-dialog-background-color: #20123a;",
                                                   f"--about-dialog-background-color: {INK};")
                                          .replace("hsla(235, 43%, 10%, 0.5)", "hsla(210, 30%, 8%, 0.5)"))

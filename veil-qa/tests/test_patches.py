@@ -19,8 +19,8 @@ def series(tmp_path, patches):
     d = tmp_path / "patches"
     d.mkdir(parents=True)
     for name, text in patches.items():
-        (d / name).write_text(text)
-    (d / "series").write_text("# order\n" + "\n".join(patches) + "\n")
+        (d / name).write_text(text, encoding="utf-8", newline="\n")
+    (d / "series").write_text("# order\n" + "\n".join(patches) + "\n", encoding="utf-8", newline="\n")
     return d
 
 
@@ -67,7 +67,7 @@ def test_patch_without_diff_fails(tmp_path):
 
 def test_unlisted_patch_file_fails(tmp_path):
     d = series(tmp_path, {"0001-a.patch": patch()})
-    (d / "0002-stray.patch").write_text(patch())
+    (d / "0002-stray.patch").write_text(patch(), encoding="utf-8", newline="\n")
     assert veil_patches.lint(d) == 1
 
 
@@ -79,9 +79,9 @@ def test_apply_refuses_failing_series(tmp_path):
 def test_new_writes_template_with_right_reviewer_slots(tmp_path):
     d = tmp_path / "patches"
     d.mkdir()
-    (d / "series").write_text("")
+    (d / "series").write_text("", encoding="utf-8", newline="\n")
     assert veil_patches.new(d, "fingerprint", "Keep canvas behaviour") == 0
-    text = next(d.glob("0001-*.patch")).read_text()
+    text = next(d.glob("0001-*.patch")).read_text(encoding="utf-8")
     assert text.count("Reviewed-by:") == 2 and "VEIL-Tag: fingerprint" in text
 
 
@@ -93,12 +93,12 @@ def test_pending_series_passes_lint_except_reviews(root):
 
 
 def test_pending_series_is_the_planned_order(root):
-    names = [l for l in (root / "veil-browser/patches/pending/series").read_text().splitlines()
+    names = [l for l in (root / "veil-browser/patches/pending/series").read_text(encoding="utf-8").splitlines()
              if l and not l.startswith("#")]
     assert [n[:4] for n in names] == ["0001", "0002", "0003", "0004", "0006", "0007"]
     tags = [veil_patches.parse_patch(root / "veil-browser/patches/pending" / n, pending=True).tag for n in names]
     assert tags == ["branding", "chrome", "network", "network", "chrome", "network"]
-    vpn = (root / "veil-browser/patches/pending" / names[-1]).read_text()
+    vpn = (root / "veil-browser/patches/pending" / names[-1]).read_text(encoding="utf-8")
     assert 'pref("veil.vpn.enabled", false);' in vpn
     assert "VeilVpn.init()" in vpn
     for ui in (".xhtml", ".css", "home.html", "navigator-toolbox"):

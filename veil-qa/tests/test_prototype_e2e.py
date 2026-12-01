@@ -5,6 +5,7 @@ browser: start page, Mail and Apps, @commands, Cumulus://ID sign-in for VEIL
 and for an app (single sign-on), /CNDCTR/ scheduling and New identity.
 """
 import json
+import os
 import shutil
 import socket
 import subprocess
@@ -12,12 +13,11 @@ import time
 
 import pytest
 
+from _platform import find_chrome
+
 
 def _browser():
-    for name in ("google-chrome", "chromium", "chromium-browser"):
-        if shutil.which(name):
-            return shutil.which(name)
-    return None
+    return find_chrome()
 
 
 def _free_port():
@@ -26,14 +26,26 @@ def _free_port():
         return s.getsockname()[1]
 
 
+def _node_env(home):
+    """A bare environment, so no API key or proxy from the host leaks into the demo."""
+    env = {"PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": str(home)}
+    if os.name == "nt":   # Node needs these on Windows; they carry no secrets.
+        env["PATH"] = os.environ.get("PATH", "")
+        for key in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP"):
+            if key in os.environ:
+                env[key] = os.environ[key]
+        env["USERPROFILE"] = str(home)
+    return env
+
+
 @pytest.fixture
 def demo(root, tmp_path):
     ports = {k: _free_port() for k in ("cid", "scalvs", "cndctr", "veil")}
-    script = (f'import("{root}/veil-prototype/run-demo.mjs").then(m => m.startDemo('
+    script = (f'import({json.dumps((root / "veil-prototype" / "run-demo.mjs").as_uri())}).then(m => m.startDemo('
               f'{{dataDir: {json.dumps(str(tmp_path))}, ports: {json.dumps(ports)}, quiet: true}}))'
               '.then(() => console.log("ready"))')
     proc = subprocess.Popen(["node", "-e", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                            env={"PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": str(tmp_path)})
+                            env=_node_env(tmp_path))
     line = proc.stdout.readline()
     assert "ready" in line, line + proc.stdout.read()
     yield f"http://localhost:{ports['veil']}"

@@ -8,8 +8,8 @@ H1, H2 = "a" * 64, "b" * 64
 def builder(tmp_path, name, sums, pin=PIN):
     d = tmp_path / name
     d.mkdir()
-    (d / "pin.lock").write_text(pin)
-    (d / "sha256sums.txt").write_text("".join(f"{h}  {n}\n" for n, h in sums.items()))
+    (d / "pin.lock").write_text(pin, encoding="utf-8", newline="\n")
+    (d / "sha256sums.txt").write_text("".join(f"{h}  {n}\n" for n, h in sums.items()), encoding="utf-8", newline="\n")
     return d
 
 
@@ -50,5 +50,5 @@ def test_empty_build_is_not_reproducible(tmp_path):
 def test_malformed_sums_is_bad_input(tmp_path):
     a = builder(tmp_path, "a", {"x": H1})
     b = builder(tmp_path, "b", {"x": H1})
-    (b / "sha256sums.txt").write_text("not-a-hash  x\n")
+    (b / "sha256sums.txt").write_text("not-a-hash  x\n", encoding="utf-8", newline="\n")
     assert compare_builds.main([str(a), str(b)]) == 2

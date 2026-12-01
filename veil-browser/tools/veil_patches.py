@@ -42,7 +42,7 @@ def read_series(patch_dir: Path) -> list[Path]:
     if not series.is_file():
         raise FileNotFoundError(f"{series} not found")
     entries = []
-    for raw in series.read_text().splitlines():
+    for raw in series.read_text(encoding="utf-8").splitlines():
         line = raw.split("#", 1)[0].strip()
         if line:
             entries.append(patch_dir / line)
@@ -51,7 +51,7 @@ def read_series(patch_dir: Path) -> list[Path]:
 
 def parse_patch(path: Path, pending: bool = False) -> PatchInfo:
     info = PatchInfo(path)
-    text = path.read_text(errors="replace")
+    text = path.read_text(encoding="utf-8", errors="replace")
     header = text.split("\n---\n", 1)[0]  # commit message part only
 
     m = SUBJECT_RE.search(header)
@@ -174,8 +174,8 @@ def new(patch_dir: Path, tag: str, subject: str) -> int:
         "VEIL-Reason: REPLACE with one line on why this is needed\n"
         f"{reviewers}"
         "---\n"
-        "Replace this template with `git format-patch` output for the commit.\n")
-    with (patch_dir / "series").open("a") as fh:
+        "Replace this template with `git format-patch` output for the commit.\n", encoding="utf-8", newline="\n")
+    with (patch_dir / "series").open("a", encoding="utf-8", newline="\n") as fh:
         fh.write(path.name + "\n")
     print(f"created {path} (template: replace with real format-patch output)")
     return 0

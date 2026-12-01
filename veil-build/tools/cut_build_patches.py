@@ -99,7 +99,7 @@ def cut(tree: Path, out: Path) -> list[Path]:
     (out / "series").write_text(
         "# VEIL tor-browser-build patch series awaiting review, cut by\n"
         f"# veil-build/tools/cut_build_patches.py against tor-browser-build {base}.\n"
-        + "".join(p.name + "\n" for p in paths))
+        + "".join(p.name + "\n" for p in paths), encoding="utf-8", newline="\n")
     return paths
 
 

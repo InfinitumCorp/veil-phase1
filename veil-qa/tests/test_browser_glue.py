@@ -13,7 +13,7 @@ GLUE = ("veil-browser", "src", "glue")
 
 
 def glue(root, name):
-    return (root.joinpath(*GLUE) / name).read_text()
+    return (root.joinpath(*GLUE) / name).read_text(encoding="utf-8")
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
@@ -24,11 +24,11 @@ def test_glue_modules_parse(root):
 
 
 def test_bridge_allow_list_matches_start_page(root):
-    bridge = (root / "veil-chrome" / "src" / "shared" / "bridge.js").read_text()
+    bridge = (root / "veil-chrome" / "src" / "shared" / "bridge.js").read_text(encoding="utf-8")
     out = set(re.findall(r'"(VEIL:\w+)"', re.search(r"OUTGOING = new Set\(\[(.*?)\]\)", bridge, re.S).group(1)))
     inc = set(re.findall(r'"(VEIL:\w+)"', re.search(r"INCOMING = new Set\(\[(.*?)\]\)", bridge, re.S).group(1)))
     # The allow-list as patch 0002 adds it to RemotePageAccessManager.
-    patch = next((root / "veil-browser" / "patches" / "pending").glob("0002-*.patch")).read_text()
+    patch = next((root / "veil-browser" / "patches" / "pending").glob("0002-*.patch")).read_text(encoding="utf-8")
     block = re.search(r'\+    "about:veil-home": \{(.*?)\+    \},', patch, re.S).group(1)
     m = re.search(r"RPMSendAsyncMessage: \[(.*?)\].*RPMAddMessageListener: \[(.*?)\]", block, re.S)
     assert set(re.findall(r'"(VEIL:\w+)"', m.group(1))) == out
@@ -55,7 +55,7 @@ def test_address_bar_commands_shut_out_other_providers(root):
 
 def test_glue_uses_esr153_module_paths(root):
     for f in root.joinpath(*GLUE).glob("*.sys.mjs"):
-        text = f.read_text()
+        text = f.read_text(encoding="utf-8")
         assert "resource:///modules/" not in text, f.name
 
 

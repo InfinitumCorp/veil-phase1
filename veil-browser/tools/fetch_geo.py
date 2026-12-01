@@ -46,7 +46,7 @@ class VerifyError(Exception):
 
 def load_lock(path: Path) -> dict:
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise VerifyError(f"cannot read lockfile {path}: {exc}") from exc
     if data.get("version") != 1 or not isinstance(data.get("datasets"), list):

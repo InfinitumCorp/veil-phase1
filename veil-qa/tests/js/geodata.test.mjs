@@ -2,12 +2,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const geo = await import(path.join(here, "../../../veil-browser/src/VeilGeoData.sys.mjs"));
-const guard = await import(path.join(here, "../../../veil-browser/src/VeilAnonymityGuard.sys.mjs"));
+const geo = await import(pathToFileURL(path.join(here, "../../../veil-browser/src/VeilGeoData.sys.mjs")).href);
+const guard = await import(pathToFileURL(path.join(here, "../../../veil-browser/src/VeilAnonymityGuard.sys.mjs")).href);
 
 const {
   decide, parseGeoSite, parseGeoIp, extraBlockingEnabled, readExtraBlocking,
