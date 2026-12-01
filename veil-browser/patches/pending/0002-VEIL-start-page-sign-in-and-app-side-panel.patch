@@ -9,6 +9,10 @@ Cumulus://ID sign-in flow, and the side panel for VEIL's apps.
 - about:veil-home is registered like about:tor (same flags, so it runs in
   an unprivileged content process) and replaces it as home, new tab and
   welcome page.
+- Wherever Tor Browser treats about:tor as the start page (empty address
+  bar, page icon, blank-page reuse, new-tab detection), about:veil-home
+  is treated the same. After an update, and as about:torconnect's
+  fallback, VEIL opens its own start page instead of Tor Browser's.
 - Its actor talks to the page only through RemotePageChild, limited by
   RemotePageAccessManager to the messages in veil-chrome's bridge.js.
 - VeilBrowser starts in BrowserGlue._beforeUIStartup and sets up each
@@ -23,13 +27,19 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
 ---
  browser/app/profile/000-tor-browser.js        |   2 +-
  browser/base/content/browser-init.js          |   5 +
+ browser/base/content/browser-places.js        |   2 +
+ browser/base/content/browser.js               |   2 +
  browser/base/content/browser.xhtml            |   1 +
  .../base/content/navigator-toolbox.inc.xhtml  |   1 +
+ browser/base/content/utilityOverlay.js        |   1 +
+ .../components/BrowserContentHandler.sys.mjs  |   7 +-
  browser/components/BrowserGlue.sys.mjs        |  10 +
  .../components/DesktopActorRegistry.sys.mjs   |  16 +
  browser/components/about/AboutRedirector.cpp  |   5 +-
  browser/components/about/components.conf      |   1 +
  browser/components/moz.build                  |   1 +
+ .../torconnect/TorConnectChild.sys.mjs        |   3 +-
+ .../torconnect/TorConnectParent.sys.mjs       |   2 +-
  .../veil/AboutVeilHomeChild.sys.mjs           |   9 +
  .../veil/AboutVeilHomeParent.sys.mjs          |  85 +++++
  browser/components/veil/VeilAppPanel.sys.mjs  | 120 +++++++
@@ -50,7 +60,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/jar.mn                |  16 +
  browser/components/veil/moz.build             |  18 +
  .../modules/RemotePageAccessManager.sys.mjs   |  16 +
- 29 files changed, 1684 insertions(+), 2 deletions(-)
+ 35 files changed, 1696 insertions(+), 7 deletions(-)
  create mode 100644 browser/components/veil/AboutVeilHomeChild.sys.mjs
  create mode 100644 browser/components/veil/AboutVeilHomeParent.sys.mjs
  create mode 100644 browser/components/veil/VeilAppPanel.sys.mjs
@@ -100,6 +110,39 @@ index 8db1d386a64fd9351a8227507be049e46d0315bf..f44165e452b2686aaadac12c7242f1fb
      // Certain kinds of automigration rely on this notification to complete
      // their tasks BEFORE the browser window is shown. SessionStore uses it to
      // restore tabs into windows AFTER important parts like gMultiProcessBrowser
+diff --git a/browser/base/content/browser-places.js b/browser/base/content/browser-places.js
+index e5a7f6666888147828760609d51d25b2996639a2..93a62ad6120192275289c4757d496cb65aac54d9 100644
+--- a/browser/base/content/browser-places.js
++++ b/browser/base/content/browser-places.js
+@@ -1509,6 +1509,8 @@ var BookmarkingUI = {
+       // NOTE: "about:newtab", "about:welcome", "about:home" and
+       // "about:privatebrowsing" can also redirect to "about:tor".
+       "about:tor",
++      // VEIL: the start page is about:veil-home.
++      "about:veil-home",
+     ];
+     if (PrivateBrowsingUtils.isWindowPrivate(window)) {
+       newTabURLs.push("about:privatebrowsing");
+diff --git a/browser/base/content/browser.js b/browser/base/content/browser.js
+index ed0f7b2970c58684677b780e7c3f9237396d40c9..1a997ff7aa5d9b1274fb6a6c663459d621edc84d 100644
+--- a/browser/base/content/browser.js
++++ b/browser/base/content/browser.js
+@@ -752,6 +752,7 @@ async function gLazyFindCommand(cmd, ...args) {
+ 
+ var gPageIcons = {
+   "about:tor": "chrome://branding/content/icon32.png",
++  "about:veil-home": "chrome://branding/content/icon32.png",
+   "about:home": "chrome://branding/content/icon32.png",
+   "about:newtab": "chrome://branding/content/icon32.png",
+   "about:opentabs": "chrome://branding/content/icon32.png",
+@@ -761,6 +762,7 @@ var gPageIcons = {
+ 
+ var gInitialPages = [
+   "about:tor",
++  "about:veil-home",
+   "about:torconnect",
+   "about:blank",
+   "about:home",
 diff --git a/browser/base/content/browser.xhtml b/browser/base/content/browser.xhtml
 index f7ed57858d9b1121e99bcae869ad9592c88b68da..d6cb0b47a613fd90075b9c130cd2f86837d171e4 100644
 --- a/browser/base/content/browser.xhtml
@@ -124,6 +167,43 @@ index a6f88f0b6410037e638bca488c7491a72c72073c..9f7cc8c9bcc94f07a4988631e993f297
          <html:moz-urlbar id="urlbar"
                class="urlbar"
                popover="manual"
+diff --git a/browser/base/content/utilityOverlay.js b/browser/base/content/utilityOverlay.js
+index f978ed26a17ced9f6d81cddc39ca6bd0bb8ee515..095ed3692a9997179ed3bde3c50083dd39c27ca9 100644
+--- a/browser/base/content/utilityOverlay.js
++++ b/browser/base/content/utilityOverlay.js
+@@ -83,6 +83,7 @@ function isBlankPageURL(aURL) {
+     aURL == "about:blank" ||
+     aURL == "about:home" ||
+     aURL == "about:tor" ||
++    aURL == "about:veil-home" ||
+     aURL == BROWSER_NEW_TAB_URL ||
+     aURL == "chrome://browser/content/blanktab.html"
+   );
+diff --git a/browser/components/BrowserContentHandler.sys.mjs b/browser/components/BrowserContentHandler.sys.mjs
+index e2e85ca476ff93c3b58a8969343925d2fda62456..39d021004db06110d3fae2f4d07ae58b1844a5bb 100644
+--- a/browser/components/BrowserContentHandler.sys.mjs
++++ b/browser/components/BrowserContentHandler.sys.mjs
+@@ -1044,7 +1044,8 @@ nsBrowserContentHandler.prototype = {
+                 true
+               );
+               openAboutTor = true;
+-              overridePage = "about:tor";
++              // VEIL: open VEIL's start page, not Tor Browser's.
++              overridePage = "about:veil-home";
+             }
+             break;
+           }
+@@ -1152,8 +1153,8 @@ nsBrowserContentHandler.prototype = {
+     // the override.
+     if (
+       openAboutTor &&
+-      startPage === "about:tor" &&
+-      overridePage?.split("|").includes("about:tor")
++      startPage === "about:veil-home" &&
++      overridePage?.split("|").includes("about:veil-home")
+     ) {
+       startPage = "";
+     }
 diff --git a/browser/components/BrowserGlue.sys.mjs b/browser/components/BrowserGlue.sys.mjs
 index bae515e6147cc8ef9278f83f20044be207521984..13112da9038f621cdbbefa7ce5fa50a5e3b7ce81 100644
 --- a/browser/components/BrowserGlue.sys.mjs
@@ -219,6 +299,33 @@ index b4d42444483b8e7fcdb09077d434a40ce1f20e08..fb6821e6700934b4861177e79df38b3d
      "webrtc",
      "torcircuit",
      "torpreferences",
+diff --git a/browser/components/torconnect/TorConnectChild.sys.mjs b/browser/components/torconnect/TorConnectChild.sys.mjs
+index 0f6efd732da9131b04ec0a8f6fa2153c3f03f2c7..2666c87524cc712f01fafee5dc57e915b5a84db0 100644
+--- a/browser/components/torconnect/TorConnectChild.sys.mjs
++++ b/browser/components/torconnect/TorConnectChild.sys.mjs
+@@ -34,7 +34,8 @@ export class TorConnectChild extends RemotePageChild {
+     ).get("redirect");
+ 
+     // Fallback in error cases:
+-    let replaceURI = "about:tor";
++    // VEIL: fall back to VEIL's start page, not Tor Browser's.
++    let replaceURI = "about:veil-home";
+     const url = URL.parse(
+       redirect
+         ? decodeURIComponent(redirect)
+diff --git a/browser/components/torconnect/TorConnectParent.sys.mjs b/browser/components/torconnect/TorConnectParent.sys.mjs
+index 91b8e26052253a2f0114535481ce7e3817d4b233..c42092435fa7120b3b9dbaf0b6df834fa02613dc 100644
+--- a/browser/components/torconnect/TorConnectParent.sys.mjs
++++ b/browser/components/torconnect/TorConnectParent.sys.mjs
+@@ -250,7 +250,7 @@ export class TorConnectParent extends JSWindowActorParent {
+     } else {
+       // about:tor as safe fallback
+       console.error(`Received unknown variant '${JSON.stringify(uriVariant)}'`);
+-      uriArray = ["about:tor"];
++      uriArray = ["about:veil-home"];
+     }
+ 
+     // Attempt to convert user-supplied string to a uri, fallback to
 diff --git a/browser/components/veil/AboutVeilHomeChild.sys.mjs b/browser/components/veil/AboutVeilHomeChild.sys.mjs
 new file mode 100644
 index 0000000000000000000000000000000000000000..c247ba78df15ff81b53fa52fbfb70157b8602607

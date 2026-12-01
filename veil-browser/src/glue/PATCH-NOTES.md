@@ -17,7 +17,7 @@ Cut against tor-browser `1f8c6d9758e139aee1da08d170fe59a5b4580e87`
 | # | Tag | What it does | Upstream files touched |
 | --- | --- | --- | --- |
 | 0001 | branding | VEIL names, vendor, URLs and icons in `browser/branding/tb-release` (tor-browser-build builds `tb-<channel>`) | branding only; icons from `veil-browser/branding/make_branding.py` |
-| 0002 | chrome | `browser/components/veil` (start page, sign-in, side panel); `about:veil-home` replaces `about:tor` as home/new tab | `browser/components/moz.build`, `about/AboutRedirector.cpp`, `about/components.conf`, `app/profile/000-tor-browser.js`, `DesktopActorRegistry.sys.mjs`, `toolkit/modules/RemotePageAccessManager.sys.mjs`, `BrowserGlue.sys.mjs`, `base/content/browser-init.js`, `navigator-toolbox.inc.xhtml`, `browser.xhtml` |
+| 0002 | chrome | `browser/components/veil` (start page, sign-in, side panel); `about:veil-home` replaces `about:tor` as home/new tab | `browser/components/moz.build`, `about/AboutRedirector.cpp`, `about/components.conf`, `app/profile/000-tor-browser.js`, `DesktopActorRegistry.sys.mjs`, `toolkit/modules/RemotePageAccessManager.sys.mjs`, `BrowserGlue.sys.mjs`, `base/content/browser-init.js`, `navigator-toolbox.inc.xhtml`, `browser.xhtml`; and every place Tor Browser treats `about:tor` as the start page: `browser.js`, `browser-places.js`, `utilityOverlay.js`, `BrowserContentHandler.sys.mjs`, `torconnect/TorConnect{Child,Parent}.sys.mjs` |
 | 0003 | network | Anonymity guard, started first in `_beforeUIStartup` | `BrowserGlue.sys.mjs` |
 | 0004 | network | `TOR_PROVIDER=none` no longer turns Tor off; mock provider only under test automation | `tor-launcher/TorProviderBuilder.sys.mjs`, `TorLauncherUtil.sys.mjs` |
 | 0005 | update | VEIL's MAR certificates replace Tor's in `toolkit/mozapps/update/updater` | **not cut yet**: needs the certificates from VEIL's key ceremony |
@@ -71,6 +71,15 @@ doesn't match:
   sets `browser.startup.homepage` from `TOR_DEFAULT_HOMEPAGE` when the user
   has not set one, which still works with `about:veil-home` as the default.
 
+- A grep of upstream `browser/` and `toolkit/` for `about:tor` found six
+  places that treat it as the start page or send users to it; 0002 now
+  handles each for `about:veil-home`. The rest are Tor's own about:tor
+  page code (`abouttor/`, its actor, new-tab preloading), which VEIL leaves
+  registered and unused.
+- Tor Browser sets `network.dns.disabled=true` and
+  `network.http.http3.enable=false` to prevent proxy bypasses; the
+  anonymity guard (0003) now fails closed if either is changed.
+
 ## Still to check on a full build
 
 - The pending series was recut on 2 December 2026 against the verified
@@ -82,6 +91,4 @@ doesn't match:
 - `veil-build/patches/pending` matches a fresh `cut_build_patches.py` cut
   of tor-browser-build `tbb-16.0-build1`.
 
-- Other places that hard-code `about:tor` besides the redirect (a full-tree
-  grep; GitLab code search needs a login).
 - The side panel's XUL layout next to Firefox's own sidebar in ESR 153.

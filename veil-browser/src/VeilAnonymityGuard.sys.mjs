@@ -74,6 +74,19 @@ export const RULES = Object.freeze([
     why: "DNS over HTTPS must stay off; Tor resolves names",
   },
   {
+    pref: "network.dns.disabled",
+    // Tor Browser sets this to true (tor-browser#5741, #33962) so the
+    // browser can never resolve a name itself; the proxy does it.
+    ok: v => v === true || v === undefined,
+    why: "the browser must not resolve names itself; Tor resolves them",
+  },
+  {
+    pref: "network.http.http3.enable",
+    // HTTP/3 is QUIC over UDP, which Tor cannot carry (tor-browser#40423).
+    ok: v => v === false || v === undefined,
+    why: "HTTP/3 must stay off; its UDP traffic cannot go through Tor",
+  },
+  {
     pref: "veil.vpn.blocked",
     // Only the VPN controller sets this, and only while the feature is on
     // but the tunnel is not. Unset is the normal Tor-only browser.
@@ -82,7 +95,7 @@ export const RULES = Object.freeze([
   },
 ]);
 
-const WATCHED_BRANCHES = ["network.proxy.", "network.trr.", "veil.vpn."];
+const WATCHED_BRANCHES = ["network.proxy.", "network.trr.", "network.dns.disabled", "network.http.http3.", "veil.vpn."];
 export const BLOCKED_TOPIC = "veil-anonymity-blocked";
 export const RESTORED_TOPIC = "veil-anonymity-restored";
 

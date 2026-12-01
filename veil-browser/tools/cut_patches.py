@@ -199,6 +199,59 @@ def p0002_chrome(t: Tree) -> None:
               'pref("browser.startup.homepage", "about:tor");',
               'pref("browser.startup.homepage", "about:veil-home");')
 
+    # Everywhere Tor Browser treats about:tor as the new-tab/start page, treat
+    # about:veil-home the same: empty address bar, blank-page reuse, new-tab
+    # detection. about:tor itself stays registered (Tor's code still uses it).
+    t.insert_after("browser/base/content/browser-places.js", """\
+      "about:tor",
+""", """\
+      // VEIL: the start page is about:veil-home.
+      "about:veil-home",
+""")
+    t.insert_after("browser/base/content/browser.js", """\
+  "about:tor": "chrome://branding/content/icon32.png",
+""", """\
+  "about:veil-home": "chrome://branding/content/icon32.png",
+""")
+    t.insert_after("browser/base/content/browser.js", """\
+var gInitialPages = [
+  "about:tor",
+""", """\
+  "about:veil-home",
+""")
+    t.insert_after("browser/base/content/utilityOverlay.js", """\
+    aURL == "about:tor" ||
+""", """\
+    aURL == "about:veil-home" ||
+""")
+    # After an update, and when about:torconnect cannot tell where to go,
+    # open VEIL's start page rather than Tor Browser's.
+    bch = "browser/components/BrowserContentHandler.sys.mjs"
+    t.replace(bch, """\
+              overridePage = "about:tor";
+""", """\
+              // VEIL: open VEIL's start page, not Tor Browser's.
+              overridePage = "about:veil-home";
+""")
+    t.replace(bch, """\
+      startPage === "about:tor" &&
+      overridePage?.split("|").includes("about:tor")
+""", """\
+      startPage === "about:veil-home" &&
+      overridePage?.split("|").includes("about:veil-home")
+""")
+    t.replace("browser/components/torconnect/TorConnectChild.sys.mjs", """\
+    let replaceURI = "about:tor";
+""", """\
+    // VEIL: fall back to VEIL's start page, not Tor Browser's.
+    let replaceURI = "about:veil-home";
+""")
+    t.replace("browser/components/torconnect/TorConnectParent.sys.mjs", """\
+      uriArray = ["about:tor"];
+""", """\
+      uriArray = ["about:veil-home"];
+""")
+
     t.insert_before("browser/components/DesktopActorRegistry.sys.mjs", "  AboutWelcome: {\n", """\
   AboutVeilHome: {
     parent: {
@@ -258,6 +311,10 @@ Cumulus://ID sign-in flow, and the side panel for VEIL's apps.
 - about:veil-home is registered like about:tor (same flags, so it runs in
   an unprivileged content process) and replaces it as home, new tab and
   welcome page.
+- Wherever Tor Browser treats about:tor as the start page (empty address
+  bar, page icon, blank-page reuse, new-tab detection), about:veil-home
+  is treated the same. After an update, and as about:torconnect's
+  fallback, VEIL opens its own start page instead of Tor Browser's.
 - Its actor talks to the page only through RemotePageChild, limited by
   RemotePageAccessManager to the messages in veil-chrome's bridge.js.
 - VeilBrowser starts in BrowserGlue._beforeUIStartup and sets up each

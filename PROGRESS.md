@@ -8,7 +8,7 @@ Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and 
 
 | Check | Result on DESKTOP-TUMOL3M (Windows 10, Python 3.14, Node 26) |
 | --- | --- |
-| `pytest veil-qa/tests` | 111 passed, 3 skipped (the three `test_bootstrap_e2e` tests need `VEIL_UPSTREAM_SUBSET` / `VEIL_UPSTREAM_TBB`) |
+| `pytest veil-qa/tests` | 113 passed, 3 skipped (the three `test_bootstrap_e2e` tests need `VEIL_UPSTREAM_SUBSET` / `VEIL_UPSTREAM_TBB`) |
 | Patch lint, reviewed series (`veil_patches.py lint veil-browser/patches`) | passes (0 reviewed patches yet) |
 | Patch lint, pending series (`--pending`) | 7 patches (0001–0004, 0006–0008), all awaiting review |
 | `bash -n` on `bootstrap.sh`, `build.sh` | passes |
@@ -60,6 +60,15 @@ python -m pytest -q veil-qa/tests
    `import_upstream_subset.py` turns off autocrlf, so a Windows host cuts the
    same bytes. The tor-browser-build series matches a fresh cut.
 
+7. **`about:tor` audit against upstream.** A sparse upstream checkout found six
+   places Tor Browser treats `about:tor` as the start page or sends users to it
+   (address-bar blanking, page icon, blank-page reuse, new-tab detection, the
+   post-update page, and about:torconnect's fallbacks). Patch 0002 now treats
+   `about:veil-home` the same, so updates no longer open Tor Browser's page.
+8. **Anonymity guard covers two more bypasses.** Tor Browser's own prefs set
+   `network.dns.disabled=true` and `network.http.http3.enable=false`; changing
+   either now takes VEIL offline until restored (patch 0003, Node tests).
+
 ### Still open (needs something this host does not have)
 
 - **0001 regeneration** needs `rsvg-convert` (Linux build host, `make patches`);
@@ -72,8 +81,6 @@ python -m pytest -q veil-qa/tests
   (two for `network`) before it moves to the reviewed series.
 - **Reproducible build** (`veil-build/build.sh`, `compare_builds.py`) runs on
   VEIL's Linux build hardware, not on this Windows PC.
-- On a full build, check: other hard-coded `about:tor` references and the
-  side-panel layout in ESR 153. (`metrics.yaml` and `HomepageOverride` were
-  checked against upstream and need nothing; see PATCH-NOTES.)
+- On a full build, check the side-panel layout in ESR 153.
 - Packaging the pinned `geosite.dat` into the install's `veil-geo/` folder is a
   build-pipeline step (the file is fetched by `fetch_geo.py`, never committed).

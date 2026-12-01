@@ -20,6 +20,8 @@ const SAFE = {
   "network.proxy.failover_direct": false,
   "network.proxy.no_proxies_on": "",
   "network.trr.mode": 5,
+  "network.dns.disabled": true,
+  "network.http.http3.enable": false,
 };
 
 function fakeBrowser(initial = SAFE) {
@@ -66,6 +68,8 @@ for (const [pref, bad] of [
   ["network.proxy.no_proxies_on", "example.com"],
   ["network.trr.mode", 2],              // DoH with fallback
   ["network.trr.mode", 3],              // DoH only
+  ["network.dns.disabled", false],      // the browser could resolve names itself
+  ["network.http.http3.enable", true],  // QUIC is UDP and cannot go through Tor
 ]) {
   test(`${pref} = ${JSON.stringify(bad)} is unsafe`, () => {
     const problems = assess(n => ({ ...SAFE, [pref]: bad })[n]);
@@ -160,4 +164,16 @@ test("changes outside the network branches are ignored", () => {
   b.set("browser.startup.homepage", "about:blank");
   assert.equal(b.io.offline, false);
   assert.equal(b.events.length, 0);
+});
+
+test("turning on local DNS or HTTP/3 at runtime takes the browser offline, and back", () => {
+  for (const [pref, bad, good] of [["network.dns.disabled", false, true], ["network.http.http3.enable", true, false]]) {
+    const b = fakeBrowser({ ...SAFE });
+    b.guard.start();
+    assert.equal(b.io.offline, false, pref);
+    b.set(pref, bad);
+    assert.equal(b.io.offline, true, pref);
+    b.set(pref, good);
+    assert.equal(b.io.offline, false, pref);
+  }
 });

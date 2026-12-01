@@ -123,3 +123,26 @@ def test_geo_patch_wires_blocking_without_ui_or_prefs(root):
     import json
     lock = json.loads((root / "veil-browser/data/geo/geo-lock.json").read_text(encoding="utf-8"))
     assert lock["datasets"][1]["sha256"] in geo
+
+
+def test_start_page_replaces_about_tor_everywhere_tor_browser_uses_it(root):
+    chrome = next((root / "veil-browser/patches/pending").glob("0002-*.patch")).read_text(encoding="utf-8")
+    added = "\n".join(l[1:] for l in chrome.splitlines() if l.startswith("+") and not l.startswith("+++"))
+    for f in ("browser/base/content/browser.js", "browser/base/content/browser-places.js",
+              "browser/base/content/utilityOverlay.js", "browser/components/BrowserContentHandler.sys.mjs",
+              "browser/components/torconnect/TorConnectChild.sys.mjs",
+              "browser/components/torconnect/TorConnectParent.sys.mjs"):
+        assert f"+++ b/{f}" in chrome, f
+    assert 'aURL == "about:veil-home" ||' in added
+    assert 'overridePage = "about:veil-home";' in added
+    assert 'let replaceURI = "about:veil-home";' in added
+    assert 'uriArray = ["about:veil-home"];' in added
+    # about:tor stays registered; nothing that adds a line sends users to it.
+    assert not [l for l in added.splitlines() if '"about:tor"' in l and "veil" not in l and "aURL" not in l
+                and not l.strip().startswith(("//", '"about:tor",', '"about:tor":', "{"))]
+
+
+def test_guard_patch_watches_local_dns_and_http3(root):
+    guard = next((root / "veil-browser/patches/pending").glob("0003-*.patch")).read_text(encoding="utf-8")
+    assert '+    pref: "network.dns.disabled",' in guard
+    assert '+    pref: "network.http.http3.enable",' in guard
