@@ -1,0 +1,10 @@
+# VEIL is built on Linux and patched byte for byte: keep LF on every host,
+# including Windows checkouts with core.autocrlf=true.
+* text=auto eol=lf
+
+*.png binary
+*.gpg binary
+*.ico binary
+*.icns binary
+*.tar binary
+*.gz binary
