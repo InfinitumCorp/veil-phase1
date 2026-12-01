@@ -8,7 +8,7 @@ Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and 
 
 | Check | Result on DESKTOP-TUMOL3M (Windows 10, Python 3.14, Node 26) |
 | --- | --- |
-| `pytest veil-qa/tests` | 113 passed, 3 skipped (the three `test_bootstrap_e2e` tests need `VEIL_UPSTREAM_SUBSET` / `VEIL_UPSTREAM_TBB`) |
+| `pytest veil-qa/tests` | 114 passed, 3 skipped (the three `test_bootstrap_e2e` tests need `VEIL_UPSTREAM_SUBSET` / `VEIL_UPSTREAM_TBB`) |
 | Patch lint, reviewed series (`veil_patches.py lint veil-browser/patches`) | passes (0 reviewed patches yet) |
 | Patch lint, pending series (`--pending`) | 7 patches (0001–0004, 0006–0008), all awaiting review |
 | `bash -n` on `bootstrap.sh`, `build.sh` | passes |
@@ -69,6 +69,16 @@ python -m pytest -q veil-qa/tests
    `network.dns.disabled=true` and `network.http.http3.enable=false`; changing
    either now takes VEIL offline until restored (patch 0003, Node tests).
 
+9. **VEIL VPN pre-flight matches the guard**: it will not dial while local DNS
+   or HTTP/3 is on (patch 0007 recut).
+10. **The geosite list ships with the browser.** New tor-browser-build patch
+    `veil-build/patches/pending/0002` fetches `dlc.dat` as an rbm input file
+    from the URL in `geo-lock.json`, checked against the lock's SHA-256 by
+    rbm, and installs it as `veil-geo/geosite.dat` beside the binary
+    (`Contents/Resources` on macOS), where `VeilGeoNavigation` reads it. The
+    cutter reads the URL and hash from the lock, and a test keeps them equal.
+    Both build patches apply to `tbb-16.0-build1` with `git am`.
+
 ### Still open (needs something this host does not have)
 
 - **0001 regeneration** needs `rsvg-convert` (Linux build host, `make patches`);
@@ -81,6 +91,5 @@ python -m pytest -q veil-qa/tests
   (two for `network`) before it moves to the reviewed series.
 - **Reproducible build** (`veil-build/build.sh`, `compare_builds.py`) runs on
   VEIL's Linux build hardware, not on this Windows PC.
-- On a full build, check the side-panel layout in ESR 153.
-- Packaging the pinned `geosite.dat` into the install's `veil-geo/` folder is a
-  build-pipeline step (the file is fetched by `fetch_geo.py`, never committed).
+- On a running build, check the side panel next to Firefox's sidebar when that
+  is moved to the right.

@@ -15,6 +15,7 @@ VEIL its own update server and MAR channel IDs.
 """
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -27,6 +28,15 @@ from cut_patches import AnchorError, Tree  # noqa: E402
 # an .invalid host can never resolve, so no update is fetched from anywhere else.
 UPDATER_URL = "https://update.veil.invalid/update_3/"
 MAR_ID_PREFIX = "veil-infinitum"
+GEO_LOCK = Path(__file__).resolve().parents[2] / "veil-browser" / "data" / "geo" / "geo-lock.json"
+
+
+def geosite_pin(lock: Path = GEO_LOCK) -> dict:
+    """The geosite entry of VEIL's geo lockfile (URL and SHA-256), checked."""
+    sys.path.insert(0, str(lock.resolve().parents[2] / "tools"))
+    from fetch_geo import load_lock  # validates hosts, hash shape, allowed projects
+    data = load_lock(lock)
+    return next(d for d in data["datasets"] if d["id"] == "geosite")
 
 
 def p0001_build_veil(t: Tree) -> None:
@@ -79,7 +89,48 @@ exists, so a VEIL build can never fetch an update from anywhere else.""",
              "Without this, the build would produce Tor Browser instead of VEIL")
 
 
-SERIES = [("0001", p0001_build_veil)]
+def p0002_geosite(t: Tree) -> None:
+    pin = geosite_pin()
+    t.insert_before("projects/browser/config", """  - project: manual
+    name: manual
+""", f"""  # VEIL: the pinned v2fly geosite list for optional ad and tracker
+  # blocking (veil-browser/data/geo/geo-lock.json, tag {pin["tag"]}).
+  - URL: {pin["url"]}
+    name: veil-geosite
+    sha256sum: {pin["sha256"]}
+    enable: '[% !c("var/android") %]'
+""")
+    t.insert_after("projects/browser/build", """[% IF !c("var/macos") && c("var/tor-browser") -%]
+  cp "$TBDIR/$EXTSPATH/{73a6fe31-595d-460b-a920-fcc0f8843232}.xpi" "$TBDIR/$PROFILEPATH/"
+[% END %]
+""", """
+# VEIL: install the pinned geosite list where VeilGeoNavigation looks for
+# it (veil-geo/ in the binary's directory; Contents/Resources on macOS). It
+# is read only when veil.geosite.extraBlocking is true, and its SHA-256 is
+# checked again against geo-lock.json before use.
+[% IF !c("var/android") -%]
+for tbdir in "${TBDIRS[@]}"
+do
+  [% IF c("var/macos") -%]
+  geodir="$tbdir/Contents/Resources/veil-geo"
+  [% ELSE -%]
+  geodir="$tbdir/veil-geo"
+  [% END -%]
+  mkdir -p "$geodir"
+  cp [% c('input_files_by_name/veil-geosite') %] "$geodir/geosite.dat"
+done
+[% END -%]
+""")
+    t.commit("content", "Ship the pinned geosite list in veil-geo/", f"""
+VEIL's optional ad and tracker blocking (veil.geosite.extraBlocking, off
+by default) reads geosite.dat from veil-geo/ beside the browser binary.
+Fetch it as an rbm input file from the URL in geo-lock.json, checked
+against the lock's SHA-256 ({pin["sha256"][:12]}...), and install it there
+for every desktop target. Nothing reads it while the setting is off.""",
+             "The blocking feature ships with its list instead of needing a manual copy")
+
+
+SERIES = [("0001", p0001_build_veil), ("0002", p0002_geosite)]
 
 
 def cut(tree: Path, out: Path) -> list[Path]:

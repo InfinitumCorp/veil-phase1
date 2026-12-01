@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Infinitum Corporation <info@theinfinitumcorporation.com>
+Date: Fri, 6 Nov 2026 00:00:00 +0000
+Subject: [PATCH 2/2] Ship the pinned geosite list in veil-geo/
+
+VEIL's optional ad and tracker blocking (veil.geosite.extraBlocking, off
+by default) reads geosite.dat from veil-geo/ beside the browser binary.
+Fetch it as an rbm input file from the URL in geo-lock.json, checked
+against the lock's SHA-256 (dc4192dd1b64...), and install it there
+for every desktop target. Nothing reads it while the setting is off.
+
+VEIL-Tag: content
+VEIL-Reason: The blocking feature ships with its list instead of needing a manual copy
+---
+ projects/browser/build  | 17 +++++++++++++++++
+ projects/browser/config |  6 ++++++
+ 2 files changed, 23 insertions(+)
+
+diff --git a/projects/browser/build b/projects/browser/build
+index 4218a5c33fae557805db0e06ffc6cd36af98975d..ce7a878f7ae1a941f4b47c74841f824f3bfd5e68 100644
+--- a/projects/browser/build
++++ b/projects/browser/build
+@@ -77,6 +77,23 @@ cp -a [% c('input_files_by_name/noscript') %] "$TBDIR/$EXTSPATH/{73a6fe31-595d-4
+   cp "$TBDIR/$EXTSPATH/{73a6fe31-595d-460b-a920-fcc0f8843232}.xpi" "$TBDIR/$PROFILEPATH/"
+ [% END %]
+ 
++# VEIL: install the pinned geosite list where VeilGeoNavigation looks for
++# it (veil-geo/ in the binary's directory; Contents/Resources on macOS). It
++# is read only when veil.geosite.extraBlocking is true, and its SHA-256 is
++# checked again against geo-lock.json before use.
++[% IF !c("var/android") -%]
++for tbdir in "${TBDIRS[@]}"
++do
++  [% IF c("var/macos") -%]
++  geodir="$tbdir/Contents/Resources/veil-geo"
++  [% ELSE -%]
++  geodir="$tbdir/veil-geo"
++  [% END -%]
++  mkdir -p "$geodir"
++  cp [% c('input_files_by_name/veil-geosite') %] "$geodir/geosite.dat"
++done
++[% END -%]
++
+ [% IF c("var/tor-browser") -%]
+   function mv_tbdir {
+     declare args=($@)
+diff --git a/projects/browser/config b/projects/browser/config
+index 1738e9f9c8d2da30f986e3f1260dfbae0ad6c419..df1bce1e91f4768f9858aed8cc204fb2898b5641 100644
+--- a/projects/browser/config
++++ b/projects/browser/config
+@@ -98,6 +98,12 @@ input_files:
+     name: mullvad-extension
+     sha256sum: d8adfd5d83c67d8d50d9466c6564755de79a8a0825f5c67a151919506d411b30
+     enable: '[% c("var/mullvad-browser") %]'
++  # VEIL: the pinned v2fly geosite list for optional ad and tracker
++  # blocking (veil-browser/data/geo/geo-lock.json, tag 20261108011013).
++  - URL: https://github.com/v2fly/domain-list-community/releases/download/20261108011013/dlc.dat
++    name: veil-geosite
++    sha256sum: dc4192dd1b644a38276ed06136d26e729fa674d25785adb38c87e040e92376b2
++    enable: '[% !c("var/android") %]'
+   - project: manual
+     name: manual
+     enable: '[% !c("var/android") && c("var/tor-browser") %]'

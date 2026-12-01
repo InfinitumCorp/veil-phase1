@@ -146,3 +146,19 @@ def test_guard_patch_watches_local_dns_and_http3(root):
     guard = next((root / "veil-browser/patches/pending").glob("0003-*.patch")).read_text(encoding="utf-8")
     assert '+    pref: "network.dns.disabled",' in guard
     assert '+    pref: "network.http.http3.enable",' in guard
+
+
+def test_build_series_ships_the_pinned_geosite_from_the_lock(root):
+    import json
+    lock = json.loads((root / "veil-browser/data/geo/geo-lock.json").read_text(encoding="utf-8"))
+    pin = next(d for d in lock["datasets"] if d["id"] == "geosite")
+    patch = next((root / "veil-build/patches/pending").glob("0002-*.patch")).read_text(encoding="utf-8")
+    assert f"+  - URL: {pin['url']}\n" in patch
+    assert f"+    sha256sum: {pin['sha256']}\n" in patch
+    assert "VEIL-Tag: content\n" in patch
+    # Installed where VeilGeoNavigation reads it (XCurProcD/veil-geo).
+    assert '+  geodir="$tbdir/veil-geo"\n' in patch
+    assert '+  geodir="$tbdir/Contents/Resources/veil-geo"\n' in patch
+    assert '"$geodir/geosite.dat"' in patch
+    glue = (root / "veil-browser/src/glue/VeilGeoNavigation.sys.mjs").read_text(encoding="utf-8")
+    assert 'const GEO_DIR = "veil-geo";' in glue and '"XCurProcD"' in glue

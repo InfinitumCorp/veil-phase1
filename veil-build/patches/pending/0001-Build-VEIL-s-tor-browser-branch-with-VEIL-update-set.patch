@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Infinitum Corporation <info@theinfinitumcorporation.com>
 Date: Fri, 6 Nov 2026 00:00:00 +0000
-Subject: [PATCH] Build VEIL's tor-browser branch with VEIL update settings
+Subject: [PATCH 1/2] Build VEIL's tor-browser branch with VEIL update settings
 
 tor-browser-build fetches tor-browser by its own pinned tag, so on its
 own it would build stock Tor Browser. Point the firefox project at the

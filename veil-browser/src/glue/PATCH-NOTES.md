@@ -28,6 +28,10 @@ Cut against tor-browser `1f8c6d9758e139aee1da08d170fe59a5b4580e87`
 `veil-build/patches/pending/0001` makes tor-browser-build build the VEIL branch
 (by commit, from `rbm.local.conf` written by bootstrap.sh) with VEIL's update URL
 and MAR channel IDs; without it, the build would produce stock Tor Browser.
+`veil-build/patches/pending/0002` [content] adds the pinned v2fly geosite list
+(URL and SHA-256 from `veil-browser/data/geo/geo-lock.json`) as an rbm input file
+of the browser project and installs it as `veil-geo/geosite.dat` beside the
+binary, where `VeilGeoNavigation` reads it when `veil.geosite.extraBlocking` is on.
 
 ## Layout inside the tree
 
