@@ -72,7 +72,8 @@ python -m pytest -q veil-qa/tests
   (two for `network`) before it moves to the reviewed series.
 - **Reproducible build** (`veil-build/build.sh`, `compare_builds.py`) runs on
   VEIL's Linux build hardware, not on this Windows PC.
-- On a full build, check: `urlbar/metrics.yaml` provider names, other
-  hard-coded `about:tor` references, side-panel layout in ESR 153.
+- On a full build, check: other hard-coded `about:tor` references and the
+  side-panel layout in ESR 153. (`metrics.yaml` and `HomepageOverride` were
+  checked against upstream and need nothing; see PATCH-NOTES.)
 - Packaging the pinned `geosite.dat` into the install's `veil-geo/` folder is a
   build-pipeline step (the file is fetched by `fetch_geo.py`, never committed).

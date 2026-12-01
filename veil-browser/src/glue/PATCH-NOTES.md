@@ -62,6 +62,15 @@ doesn't match:
  Point `VEIL_UPSTREAM_SUBSET` at the result and
 `VEIL_UPSTREAM_TBB` at a tor-browser-build clone with tag `tbb-16.0-build1`.
 
+## Checked against upstream (2 December 2026)
+
+- `browser/components/urlbar/metrics.yaml` names providers only inside the
+  `provider` field's description text; no schema or test enforces the list
+  (it already omits several providers), so `VeilUrlbarProvider` needs no entry.
+- `abouttor/HomepageOverride.sys.mjs` does not mention `about:tor`; it only
+  sets `browser.startup.homepage` from `TOR_DEFAULT_HOMEPAGE` when the user
+  has not set one, which still works with `about:veil-home` as the default.
+
 ## Still to check on a full build
 
 - The pending series was recut on 2 December 2026 against the verified
@@ -73,8 +82,6 @@ doesn't match:
 - `veil-build/patches/pending` matches a fresh `cut_build_patches.py` cut
   of tor-browser-build `tbb-16.0-build1`.
 
-- `browser/components/urlbar/metrics.yaml` lists provider names for telemetry
-  (Tor Browser disables telemetry, but a test may compare the lists).
-- Places that hard-code `about:tor` besides the redirect (for example the
-  update "what's new" override in `abouttor/HomepageOverride.sys.mjs`).
+- Other places that hard-code `about:tor` besides the redirect (a full-tree
+  grep; GitLab code search needs a login).
 - The side panel's XUL layout next to Firefox's own sidebar in ESR 153.
