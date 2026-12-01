@@ -1,7 +1,7 @@
 PY ?= python3
 WORK ?= work
 
-.PHONY: patches test lint apple-logic preview demo clean
+.PHONY: patches upstream-subset test lint apple-logic preview demo clean
 
 ## Run every check that does not need a built browser.
 test: lint apple-logic
@@ -35,6 +35,15 @@ preview:
 
 clean:
 	rm -rf $(WORK)
+
+## Fetch the tor-browser files VEIL's patches touch (checked by git blob id)
+## and import them as a git tree for `make patches`:
+##   make upstream-subset && make patches VEIL_UPSTREAM_SUBSET=$(WORK)/subset VEIL_UPSTREAM_TBB=...
+upstream-subset:
+	mkdir -p $(WORK)
+	$(PY) -I veil-browser/tools/fetch_upstream_subset.py $(WORK)/subset.tar
+	rm -rf $(WORK)/subset
+	$(PY) -I veil-browser/tools/import_upstream_subset.py $(WORK)/subset.tar $(WORK)/subset
 
 # Recut both pending patch series from VEIL's sources (needs the upstream trees;
 # see veil-browser/src/glue/PATCH-NOTES.md).
