@@ -4,6 +4,16 @@ Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and 
 
 ## 3 December 2026 (Europe/Moscow), later
 
+### Android Gradle build for the AdMob layer
+
+| Check | Result on DESKTOP-TUMOL3M |
+| --- | --- |
+| `apps/android: ./gradlew assembleDebug testDebugUnitTest lintDebug` | BUILD SUCCESSFUL; `VeilAds.java` now compiles against play-services-ads 23.6.0; 1 unit test (policy and pacer checks), 0 failures; lint clean |
+| `pytest veil-qa/tests/test_android_ads.py` | 4 passed |
+| Device | The library has no APK, so there is nothing to install; no app exists yet. |
+
+`apps/android` is now a Gradle project (wrapper, library `veil-ads`). Build outputs, APKs and keystores are git-ignored.
+
 ### Google-only search and Chrome addresses (patches 0010, 0011)
 
 | Check | Result on DESKTOP-TUMOL3M |

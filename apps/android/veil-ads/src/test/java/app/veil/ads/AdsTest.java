@@ -13,6 +13,13 @@ public final class AdsTest {
     }
 
     public static void main(String[] args) {
+        run();
+        if (failures > 0) System.exit(1);
+        System.out.println("ok");
+    }
+
+    /** Runs every check and counts failures; the Gradle test calls this so a failure cannot exit the JVM. */
+    static void run() {
         String A = AdPolicy.TEST_APP_ID, B = AdPolicy.TEST_BANNER_UNIT_ID, I = AdPolicy.TEST_INTERSTITIAL_UNIT_ID;
         check(A.equals("ca-app-pub-3940256099942544~3347511713"), "test app id");
         check(B.equals("ca-app-pub-3940256099942544/6300978111"), "test banner id");
@@ -43,7 +50,5 @@ public final class AdsTest {
         p.reset();
         check(!p.noteNewTab(0), "reset: count restarts");
 
-        if (failures > 0) System.exit(1);
-        System.out.println("ok");
     }
 }

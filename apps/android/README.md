@@ -1,14 +1,14 @@
 # VEIL on Android: Google AdMob (TEST IDs)
 
-There is no Android app in this repository yet (no Gradle project, no GeckoView/Fenix patch).
-`veil-ads/` is the AdMob layer for it, ready to drop in:
+There is no Android app in this repository yet (no GeckoView/Fenix patch). `apps/android` is a Gradle
+build (wrapper, AGP 8.7.3, compileSdk 35) with one library, `veil-ads/`, the AdMob layer for it:
 
 - `AdPolicy.java`, `InterstitialPacer.java`: plain Java, the same rules as the iOS app
   (`apps/apple/VeilLogic`). Tested on any JDK by `veil-qa/tests/test_android_ads.py`.
 - `VeilAds.java`: the adapter for `com.google.android.gms:play-services-ads` (pin the version
   in the app build). One 320x50 banner for the start page's ad slot, one interstitial on a
   new tab (never on the first; at most every fourth, 3 minutes apart), non-personalized
-  (`npa=1`), muted. **Not compiled or run here**: no Android build exists to compile it.
+  (`npa=1`), muted. Compiled against the real SDK (play-services-ads 23.6.0) by `./gradlew assembleDebug testDebugUnitTest lintDebug`.
 - `AndroidManifest.xml`: merge into the app manifest.
 
 **IDs are Google's public TEST IDs** (App `ca-app-pub-3940256099942544~3347511713`, banner

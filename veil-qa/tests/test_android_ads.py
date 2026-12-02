@@ -35,9 +35,18 @@ def test_manifest_uses_test_ids_marked_test():
 
 @pytest.mark.skipif(not (shutil.which("javac") and shutil.which("java")), reason="no JDK")
 def test_java_policy_and_pacer():
-    sources = [str(p) for p in MOD.rglob("*.java") if p.name != "VeilAds.java"]
+    sources = [str(p) for p in MOD.rglob("*.java") if p.name not in ("VeilAds.java", "AdsJUnitTest.java")]
     with tempfile.TemporaryDirectory() as out:
         subprocess.run(["javac", "-encoding", "UTF-8", "-d", out, *sources], check=True)
         r = subprocess.run(["java", "-cp", out, "app.veil.ads.AdsTest"], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     assert r.stdout.strip() == "ok"
+
+
+def test_gradle_project_pins_sdk_and_has_no_secrets():
+    root = MOD.parent
+    gradle = (MOD / "build.gradle.kts").read_text(encoding="utf-8")
+    assert "play-services-ads:" in gradle and "+" not in gradle.split("play-services-ads:")[1].split('"')[0]
+    for p in root.rglob("*"):
+        assert p.suffix not in {".jks", ".keystore", ".apk", ".aab"}, p
+    assert (root / "gradlew").is_file() and (root / "gradle/wrapper/gradle-wrapper.properties").is_file()

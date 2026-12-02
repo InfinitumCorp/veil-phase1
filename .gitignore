@@ -12,3 +12,10 @@ xcuserdata/
 *.xcuserstate
 # v2fly geoip.dat and geosite.dat, fetched and hash-checked. Never commit the binaries.
 veil-browser/data/geo/cache/
+apps/android/.gradle/
+apps/android/**/build/
+apps/android/local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
