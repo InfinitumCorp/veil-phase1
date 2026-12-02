@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Merge into the Android app's manifest. The App ID below is Google's TEST App ID (TEST).
+     Replace it with Infinitum's production App ID through the build, not by hand-editing here. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application>
+        <!-- TEST App ID -->
+        <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID"
+                   android:value="ca-app-pub-3940256099942544~3347511713" />
+        <!-- TEST units, read by AdPolicy through VeilAds -->
+        <meta-data android:name="app.veil.ads.BANNER_UNIT_ID"
+                   android:value="ca-app-pub-3940256099942544/6300978111" />
+        <meta-data android:name="app.veil.ads.INTERSTITIAL_UNIT_ID"
+                   android:value="ca-app-pub-3940256099942544/1033173712" />
+    </application>
+</manifest>

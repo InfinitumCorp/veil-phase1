@@ -2,6 +2,16 @@
 
 Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and how it was checked.
 
+## 3 December 2026 (Europe/Moscow)
+
+### Android AdMob layer (TEST IDs)
+
+- New `apps/android/veil-ads`: `AdPolicy` and `InterstitialPacer` (plain Java ports of the iOS
+  rules), `VeilAds` (AdMob adapter: banner, paced interstitial, `npa=1`, muted) and a manifest
+  fragment with Google's TEST IDs. Checked: `veil-qa/tests/test_android_ads.py` (3 passed; the
+  Java test compiles with the JDK and runs). `VeilAds.java` is **not compiled**: there is no
+  Android build here. HRVST on Android is not ported (no app yet). No production ID added.
+
 ## 2 December 2026 (Europe/Moscow)
 
 ### Late session: audit of AdMob and HRVST coverage
