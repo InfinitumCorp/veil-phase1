@@ -2,6 +2,18 @@
 
 Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and how it was checked.
 
+## 3 December 2026 (Europe/Moscow), HRVST over Tor on Android
+
+| Check | Result on DESKTOP-TUMOL3M |
+| --- | --- |
+| `apps/android: ./gradlew assembleDebug testDebugUnitTest lintDebug` | BUILD SUCCESSFUL; 12 JUnit tests (3 new for `TorTransport`), lint clean |
+| `pytest veil-qa/tests` / `node --test veil-qa/tests/js/` | 268 passed, 3 skipped / 237 passed, 1 skipped, before this change |
+| Device | Android modules are libraries with no APK: nothing to install or launch |
+
+`veil-hrvst/TorTransport.java`: the `HrvstUsage.Transport` VEIL must use. HttpURLConnection through VEIL's Tor
+SOCKS proxy, host name left unresolved (proxy does the DNS, checked by a SOCKS 5 stub that records the name),
+Bearer header, no redirects, null on network failure, never a direct fallback (test with a dead proxy).
+
 ## 3 December 2026 (Europe/Moscow), HRVST sender on Android
 
 | Check | Result on DESKTOP-TUMOL3M |
