@@ -47,3 +47,20 @@ def test_patched_module_matches_source(root, name):
     assert blob == blob_id(path.read_bytes()), (
         f"{name} changed since the series was cut; recut with `make patches` "
         "(on Windows: VEIL_REPLAY_0001=<pending 0001 patch> cut_patches.py)")
+
+
+CHROME_FILES = ["home/home.html", "home/home.js", "shared/bridge.js", "shared/veil.css",
+                "i18n/i18n.js", "i18n/i18n.css", "i18n/start.js", "i18n/catalogs.js"]
+
+
+@pytest.mark.parametrize("rel", CHROME_FILES)
+def test_patched_start_page_matches_source(root, rel):
+    blob = final_blobs(root).get(f"browser/components/veil/content/{rel}")
+    assert blob, f"{rel} is not installed by the pending series"
+    assert blob == blob_id((root / "veil-chrome" / "src" / rel).read_bytes()), (
+        f"veil-chrome/src/{rel} changed since the series was cut; recut the patches")
+
+
+def test_patched_browser_css_matches_source(root):
+    blob = final_blobs(root).get("browser/components/veil/content/veil-browser.css")
+    assert blob == blob_id((root / "veil-browser" / "src" / "glue" / "veil-browser.css").read_bytes())
