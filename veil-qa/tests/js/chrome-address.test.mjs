@@ -20,6 +20,14 @@ test("well-known Chrome names open VEIL's matching pages", () => {
   assert.equal(resolve("chrome://newtab").url, "about:newtab");
 });
 
+test("Chrome's list and diagnostic pages open the matching about: page", () => {
+  for (const [typed, url] of [["chrome://about", "about:about"], ["chrome://chrome-urls", "about:about"],
+    ["chrome://policy", "about:policies"], ["chrome://components", "about:addons"],
+    ["chrome://credits", "about:license"], ["chrome://gpu", "about:support"]]) {
+    assert.equal(resolve(typed).url, url, typed);
+  }
+});
+
 test("history and bookmarks open the Library, not a page", () => {
   assert.deepEqual(resolve("chrome://history"), { name: "history", url: null, library: "History" });
   assert.deepEqual(resolve("chrome://bookmarks/"), { name: "bookmarks", url: null, library: "UnsortedBookmarks" });

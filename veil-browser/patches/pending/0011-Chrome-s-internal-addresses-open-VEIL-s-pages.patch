@@ -23,10 +23,10 @@ VEIL-Tag: chrome
 VEIL-Reason: Chrome users' addresses must work without leaking what they typed
 ---
  .../urlbar/UrlbarProvidersManager.sys.mjs     |   6 +
- .../components/veil/VeilChromeAddress.sys.mjs | 141 ++++++++++++++++++
- .../veil/VeilChromeUrlbarProvider.sys.mjs     |  95 ++++++++++++
+ .../components/veil/VeilChromeAddress.sys.mjs | 151 ++++++++++++++++++
+ .../veil/VeilChromeUrlbarProvider.sys.mjs     |  95 +++++++++++
  browser/components/veil/moz.build             |   2 +
- 4 files changed, 244 insertions(+)
+ 4 files changed, 254 insertions(+)
  create mode 100644 browser/components/veil/VeilChromeAddress.sys.mjs
  create mode 100644 browser/components/veil/VeilChromeUrlbarProvider.sys.mjs
 
@@ -49,10 +49,10 @@ index e3159adab576864558a946fb055b46ec129122d5..70c220b845b6545c070fadddbceb246e
      name: "VeilUrlbarProvider",
 diff --git a/browser/components/veil/VeilChromeAddress.sys.mjs b/browser/components/veil/VeilChromeAddress.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..148aaafcf032c13b4c11df5da2665e3d7b8189ec
+index 0000000000000000000000000000000000000000..f05248aca8287ab396b2e81a54e2ff0070c86453
 --- /dev/null
 +++ b/browser/components/veil/VeilChromeAddress.sys.mjs
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,151 @@
 +/* Chrome's internal addresses in VEIL's address bar (patch 0011).
 + *
 + * People coming from Chrome type chrome://settings, chrome://history and so
@@ -114,6 +114,16 @@ index 0000000000000000000000000000000000000000..148aaafcf032c13b4c11df5da2665e3d
 +  "net-internals": "about:networking",
 +  "dns": "about:networking#dns",
 +  "serviceworker-internals": "about:serviceworkers",
++  about: "about:about",
++  "chrome-urls": "about:about",
++  "about-urls": "about:about",
++  policy: "about:policies",
++  plugins: "about:addons",
++  components: "about:addons",
++  credits: "about:license",
++  terms: "about:license",
++  gpu: "about:support",
++  accessibility: "about:preferences#general",
 +  "sync-internals": null,
 +  "password-manager": null,
 +  passwords: null,

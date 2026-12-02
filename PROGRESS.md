@@ -2,6 +2,18 @@
 
 Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and how it was checked.
 
+## 3 December 2026 (Europe/Moscow), more Chrome names (patch 0011 recut)
+
+| Check | Result on DESKTOP-TUMOL3M |
+| --- | --- |
+| `apps/android: ./gradlew assembleDebug testDebugUnitTest lintDebug` | BUILD SUCCESSFUL |
+| `node --test veil-qa/tests/js/` | 237 passed, 1 skipped |
+| `pytest veil-qa/tests` (16.0.3 trees set, `VEIL_REPLAY_0001`) | 271 passed, incl. all 3 e2e: committed series equals a fresh cut |
+| Device | Android modules are libraries with no APK: nothing to install or launch |
+
+`chrome://about`, `chrome-urls`, `policy`, `plugins`, `components`, `credits`, `terms`, `gpu` and `accessibility` now open
+the matching `about:` page. Pages Tor Browser turns off (`about:telemetry`, crash reports) are deliberately not mapped.
+
 ## 3 December 2026 (Europe/Moscow), QA test repairs after the androidTest commit
 
 | Check | Result on DESKTOP-TUMOL3M |
