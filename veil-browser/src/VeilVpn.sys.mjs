@@ -559,15 +559,25 @@ async function firefoxConnect({ host, port, tls, servername }) {
   }
   try {
     const transport = sts.createTransport(tls ? ["ssl"] : [], tls ? servername : host, port, null, null);
-    await new Promise((resolve, reject) => {
-      transport.setEventSink({
-        onTransportStatus(_t, status) {
-          if (status === Ci.nsISocketTransport.STATUS_CONNECTED_TO) resolve();
-        },
-      }, Services.tm.currentThread);
-      const timer = Cc["@mozilla.org/timer;1"].createInstance(Ci.nsITimer);
-      timer.initWithCallback(() => reject(new VpnError("tunnel-down")), 15000, Ci.nsITimer.TYPE_ONE_SHOT);
-    });
+    // The timer is held until the dial settles: an nsITimer nothing refers
+    // to can be collected before it fires, which would let a dead node hang
+    // the dial forever instead of reporting tunnel-down.
+    const timer = Cc["@mozilla.org/timer;1"].createInstance(Ci.nsITimer);
+    try {
+      await new Promise((resolve, reject) => {
+        transport.setEventSink({
+          onTransportStatus(_t, status) {
+            if (status === Ci.nsISocketTransport.STATUS_CONNECTED_TO) resolve();
+          },
+        }, Services.tm.currentThread);
+        timer.initWithCallback(() => {
+          try { transport.close(globalThis.Cr.NS_ERROR_NET_TIMEOUT); } catch { /* already closed */ }
+          reject(new VpnError("tunnel-down"));
+        }, 15000, Ci.nsITimer.TYPE_ONE_SHOT);
+      });
+    } finally {
+      timer.cancel();
+    }
     return xpcomConnection(transport);
   } finally {
     if (pinned) {
@@ -632,6 +642,9 @@ function firefoxTor() {
     },
   };
 }
+
+// Exposed for the Node tests, which supply stand-ins for Cc, Ci and Services.
+export const _firefoxConnectForTest = firefoxConnect;
 
 /** Browser entry. A no-op until veil.vpn.enabled is true. */
 export const VeilVpn = {

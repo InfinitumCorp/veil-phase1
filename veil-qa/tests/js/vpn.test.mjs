@@ -695,3 +695,70 @@ test("errors do not contain the credential", () => {
     }[name]),
   }), err => err.code === "host-not-allowed" && !String(err).includes(secret) && !JSON.stringify(err).includes(secret));
 });
+
+// ---------------------------------------------------------------- Firefox dial
+
+function fakeXpcom({ connects }) {
+  const log = { timers: [], closed: [], overrides: [], cleared: [] };
+  const stream = { QueryInterface() { return this; }, asyncWait() {} };
+  const transport = {
+    setEventSink(sink) {
+      if (connects) queueMicrotask(() => sink.onTransportStatus(this, 0x804b0004));
+    },
+    close(code) { log.closed.push(code); },
+    openInputStream: () => stream,
+    openOutputStream: () => stream,
+  };
+  const services = {
+    "@mozilla.org/network/socket-transport-service;1": { createTransport: () => transport },
+    "@mozilla.org/network/native-dns-override;1": {
+      addIPOverride: (name, ip) => log.overrides.push([name, ip]),
+      clearHostOverride: name => log.cleared.push(name),
+    },
+  };
+  const instances = {
+    "@mozilla.org/timer;1": () => {
+      const timer = { cancelled: false, initWithCallback(fn, ms) { this.fn = fn; this.ms = ms; }, cancel() { this.cancelled = true; } };
+      log.timers.push(timer);
+      return timer;
+    },
+    "@mozilla.org/binaryinputstream;1": () => ({ setInputStream() {} }),
+  };
+  const Cc = new Proxy({}, { get: (_, id) => ({ getService: () => services[id], createInstance: () => instances[id]() }) });
+  const Ci = new Proxy({ nsISocketTransport: { STATUS_CONNECTED_TO: 0x804b0004 }, nsITimer: { TYPE_ONE_SHOT: 0 } },
+    { get: (target, k) => target[k] ?? {} });
+  const saved = { Cc: globalThis.Cc, Ci: globalThis.Ci, Cr: globalThis.Cr, Services: globalThis.Services };
+  Object.assign(globalThis, { Cc, Ci, Cr: { NS_ERROR_NET_TIMEOUT: 0x804b000e, NS_OK: 0 },
+    Services: { tm: { currentThread: {} } } });
+  return { log, restore: () => Object.assign(globalThis, saved) };
+}
+
+test("a node that never answers ends the dial with tunnel-down after 15 s, and the timer is held", async () => {
+  const { log, restore } = fakeXpcom({ connects: false });
+  try {
+    const dial = vpn._firefoxConnectForTest({ host: "192.0.2.7", port: 443, tls: true, servername: "vpn-use2.infinitumveilvpn.app" });
+    await new Promise(r => setImmediate(r));
+    assert.equal(log.timers.length, 1);
+    assert.equal(log.timers[0].ms, 15000);
+    log.timers[0].fn();                               // the timer fires
+    await assert.rejects(dial, err => err.message.includes("tunnel-down") || err.code === "tunnel-down");
+    assert.deepEqual(log.closed, [0x804b000e], "the half-open socket is closed");
+    assert.deepEqual(log.overrides, [["vpn-use2.infinitumveilvpn.app", "192.0.2.7"]]);
+    assert.deepEqual(log.cleared, ["vpn-use2.infinitumveilvpn.app"], "the DNS pin is removed");
+    assert.equal(log.timers[0].cancelled, true);
+  } finally {
+    restore();
+  }
+});
+
+test("a node that answers cancels the dial timer", async () => {
+  const { log, restore } = fakeXpcom({ connects: true });
+  try {
+    const conn = await vpn._firefoxConnectForTest({ host: "192.0.2.7", port: 16080, tls: false });
+    assert.equal(typeof conn.readSome, "function");
+    assert.equal(log.timers[0].cancelled, true);
+    assert.deepEqual(log.closed, []);
+  } finally {
+    restore();
+  }
+});
