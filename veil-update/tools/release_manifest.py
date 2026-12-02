@@ -119,7 +119,7 @@ def load_channel_key(channels_path: Path, channel: str) -> Ed25519PublicKey:
 
 
 def verify(manifest: dict, channels_path: Path, artifacts: Path | None = None,
-           installed: str | None = None) -> None:
+           installed: str | None = None, pin: Path | None = None) -> None:
     if manifest.get("schema") != 1:
         raise ManifestError("unsupported manifest schema")
     channel = manifest.get("channel")
@@ -143,6 +143,18 @@ def verify(manifest: dict, channels_path: Path, artifacts: Path | None = None,
         raise ManifestError(
             f"version {manifest['version']} is not newer than installed {installed} (downgrade or replay)")
 
+    if pin is not None:
+        # The upstream this build was made from must be the one VEIL pins
+        # (veil-build/veil.conf via bootstrap's pin.lock): a manifest for a
+        # build of some other upstream must not be rolled out.
+        expected, recorded = read_pin(pin), manifest.get("upstream")
+        if not isinstance(recorded, dict):
+            raise ManifestError("manifest does not record its upstream pin")
+        drift = [k for k in PIN_KEYS if recorded.get(k) != expected[k]]
+        if drift:
+            raise ManifestError("upstream pin differs from " + pin.name + ": " + ", ".join(
+                f"{k} manifest={recorded.get(k)!r} expected={expected[k]!r}" for k in drift))
+
     if artifacts is not None:
         for art in manifest.get("artifacts", []):
             path = artifacts / art["name"]
@@ -165,6 +177,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("verify"); p.add_argument("manifest", type=Path)
     p.add_argument("--channels", type=Path, required=True)
     p.add_argument("--artifacts", type=Path); p.add_argument("--installed")
+    p.add_argument("--pin", type=Path, help="pin.lock the build must match (from bootstrap.sh)")
     args = ap.parse_args(argv)
 
     try:
@@ -181,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"signed {args.manifest}")
         else:
             m = json.loads(args.manifest.read_text(encoding="utf-8"))
-            verify(m, args.channels, args.artifacts, args.installed)
+            verify(m, args.channels, args.artifacts, args.installed, args.pin)
             print(f"ok: {m['channel']} {m['version']} for {m['target']}, signature valid")
         return 0
     except (ManifestError, OSError, json.JSONDecodeError, ValueError) as exc:

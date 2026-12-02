@@ -119,10 +119,10 @@ def no_update() -> str:
 def build(manifest: dict, channels_path: Path, artifacts: Path, *, published_at: str,
           mar_base_url: str, platform_version: str, build_id: str,
           now: dt.datetime | None = None, installed: str | None = None,
-          details_url: str | None = None) -> str:
+          details_url: str | None = None, pin: Path | None = None) -> str:
     # Signature, channel key and every artifact hash first: nothing below
     # runs on a manifest that is not exactly what the channel key signed.
-    rm.verify(manifest, channels_path, artifacts)
+    rm.verify(manifest, channels_path, artifacts, pin=pin)
     channel, version = manifest["channel"], manifest["version"]
 
     if installed is not None and rm.parse_version(version) <= rm.parse_version(installed):
@@ -177,6 +177,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--build-id", required=True)
     p.add_argument("--details-url")
     p.add_argument("--installed")
+    p.add_argument("--pin", type=Path, help="pin.lock the build must match (from bootstrap.sh)")
     p.add_argument("--now", help=argparse.SUPPRESS)
     p.add_argument("-o", "--out", type=Path, required=True)
     args = ap.parse_args(argv)
@@ -187,7 +188,7 @@ def main(argv: list[str] | None = None) -> int:
                     published_at=args.published_at, mar_base_url=args.mar_base_url,
                     platform_version=args.platform_version, build_id=args.build_id,
                     now=parse_utc(args.now) if args.now else None,
-                    installed=args.installed, details_url=args.details_url)
+                    installed=args.installed, details_url=args.details_url, pin=args.pin)
         args.out.write_text(xml, encoding="utf-8", newline="\n")
         print(f"wrote {args.out}")
         return 0

@@ -171,3 +171,13 @@ def test_cli(env, tmp_path):
                     "--mar-base-url", "https://cdn.example.org/veil", "--platform-version", "153.6.0",
                     "--build-id", "20261201090000", "--now", "2026-12-01T10:00:00Z",
                     "-o", str(out)]) == 1
+
+
+def test_update_xml_refuses_a_build_of_another_upstream(env):
+    tmp, _, _ = env
+    m = signed(env)
+    assert ET.fromstring(build(env, m, pin=tmp / "pin.lock")).tag == "updates"
+    other = tmp / "other.lock"
+    other.write_bytes((tmp / "pin.lock").read_bytes().replace(b"v-tor_browser_tag", b"v-other-tag"))
+    with pytest.raises(rm.ManifestError, match="upstream pin differs"):
+        build(env, m, pin=other)

@@ -17,12 +17,13 @@ only public keys and certificates are committed.
 1. Two builders run `veil-build/build.sh` and `compare_builds.py` confirms identical hashes.
 2. `release_manifest.py create` records artifacts, sizes, hashes and the upstream pin.
 3. The HSM signs the manifest; it is published.
-4. After `rollout_hold_hours`, the update is served. Anyone can run `release_manifest.py verify` against their own build in the meantime.
+4. After `rollout_hold_hours`, the update is served. Anyone can run `release_manifest.py verify` against their own build in the meantime;
+   `--pin work/pin.lock` (written by `bootstrap.sh`) also refuses a manifest whose recorded upstream differs from the pin.
 5. `tools/update_xml.py build` writes the `update.xml` the browser's updater reads. It
    re-verifies the signature and every artifact hash, refuses until the channel's
    `rollout_hold_hours` have passed since `--published-at`, serves the MAR only from
    `https://` (or `http://` on a `.onion` host, never the `.invalid` placeholder), and
-   records the MAR's SHA-512. With `--installed` at or above the release it writes an
+   records the MAR's SHA-512. `--pin` applies the same upstream check. With `--installed` at or above the release it writes an
    empty `<updates></updates>`: no update, never a downgrade.
 
 ```sh

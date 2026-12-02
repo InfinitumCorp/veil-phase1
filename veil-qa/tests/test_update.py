@@ -129,3 +129,24 @@ def test_cli_round_trip(env):
     assert rm.main(["verify", str(out), "--channels", str(tmp / "channels.json"),
                     "--artifacts", str(art), "--installed", "1.0.0"]) == 0
     assert "signature" in json.loads(out.read_text(encoding="utf-8"))
+
+
+def test_pin_must_match_the_build_being_verified(env):
+    tmp, _, art = env
+    m = make(env)
+    rm.verify(m, tmp / "channels.json", art, pin=tmp / "pin.lock")
+    other = tmp / "other.lock"
+    other.write_text(PIN.replace("v-tor_browser_commit", "v-elsewhere"), encoding="utf-8", newline="\n")
+    with pytest.raises(rm.ManifestError, match="tor_browser_commit"):
+        rm.verify(m, tmp / "channels.json", art, pin=other)
+
+
+def test_cli_verify_checks_the_pin(env, tmp_path):
+    tmp, keys, art = env
+    out = tmp / "m.json"
+    out.write_text(json.dumps(make(env)), encoding="utf-8", newline="\n")
+    base = ["verify", str(out), "--channels", str(tmp / "channels.json")]
+    assert rm.main(base + ["--pin", str(tmp / "pin.lock")]) == 0
+    bad = tmp / "bad.lock"
+    bad.write_text(PIN.replace("v-tor_browser_version", "v-15.0"), encoding="utf-8", newline="\n")
+    assert rm.main(base + ["--pin", str(bad)]) == 1
