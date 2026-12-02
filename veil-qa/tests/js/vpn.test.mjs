@@ -807,7 +807,16 @@ const socksConnect = name => {
   return Uint8Array.of(5, 1, 0, 5, 1, 0, 3, host.length, ...host, 1, 187);
 };
 
-const settle = () => new Promise(resolve => setTimeout(resolve, 50));
+// Wait for the relay to reach a state instead of a fixed delay: a fixed
+// 50 ms was too short for a 70 KB encrypted burst on a loaded host.
+async function until(predicate, what, ms = 10000) {
+  const deadline = Date.now() + ms;
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+}
+const written = conn => conn.writes.reduce((n, w) => n + w.length, 0);
 
 test("a Tor burst larger than one Shadowsocks 2022 chunk is split, not dropped", async () => {
   const key = crypto.getRandomValues(new Uint8Array(32));
@@ -817,7 +826,15 @@ test("a Tor burst larger than one Shadowsocks 2022 chunk is split, not dropped",
   for (let i = 0; i < burst.length; i++) burst[i] = i % 251;
   const client = memConn([socksConnect("guard.example"), burst], { hang: true });
   accept(client);
-  await settle();
+  // Every chunk carries a tag, so the wire exceeds the burst only near the
+  // end; then wait until nothing more is written for a few polls.
+  let last = -1, still = 0;
+  await until(() => {
+    const now = written(upstream);
+    still = now === last ? still + 1 : 0;
+    last = now;
+    return upstream.closed || (now > burst.length && still >= 4);
+  }, "the burst to reach the node");
   assert.equal(upstream.closed, false, "the connection stays up");
   const wire = memConn([tunnel.concat(...upstream.writes)]);
   const reader = buffered(wire);
@@ -836,7 +853,7 @@ test("when the node hangs up, Tor's side of the relay is closed too", async () =
   const accept = await bridgeWith({ transport: "http-connect", host: "192.0.2.9", port: 443, username: "u", password: "p" }, upstream);
   const client = memConn([socksConnect("guard.example")], { hang: true });
   accept(client);
-  await settle();
+  await until(() => client.closed && upstream.closed, "both sides to close");
   assert.equal(client.closed, true, "Tor sees the channel end");
   assert.equal(upstream.closed, true);
 });
@@ -846,7 +863,7 @@ test("when Tor hangs up, the node connection is closed too", async () => {
   const accept = await bridgeWith({ transport: "http-connect", host: "192.0.2.9", port: 443, username: "u", password: "p" }, upstream);
   const client = memConn([socksConnect("guard.example")]);
   accept(client);
-  await settle();
+  await until(() => client.closed && upstream.closed, "both sides to close");
   assert.equal(upstream.closed, true);
   assert.equal(client.closed, true);
 });
