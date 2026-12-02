@@ -150,7 +150,8 @@ def test_committed_patches_match_a_fresh_cut(root, tmp_path):
             (TBB, "veil-build/tools/cut_build_patches.py", "veil-build/patches/pending")):
         tree = tmp_path / Path(script).stem
         git("clone", "-q", tree_env, str(tree))
-        base = "upstream" if tree_env == SUBSET else pinned_tbb_tag(root)
+        # A clone has the subset's base only as origin/upstream (HEAD may be another branch).
+        base = "origin/upstream" if tree_env == SUBSET else pinned_tbb_tag(root)
         git("checkout", "-q", "-B", "cut", base, cwd=tree)
         out = tmp_path / (Path(script).stem + "-out")
         r = run([PYTHON, "-I", str(root / script), str(tree), str(out)], capture_output=True, text=True)
