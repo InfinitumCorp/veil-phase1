@@ -19,6 +19,7 @@ struct StartPageView: View {
                     center
                     Spacer(minLength: 0)
                     launcher
+                    VeilAdBanner()
                     footer
                 }
                 .frame(minHeight: geo.size.height)

@@ -27,6 +27,7 @@ private struct BrowserWindow: View {
 
     var body: some View {
         BrowserRoot(model: model)
+            .onAppear { VeilAds.shared.start() }
         #if os(macOS)
         .frame(minWidth: 720, minHeight: 520)
         .onAppear(perform: styleWindow)

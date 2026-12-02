@@ -22,6 +22,7 @@
 		3936A903AE78A4597BE77C44 /* StartPageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED9A333D2F29EBDB6893C71B /* StartPageView.swift */; };
 		ECB66731305ECAFDA52F493A /* TorClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64AD039E9BEDF09FED8CF238 /* TorClient.swift */; };
 		443B00D6A99075FC616184AC /* TorConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D3C55C11B28D0B743005DBE /* TorConfiguration.swift */; };
+		8E47BD7156B0AEB6343CB050 /* VeilAds.swift in Sources */ = {isa = PBXBuildFile; fileRef = 668745157871F7C62C3D0C9A /* VeilAds.swift */; };
 		4A4C7DFAFB745C5F916187D6 /* VeilApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C3F23C870CEB1F5461242E6 /* VeilApp.swift */; };
 		1BA37070533BCE4B60CADC4B /* VeilCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8B6AD3135274724CC58F635 /* VeilCopy.swift */; };
 		75D27CCBA89892AD82167B1B /* VeilTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37A63D402190107C5BD85F59 /* VeilTheme.swift */; };
@@ -32,6 +33,7 @@
 		3CF22730B78A2A3D18E9C9C8 /* registry.json in Resources */ = {isa = PBXBuildFile; fileRef = 8A2AD7B5639CCD978D588F9D /* registry.json */; };
 		AB0BC352D7D264F5CF4A2478 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = C66C9C589DF11B2694E53DDF /* PrivacyInfo.xcprivacy */; };
 		1A910AD75E609371219CF951 /* AddressInterpreterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0636BB7D50B47DCB2036EE19 /* AddressInterpreterTests.swift */; };
+		695E91D96EE19397F0047609 /* AdsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0ABAF76F869E2A4358FA327 /* AdsTests.swift */; };
 		2F1E58064459E4B6CC7DDC93 /* ContentRulesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 926E56620BBFB16E3F52AAEC /* ContentRulesTests.swift */; };
 		1DE4DEE468866AE9E71C4A73 /* ProxyGateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20D06E4ECED033F4C9091854 /* ProxyGateTests.swift */; };
 		31C9FF66A78E8DCDA3E9944E /* SettingsStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 385451C9E458C4A3A6DACCD4 /* SettingsStoreTests.swift */; };
@@ -40,6 +42,7 @@
 		91AE72D247714CC7E9B65E9C /* StartPageSmokeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE6CDC15600FF5DC52F6D72D /* StartPageSmokeTests.swift */; };
 		7209FBB15DEA5E3D75DB9767 /* VeilLogic in Frameworks */ = {isa = PBXBuildFile; productRef = 0D49AF8A67D6E5FC97ECEE44 /* VeilLogic */; };
 		7E29495A4D7F63C8037D1484 /* CTor in Frameworks */ = {isa = PBXBuildFile; productRef = 7C4FF247063AFCEFDBA5E6FE /* CTor */; };
+		4BD2F65EEE111E7DE4811CA6 /* GoogleMobileAds in Frameworks */ = {isa = PBXBuildFile; platformFilters = (ios, ); productRef = 4BE3944A42FAC4F6BED532ED /* GoogleMobileAds */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -75,6 +78,7 @@
 		ED9A333D2F29EBDB6893C71B /* StartPageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartPageView.swift; sourceTree = "<group>"; };
 		64AD039E9BEDF09FED8CF238 /* TorClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TorClient.swift; sourceTree = "<group>"; };
 		9D3C55C11B28D0B743005DBE /* TorConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TorConfiguration.swift; sourceTree = "<group>"; };
+		668745157871F7C62C3D0C9A /* VeilAds.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VeilAds.swift; sourceTree = "<group>"; };
 		6C3F23C870CEB1F5461242E6 /* VeilApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VeilApp.swift; sourceTree = "<group>"; };
 		C8B6AD3135274724CC58F635 /* VeilCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VeilCopy.swift; sourceTree = "<group>"; };
 		37A63D402190107C5BD85F59 /* VeilTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VeilTheme.swift; sourceTree = "<group>"; };
@@ -82,6 +86,7 @@
 		2B9D15129EDC93324EB8B109 /* WebPrivacy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebPrivacy.swift; sourceTree = "<group>"; };
 		07DCD425B35D9074A01B21F8 /* VeilTorGlue.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = VeilTorGlue.m; sourceTree = "<group>"; };
 		0636BB7D50B47DCB2036EE19 /* AddressInterpreterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddressInterpreterTests.swift; sourceTree = "<group>"; };
+		E0ABAF76F869E2A4358FA327 /* AdsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdsTests.swift; sourceTree = "<group>"; };
 		926E56620BBFB16E3F52AAEC /* ContentRulesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentRulesTests.swift; sourceTree = "<group>"; };
 		20D06E4ECED033F4C9091854 /* ProxyGateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProxyGateTests.swift; sourceTree = "<group>"; };
 		385451C9E458C4A3A6DACCD4 /* SettingsStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsStoreTests.swift; sourceTree = "<group>"; };
@@ -107,6 +112,7 @@
 			files = (
 				7209FBB15DEA5E3D75DB9767 /* VeilLogic in Frameworks */,
 				7E29495A4D7F63C8037D1484 /* CTor in Frameworks */,
+				4BD2F65EEE111E7DE4811CA6 /* GoogleMobileAds in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -141,6 +147,7 @@
 				ED9A333D2F29EBDB6893C71B /* StartPageView.swift */,
 				64AD039E9BEDF09FED8CF238 /* TorClient.swift */,
 				9D3C55C11B28D0B743005DBE /* TorConfiguration.swift */,
+				668745157871F7C62C3D0C9A /* VeilAds.swift */,
 				6C3F23C870CEB1F5461242E6 /* VeilApp.swift */,
 				C8B6AD3135274724CC58F635 /* VeilCopy.swift */,
 				37A63D402190107C5BD85F59 /* VeilTheme.swift */,
@@ -162,6 +169,7 @@
 			isa = PBXGroup;
 			children = (
 				0636BB7D50B47DCB2036EE19 /* AddressInterpreterTests.swift */,
+				E0ABAF76F869E2A4358FA327 /* AdsTests.swift */,
 				926E56620BBFB16E3F52AAEC /* ContentRulesTests.swift */,
 				20D06E4ECED033F4C9091854 /* ProxyGateTests.swift */,
 				385451C9E458C4A3A6DACCD4 /* SettingsStoreTests.swift */,
@@ -219,6 +227,7 @@
 			packageProductDependencies = (
 				0D49AF8A67D6E5FC97ECEE44 /* VeilLogic */,
 				7C4FF247063AFCEFDBA5E6FE /* CTor */,
+				4BE3944A42FAC4F6BED532ED /* GoogleMobileAds */,
 			);
 			productName = Veil;
 			productReference = 36992FD9EFCC35941EC8F506 /* VEIL.app */;
@@ -290,6 +299,7 @@
 			packageReferences = (
 				A7AF58590E9EA820153ACCE9 /* XCLocalSwiftPackageReference "VeilLogic" */,
 				6C294857F1DCC5BB293CE084 /* XCRemoteSwiftPackageReference "Tor.framework" */,
+				4E7F49FE21576EF481586483 /* XCRemoteSwiftPackageReference "swift-package-manager-google-mobile-ads" */,
 			);
 			projectRoot = "";
 			targets = (
@@ -333,6 +343,7 @@
 				3936A903AE78A4597BE77C44 /* StartPageView.swift in Sources */,
 				ECB66731305ECAFDA52F493A /* TorClient.swift in Sources */,
 				443B00D6A99075FC616184AC /* TorConfiguration.swift in Sources */,
+				8E47BD7156B0AEB6343CB050 /* VeilAds.swift in Sources */,
 				4A4C7DFAFB745C5F916187D6 /* VeilApp.swift in Sources */,
 				1BA37070533BCE4B60CADC4B /* VeilCopy.swift in Sources */,
 				75D27CCBA89892AD82167B1B /* VeilTheme.swift in Sources */,
@@ -347,6 +358,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				1A910AD75E609371219CF951 /* AddressInterpreterTests.swift in Sources */,
+				695E91D96EE19397F0047609 /* AdsTests.swift in Sources */,
 				2F1E58064459E4B6CC7DDC93 /* ContentRulesTests.swift in Sources */,
 				1DE4DEE468866AE9E71C4A73 /* ProxyGateTests.swift in Sources */,
 				31C9FF66A78E8DCDA3E9944E /* SettingsStoreTests.swift in Sources */,
@@ -461,6 +473,9 @@
 				"$(inherited)",
 				"-ObjC",
 			);
+			VEIL_ADMOB_APP_ID = "ca-app-pub-3940256099942544~3347511713";
+			VEIL_ADMOB_BANNER_ID = "ca-app-pub-3940256099942544/6300978111";
+			VEIL_ADMOB_INTERSTITIAL_ID = "ca-app-pub-3940256099942544/1033173712";
 			};
 			name = Debug;
 		};
@@ -494,6 +509,9 @@
 				"$(inherited)",
 				"-ObjC",
 			);
+			VEIL_ADMOB_APP_ID = "ca-app-pub-3940256099942544~3347511713";
+			VEIL_ADMOB_BANNER_ID = "ca-app-pub-3940256099942544/6300978111";
+			VEIL_ADMOB_INTERSTITIAL_ID = "ca-app-pub-3940256099942544/1033173712";
 			};
 			name = Release;
 		};
@@ -690,6 +708,14 @@
 				version = "409.16.1";
 			};
 		};
+		4E7F49FE21576EF481586483 /* XCRemoteSwiftPackageReference "swift-package-manager-google-mobile-ads" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/googleads/swift-package-manager-google-mobile-ads.git";
+			requirement = {
+				kind = exactVersion;
+				version = "13.13.0";
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -702,6 +728,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 6C294857F1DCC5BB293CE084 /* XCRemoteSwiftPackageReference "Tor.framework" */;
 			productName = CTor;
+		};
+		4BE3944A42FAC4F6BED532ED /* GoogleMobileAds */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 4E7F49FE21576EF481586483 /* XCRemoteSwiftPackageReference "swift-package-manager-google-mobile-ads" */;
+			productName = GoogleMobileAds;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

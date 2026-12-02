@@ -19,11 +19,11 @@ def hid(text: str) -> str:
 
 
 def file_ref(path: Path) -> str:
-    return hid("ref:" + str(path.relative_to(ROOT)))
+    return hid("ref:" + path.relative_to(ROOT).as_posix())
 
 
 def build_ref(path: Path, phase: str) -> str:
-    return hid(f"build:{phase}:{path.relative_to(ROOT)}")
+    return hid(f"build:{phase}:{path.relative_to(ROOT).as_posix()}")
 
 
 def quote(value: str) -> str:
@@ -164,6 +164,9 @@ def main() -> None:
     prod_logic_app = hid("prod-logic-app")
     build_ctor = hid("build-ctor")
     build_logic_app = hid("build-logic-app")
+    pkg_gma = hid("pkg-google-mobile-ads")
+    prod_gma = hid("prod-google-mobile-ads-app")
+    build_gma = hid("build-google-mobile-ads")
 
     shared = {
         "ALWAYS_SEARCH_USER_PATHS": "NO",
@@ -215,6 +218,14 @@ def main() -> None:
         "TARGETED_DEVICE_FAMILY": "1,2",
         "SWIFT_OBJC_BRIDGING_HEADER": "Veil/Veil-Bridging-Header.h",
         "OTHER_LDFLAGS": ["$(inherited)", "-ObjC"],
+        # Google AdMob, read through Info.plist by AdPolicy (VeilLogic).
+        # TEST IDs: Google's public sample App ID and ad units. They serve
+        # sample ads and earn nothing; a Release build refuses them, so it
+        # shows no ads until these are replaced with Infinitum's production
+        # AdMob App ID and ad unit IDs. Do not paste another product's units.
+        "VEIL_ADMOB_APP_ID": "ca-app-pub-3940256099942544~3347511713",  # TEST
+        "VEIL_ADMOB_BANNER_ID": "ca-app-pub-3940256099942544/6300978111",  # TEST
+        "VEIL_ADMOB_INTERSTITIAL_ID": "ca-app-pub-3940256099942544/1033173712",  # TEST
     }
     test_common = {
         "CODE_SIGN_IDENTITY": "",
@@ -310,6 +321,7 @@ def main() -> None:
 {build_files(swift_ui, "Sources")}
 \t\t{build_logic_app} /* VeilLogic in Frameworks */ = {{isa = PBXBuildFile; productRef = {prod_logic_app} /* VeilLogic */; }};
 \t\t{build_ctor} /* CTor in Frameworks */ = {{isa = PBXBuildFile; productRef = {prod_ctor} /* CTor */; }};
+\t\t{build_gma} /* GoogleMobileAds in Frameworks */ = {{isa = PBXBuildFile; platformFilters = (ios, ); productRef = {prod_gma} /* GoogleMobileAds */; }};
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -340,6 +352,7 @@ def main() -> None:
 \t\t\tfiles = (
 \t\t\t\t{build_logic_app} /* VeilLogic in Frameworks */,
 \t\t\t\t{build_ctor} /* CTor in Frameworks */,
+\t\t\t\t{build_gma} /* GoogleMobileAds in Frameworks */,
 \t\t\t);
 \t\t\trunOnlyForDeploymentPostprocessing = 0;
 \t\t}};
@@ -407,7 +420,7 @@ def main() -> None:
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-{target(APP, "Veil", "VEIL.app", hid("product-app"), "com.apple.product-type.application", [app_sources, app_frameworks, app_resources], [], list_app, [(prod_logic_app, "VeilLogic"), (prod_ctor, "CTor")])}
+{target(APP, "Veil", "VEIL.app", hid("product-app"), "com.apple.product-type.application", [app_sources, app_frameworks, app_resources], [], list_app, [(prod_logic_app, "VeilLogic"), (prod_ctor, "CTor"), (prod_gma, "GoogleMobileAds")])}
 {target(TESTS, "VeilTests", "VeilTests.xctest", hid("product-tests"), "com.apple.product-type.bundle.unit-test", [test_sources, test_frameworks], [dep_tests], list_tests)}
 {target(UITESTS, "VeilUITests", "VeilUITests.xctest", hid("product-ui"), "com.apple.product-type.bundle.ui-testing", [ui_sources, ui_frameworks], [dep_ui], list_ui)}
 /* End PBXNativeTarget section */
@@ -436,6 +449,7 @@ def main() -> None:
 \t\t\tpackageReferences = (
 \t\t\t\t{pkg_local} /* XCLocalSwiftPackageReference "VeilLogic" */,
 \t\t\t\t{pkg_remote} /* XCRemoteSwiftPackageReference "Tor.framework" */,
+\t\t\t\t{pkg_gma} /* XCRemoteSwiftPackageReference "swift-package-manager-google-mobile-ads" */,
 \t\t\t);
 \t\t\tprojectRoot = "";
 \t\t\ttargets = (
@@ -503,6 +517,14 @@ def main() -> None:
 \t\t\t\tversion = "409.16.1";
 \t\t\t}};
 \t\t}};
+\t\t{pkg_gma} /* XCRemoteSwiftPackageReference "swift-package-manager-google-mobile-ads" */ = {{
+\t\t\tisa = XCRemoteSwiftPackageReference;
+\t\t\trepositoryURL = "https://github.com/googleads/swift-package-manager-google-mobile-ads.git";
+\t\t\trequirement = {{
+\t\t\t\tkind = exactVersion;
+\t\t\t\tversion = "13.13.0";
+\t\t\t}};
+\t\t}};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -515,6 +537,11 @@ def main() -> None:
 \t\t\tisa = XCSwiftPackageProductDependency;
 \t\t\tpackage = {pkg_remote} /* XCRemoteSwiftPackageReference "Tor.framework" */;
 \t\t\tproductName = CTor;
+\t\t}};
+\t\t{prod_gma} /* GoogleMobileAds */ = {{
+\t\t\tisa = XCSwiftPackageProductDependency;
+\t\t\tpackage = {pkg_gma} /* XCRemoteSwiftPackageReference "swift-package-manager-google-mobile-ads" */;
+\t\t\tproductName = GoogleMobileAds;
 \t\t}};
 /* End XCSwiftPackageProductDependency section */
 \t}};

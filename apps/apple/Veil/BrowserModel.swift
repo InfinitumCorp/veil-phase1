@@ -383,6 +383,7 @@ final class BrowserModel: ObservableObject {
         addressText = ""
         suggestions = []
         addressFocusToken += 1
+        VeilAds.shared.noteNewTab()
     }
 
     func closeTab(_ id: UUID) {
@@ -479,6 +480,7 @@ final class BrowserModel: ObservableObject {
         dataStore = nil
         sessionGeneration += 1
         toast = "New identity: tabs closed, panel closed, signed out."
+        VeilAds.shared.resetForNewIdentity()
         Task { await tor.newIdentity() }
     }
 

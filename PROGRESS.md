@@ -4,6 +4,36 @@ Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and 
 
 ## 2 December 2026 (Europe/Moscow)
 
+### Night session: AdMob on iOS, Xcode project generator on Windows
+
+1. **Google AdMob in the iOS app** (`apps/apple`; the repository has no
+   Android target). Google Mobile Ads 13.13.0 by SPM, pinned exactly with
+   User Messaging Platform 3.1.0 in `Package.resolved`, linked for iOS only
+   (`platformFilters = (ios, )`). One standard 320×50 banner on the start page
+   between the app row and the footer, and an interstitial when a new tab
+   opens (every fourth tab at most, three minutes apart; New Identity resets).
+   No other UI changed. Non-personalized requests (`npa=1`), no ATT prompt,
+   ads muted.
+   - **IDs are Google's public TEST IDs**, marked TEST in
+     `generate_project.py` (`VEIL_ADMOB_*` build settings → Info.plist).
+     No production AdMob ID was in this tree and none was invented or copied
+     from another product. `AdPolicy` (VeilLogic) refuses TEST IDs in a
+     Release build, so Release shows no ads until production IDs replace them.
+   - **Open decision for William:** the ad SDK's connections do not go over
+     Tor (only the web view is proxied), so the ad server sees the device's
+     IP. See `apps/apple/README.md`, "Ads".
+   - Tests: `AdPolicyTests` (VeilLogic, Linux), `AdsTests` (app, XCTest),
+     `veil-qa/tests/test_apple_project.py` (7 tests: generated project
+     matches the committed one, only TEST IDs anywhere in the tree, Info.plist
+     keys, SKAdNetwork id, exact pin, iOS-only filter). UI smoke tests launch
+     with `VEIL_ADS_OFF` because they assert no web view exists.
+2. **`generate_project.py` gave different object IDs on Windows.** It hashed
+   `str(relative path)`, which has backslashes there, so a regeneration on a
+   Windows host rewrote every ID in `project.pbxproj`. It now hashes the POSIX
+   path; the committed project is byte-identical to the generator's output.
+
+Not run here: `xcodebuild` (needs a Mac; the `apple.yml` job runs it).
+
 ### Evening session: Gate 4 update signing, patch 0005 tooling
 
 | Check | Result on DESKTOP-TUMOL3M |

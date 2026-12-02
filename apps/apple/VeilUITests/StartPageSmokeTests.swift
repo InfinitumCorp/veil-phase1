@@ -3,6 +3,8 @@ import XCTest
 final class StartPageSmokeTests: XCTestCase {
     func testLaunchShowsTheVeilStartPage() {
         let app = XCUIApplication()
+        // Google AdMob's banner is a web view; these checks are about VEIL's own page.
+        app.launchEnvironment["VEIL_ADS_OFF"] = "1"
         app.launch()
         XCTAssertTrue(app.staticTexts["VEIL</>"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.textFields["start.search"].waitForExistence(timeout: 5))
@@ -23,6 +25,8 @@ final class StartPageSmokeTests: XCTestCase {
 
     func testNewTabAndSettings() {
         let app = XCUIApplication()
+        // Google AdMob's banner is a web view; these checks are about VEIL's own page.
+        app.launchEnvironment["VEIL_ADS_OFF"] = "1"
         app.launch()
         let newTab = app.buttons["tabs.new"]
         XCTAssertTrue(newTab.waitForExistence(timeout: 15))

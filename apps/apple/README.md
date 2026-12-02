@@ -35,6 +35,19 @@ Resolving the package needs an Xcode that accepts Swift tools version 6.3. Tor.f
 
 Sign-in with Cumulus://ID is implemented for the day the registry gains a `cid` block: authorization-code flow with PKCE, tokens kept in memory, and the token request allowed only through the loopback SOCKS port. The shipped registry has no `cid` block, so Sign In opens the page from the registry. The token POST uses a URL session created for that proxy. It is not the process-wide shared session.
 
+## Ads (Google AdMob, iOS only)
+
+The iPhone and iPad app links Google Mobile Ads 13.13.0 (Swift Package Manager, pinned exactly; the build file is filtered to iOS, so the Mac app does not link it). There are two placements:
+
+- one standard 320×50 banner on the start page, between the app row and the footer (`VeilAdBanner` in `VeilAds.swift`);
+- an interstitial when a new tab opens, at most every fourth tab and never twice within three minutes (`InterstitialPacer` in VeilLogic). New Identity resets the pacing.
+
+The IDs come from the build settings `VEIL_ADMOB_APP_ID`, `VEIL_ADMOB_BANNER_ID` and `VEIL_ADMOB_INTERSTITIAL_ID` in `scripts/generate_project.py`, through Info.plist. **The repository carries only Google's public TEST IDs** (App ID `ca-app-pub-3940256099942544~3347511713`, banner `…/6300978111`, interstitial `…/1033173712`). A Debug build shows Google's sample ads. A Release build refuses TEST IDs (`AdPolicy` in VeilLogic) and shows no ads until Infinitum's production App ID and ad units replace them in the generator; it also refuses IDs that mix publishers or mix TEST and production. `veil-qa/tests/test_apple_project.py` fails if any non-TEST AdMob ID is committed.
+
+Requests ask for non-personalized ads (`npa=1`). The app never shows the App Tracking Transparency prompt, so the SDK gets no advertising identifier, and sound from ads is muted. Unit tests never reach an ad server (`VeilAds` is inert under XCTest, or with `VEIL_ADS_OFF` set).
+
+**Tor:** the Google Mobile Ads SDK opens its own connections. Only the browsing web view is pointed at Tor's SOCKS port, so ad requests leave the device directly, from the device's own IP address, not over Tor. Pages the user browses still go only over Tor and the ad SDK does not see them, but the ad server sees that this device runs VEIL. Before a Release build carries production IDs, decide whether that is acceptable for VEIL; App Store privacy labels must then declare the SDK's data collection (Google ships its own privacy manifest inside the SDK).
+
 ## App Store
 
 App Store Review Guideline 2.5.6 requires iOS apps that browse the web to use WebKit. VEIL uses `WKWebView` on both platforms. Gecko and Chromium are not part of this app, so Tor Browser's fingerprinting patches cannot be copied here. A mismatched desktop user agent would make the app easier to single out. The user agent is left as WebKit's own.

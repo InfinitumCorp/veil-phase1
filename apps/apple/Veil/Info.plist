@@ -28,6 +28,21 @@
 	<string>© 2026 Infinitum Corporation</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<true/>
+	<key>GADApplicationIdentifier</key>
+	<string>$(VEIL_ADMOB_APP_ID)</string>
+	<key>VEILAdMobBannerUnitID</key>
+	<string>$(VEIL_ADMOB_BANNER_ID)</string>
+	<key>VEILAdMobInterstitialUnitID</key>
+	<string>$(VEIL_ADMOB_INTERSTITIAL_ID)</string>
+	<key>GADDelayAppMeasurementInit</key>
+	<true/>
+	<key>SKAdNetworkItems</key>
+	<array>
+		<dict>
+			<key>SKAdNetworkIdentifier</key>
+			<string>cstr6suwn9.skadnetwork</string>
+		</dict>
+	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
