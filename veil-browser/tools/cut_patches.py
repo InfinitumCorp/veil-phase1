@@ -582,7 +582,7 @@ their SHA-256 and writes a gitignored cache.""",
 def p0009_hrvst(t: Tree) -> None:
     modules = (P0002_MODULES + ["VeilAnonymityGuard.sys.mjs", "VeilAppCommands.sys.mjs",
                                 "VeilUrlbarProvider.sys.mjs"] + VPN_MODULES + GEO_MODULES + ["VeilHRVST.sys.mjs"])
-    for name in ("VeilHRVST.sys.mjs", "VeilBrowser.sys.mjs", "AboutVeilHomeParent.sys.mjs"):
+    for name in ("VeilHRVST.sys.mjs", "VeilBrowser.sys.mjs", "AboutVeilHomeParent.sys.mjs", "VeilUrlbarProvider.sys.mjs"):
         t.write(f"{COMPONENT}/{name}", module_text(name, hrvst=True))
     write_component(t, modules, {**HOME_CONTENT, **ICONS, "geo/geo-lock.json": "content/geo/geo-lock.json"})
     t.commit("chrome", "Usage for Infinitum HRVST while signed in", """
@@ -592,8 +592,9 @@ the person's Cumulus://ID access token it creates the collection record
 most 100 per batch). An event is a name, its time and at most eight
 small properties; identity, contact and location keys are dropped.
 
-VEIL records tab opens, side-panel opens (registry app id only), new
-circuits and sign-in. It never records an address, host, page title,
+VEIL records tab opens and closes (tab count), side-panel opens and
+closes and address-bar commands (registry app id only), new circuits and
+sign-in. It never records an address, host, page title,
 typed text or circuit. Nothing is recorded while signed out, New
 Identity drops what is waiting, and requests use the browser's own
 fetch, which goes over Tor. No HRVST host is built in: nothing is sent

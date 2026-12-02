@@ -105,6 +105,9 @@ export class VeilUrlbarProvider extends UrlbarProvider {
     }
     const win = controller.browserWindow;
     VeilAppCommands.run(result.payload.input, lazy.VeilBrowser.appPanelFor(win));
+    // HRVST usage: the app id only, never the prompt (like the iOS app).
+    const hrvstCmd = VeilAppCommands.parse(result.payload.input);
+    if (hrvstCmd) lazy.VeilBrowser.hrvstTrack?.(hrvstCmd.prompt ? "app_command" : "panel_open", { app: hrvstCmd.id });
     controller.view.close();
     controller.input.handleRevert();
   }

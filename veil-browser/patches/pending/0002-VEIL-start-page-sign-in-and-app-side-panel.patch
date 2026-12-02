@@ -43,7 +43,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  .../veil/AboutVeilHomeChild.sys.mjs           |   9 +
  .../veil/AboutVeilHomeParent.sys.mjs          |  85 +++++
  browser/components/veil/VeilAppPanel.sys.mjs  | 120 +++++++
- browser/components/veil/VeilBrowser.sys.mjs   | 120 +++++++
+ browser/components/veil/VeilBrowser.sys.mjs   | 122 +++++++
  browser/components/veil/VeilCumulusID.sys.mjs | 224 +++++++++++++
  browser/components/veil/VeilSidePanel.sys.mjs |  64 ++++
  browser/components/veil/VeilSignIn.sys.mjs    | 136 ++++++++
@@ -60,7 +60,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/jar.mn                |  16 +
  browser/components/veil/moz.build             |  18 +
  .../modules/RemotePageAccessManager.sys.mjs   |  16 +
- 35 files changed, 1745 insertions(+), 7 deletions(-)
+ 35 files changed, 1747 insertions(+), 7 deletions(-)
  create mode 100644 browser/components/veil/AboutVeilHomeChild.sys.mjs
  create mode 100644 browser/components/veil/AboutVeilHomeParent.sys.mjs
  create mode 100644 browser/components/veil/VeilAppPanel.sys.mjs
@@ -560,10 +560,10 @@ index 0000000000000000000000000000000000000000..fb86d57bfdbfc45199d01e80f0a7e3c9
 +}
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e3882ca14d86d83240cbe829c5cb48ba7903428b
+index 0000000000000000000000000000000000000000..e35c5921220342b4c523ebadf18ffdeb8674aea4
 --- /dev/null
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,122 @@
 +/* VEIL browser hub: wires VEIL's modules into Tor Browser (patches 0002-0006).
 + *
 + * Called from Tor Browser (patch 0002):
@@ -649,7 +649,9 @@ index 0000000000000000000000000000000000000000..e3882ca14d86d83240cbe829c5cb48ba
 +  onWindowLoaded(win) {
 +    let appPanel;
 +    const side = lazy.createSidePanel(win, {
-+      onClose: () => appPanel.close(),
++      onClose: () => {
++        appPanel.close();
++      },
 +      onOpenInTab: () => {
 +        const app = registry.apps.find(a => a.id === appPanel.openId);
 +        appPanel.close();

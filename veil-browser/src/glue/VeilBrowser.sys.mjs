@@ -98,7 +98,10 @@ export const VeilBrowser = {
   onWindowLoaded(win) {
     let appPanel;
     const side = lazy.createSidePanel(win, {
-      onClose: () => appPanel.close(),
+      onClose: () => {
+        if (appPanel.openId) hrvst?.track("panel_close", { app: appPanel.openId });
+        appPanel.close();
+      },
       onOpenInTab: () => {
         const app = registry.apps.find(a => a.id === appPanel.openId);
         appPanel.close();
@@ -108,6 +111,8 @@ export const VeilBrowser = {
     });
     appPanel = new lazy.AppPanel({ registry, panel: side });
     win.gBrowser.tabContainer?.addEventListener("TabOpen", () => hrvst?.track("new_tab", { tabs: win.gBrowser.tabs.length }));
+    // TabClose fires while the closing tab is still counted. New Identity ends the session first, so its closes are not sent (hrvst).
+    win.gBrowser.tabContainer?.addEventListener("TabClose", () => hrvst?.track("close_tab", { tabs: win.gBrowser.tabs.length - 1 }));
     panels.set(win, appPanel);
 
     // The "Anonymous" chip: anonymous unless signed in to Cumulus://ID.

@@ -287,7 +287,7 @@ index 0000000000000000000000000000000000000000..54483ff66a6df2aeed1eb820ed94b9cf
 +  },
 +};
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
-index e3882ca14d86d83240cbe829c5cb48ba7903428b..7f3b0521038b5f4cc3ab886addc94234fc0b53ce 100644
+index e35c5921220342b4c523ebadf18ffdeb8674aea4..9227b0798c6999fbf8370c01ab21525bac13255b 100644
 --- a/browser/components/veil/VeilBrowser.sys.mjs
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
 @@ -17,6 +17,7 @@

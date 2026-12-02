@@ -90,3 +90,32 @@ def test_chip_reads_signed_in_state_not_the_account_object(root):
                  next((root / "veil-browser" / "patches" / "pending").glob("0002-*.patch")).read_text(encoding="utf-8")):
         assert 'chip.textContent = account.signedIn ? "Signed in" : "Anonymous";' in text
         assert 'chip.toggleAttribute("signed-in", account.signedIn);' in text
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_glue_parses_without_its_hrvst_lines(root, tmp_path):
+    """cut_patches.py drops every line naming HRVST from patches 0002-0008, so
+    the glue must still be valid JavaScript without them."""
+    for f in root.joinpath(*GLUE).glob("*.sys.mjs"):
+        lines = f.read_text(encoding="utf-8").splitlines(keepends=True)
+        if not any("hrvst" in l.lower() for l in lines):
+            continue
+        cut = tmp_path / f.name
+        cut.write_text("".join(l for l in lines if "hrvst" not in l.lower()), encoding="utf-8", newline="\n")
+        r = subprocess.run(["node", "--check", str(cut)], capture_output=True, text=True)
+        assert r.returncode == 0, f"{f.name} without HRVST lines: {r.stderr}"
+
+
+def test_hrvst_desktop_events_match_the_ios_app(root):
+    """Desktop records the same actions as the iOS app, with the app id only."""
+    browser = glue(root, "VeilBrowser.sys.mjs")
+    assert 'hrvst?.track("close_tab", { tabs: win.gBrowser.tabs.length - 1 })' in browser
+    assert 'hrvst?.track("panel_close", { app: appPanel.openId })' in browser
+    bar = glue(root, "VeilUrlbarProvider.sys.mjs")
+    track = next(l for l in bar.splitlines() if "hrvstTrack" in l)
+    # The command's prompt picks the event name; it is never a property.
+    assert '{ app: hrvstCmd.id }' in track and "prompt }" not in track and "input" not in track
+    ios = (root / "apps/apple/Veil/BrowserModel.swift").read_text(encoding="utf-8")
+    for name in ("new_tab", "close_tab", "panel_open", "panel_close", "app_command", "new_circuit", "sign_in"):
+        assert f'"{name}"' in ios, name
+        assert f'"{name}"' in browser + bar + glue(root, "AboutVeilHomeParent.sys.mjs"), name

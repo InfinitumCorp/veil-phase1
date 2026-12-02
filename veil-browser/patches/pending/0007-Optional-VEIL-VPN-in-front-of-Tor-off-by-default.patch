@@ -41,7 +41,7 @@ index 9a91f8c88b33e9e75c1c22b679f96c578a0cd742..24b398f22e3d35696384cfc5094c099a
  pref("browser.base-browser-support-url", "https://support.torproject.org/tor-browser");
  // Point to our feedback url rather than Mozilla's
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
-index 7f3b0521038b5f4cc3ab886addc94234fc0b53ce..98332b4fffd76adfaab782567423bff5c56b1ec8 100644
+index 9227b0798c6999fbf8370c01ab21525bac13255b..076e84c63cae2341d8011513034b22dbcfa2f987 100644
 --- a/browser/components/veil/VeilBrowser.sys.mjs
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
 @@ -10,6 +10,7 @@
@@ -68,7 +68,7 @@ index 7f3b0521038b5f4cc3ab886addc94234fc0b53ce..98332b4fffd76adfaab782567423bff5
      cumulusId = new lazy.CumulusID({
        registry,
        openTab: (url, opts) => {
-@@ -118,5 +121,6 @@ export const VeilBrowser = {
+@@ -120,5 +123,6 @@ export const VeilBrowser = {
    onNewIdentity() {
      for (const win of Services.wm.getEnumerator("navigator:browser")) panels.get(win)?.onNewIdentity();
      lazy.VeilSignIn.onNewIdentity(cumulusId);

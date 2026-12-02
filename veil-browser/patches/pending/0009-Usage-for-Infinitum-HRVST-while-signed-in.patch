@@ -9,8 +9,9 @@ the person's Cumulus://ID access token it creates the collection record
 most 100 per batch). An event is a name, its time and at most eight
 small properties; identity, contact and location keys are dropped.
 
-VEIL records tab opens, side-panel opens (registry app id only), new
-circuits and sign-in. It never records an address, host, page title,
+VEIL records tab opens and closes (tab count), side-panel opens and
+closes and address-bar commands (registry app id only), new circuits and
+sign-in. It never records an address, host, page title,
 typed text or circuit. Nothing is recorded while signed out, New
 Identity drops what is waiting, and requests use the browser's own
 fetch, which goes over Tor. No HRVST host is built in: nothing is sent
@@ -20,10 +21,11 @@ VEIL-Tag: chrome
 VEIL-Reason: Infinitum's user file must not weaken Tor or follow browsing
 ---
  .../veil/AboutVeilHomeParent.sys.mjs          |   2 +
- browser/components/veil/VeilBrowser.sys.mjs   |  11 +
+ browser/components/veil/VeilBrowser.sys.mjs   |  14 ++
  browser/components/veil/VeilHRVST.sys.mjs     | 204 ++++++++++++++++++
+ .../veil/VeilUrlbarProvider.sys.mjs           |   3 +
  browser/components/veil/moz.build             |   1 +
- 4 files changed, 218 insertions(+)
+ 5 files changed, 224 insertions(+)
  create mode 100644 browser/components/veil/VeilHRVST.sys.mjs
 
 diff --git a/browser/components/veil/AboutVeilHomeParent.sys.mjs b/browser/components/veil/AboutVeilHomeParent.sys.mjs
@@ -46,7 +48,7 @@ index b4136d17709bacf5524092e01788616e2b57a605..8776578a16ede49586e9b5cbb38c989d
      }
    }
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
-index 466bfcfa4ea775d23ccc58a9f75beeb6a10fda9e..b9ed7904c75ddefe2f2bbfb3d42898be5e335538 100644
+index a0c8a5911d1f2353b84d8692be64176e3a9c843f..be30740257d3359b58e6ea05cf140cae9bbb4b51 100644
 --- a/browser/components/veil/VeilBrowser.sys.mjs
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
 @@ -16,6 +16,7 @@
@@ -92,15 +94,25 @@ index 466bfcfa4ea775d23ccc58a9f75beeb6a10fda9e..b9ed7904c75ddefe2f2bbfb3d42898be
      Services.obs.addObserver(redirectObserver, "http-on-modify-request");
      Services.obs.addObserver(() => this.onNewIdentity(), NEW_IDENTITY_TOPIC);
    },
-@@ -100,6 +107,7 @@ export const VeilBrowser = {
+@@ -92,6 +99,7 @@ export const VeilBrowser = {
+     let appPanel;
+     const side = lazy.createSidePanel(win, {
+       onClose: () => {
++        if (appPanel.openId) hrvst?.track("panel_close", { app: appPanel.openId });
+         appPanel.close();
+       },
+       onOpenInTab: () => {
+@@ -102,6 +110,9 @@ export const VeilBrowser = {
        onResize: px => appPanel.resize(px),
      });
      appPanel = new lazy.AppPanel({ registry, panel: side });
 +    win.gBrowser.tabContainer?.addEventListener("TabOpen", () => hrvst?.track("new_tab", { tabs: win.gBrowser.tabs.length }));
++    // TabClose fires while the closing tab is still counted. New Identity ends the session first, so its closes are not sent (hrvst).
++    win.gBrowser.tabContainer?.addEventListener("TabClose", () => hrvst?.track("close_tab", { tabs: win.gBrowser.tabs.length - 1 }));
      panels.set(win, appPanel);
  
      // The "Anonymous" chip: anonymous unless signed in to Cumulus://ID.
-@@ -120,8 +128,11 @@ export const VeilBrowser = {
+@@ -122,8 +133,11 @@ export const VeilBrowser = {
    cumulusId() {
      return cumulusId;
    },
@@ -322,6 +334,20 @@ index 0000000000000000000000000000000000000000..10176a496e7c588595869bd29654727e
 +    return this.sending;
 +  }
 +}
+diff --git a/browser/components/veil/VeilUrlbarProvider.sys.mjs b/browser/components/veil/VeilUrlbarProvider.sys.mjs
+index bc45ed627901f4ff64b7540fde2108ec46b12c00..d077bae959f692cce2397fefa45bd875ee3d1137 100644
+--- a/browser/components/veil/VeilUrlbarProvider.sys.mjs
++++ b/browser/components/veil/VeilUrlbarProvider.sys.mjs
+@@ -105,6 +105,9 @@ export class VeilUrlbarProvider extends UrlbarProvider {
+     }
+     const win = controller.browserWindow;
+     VeilAppCommands.run(result.payload.input, lazy.VeilBrowser.appPanelFor(win));
++    // HRVST usage: the app id only, never the prompt (like the iOS app).
++    const hrvstCmd = VeilAppCommands.parse(result.payload.input);
++    if (hrvstCmd) lazy.VeilBrowser.hrvstTrack?.(hrvstCmd.prompt ? "app_command" : "panel_open", { app: hrvstCmd.id });
+     controller.view.close();
+     controller.input.handleRevert();
+   }
 diff --git a/browser/components/veil/moz.build b/browser/components/veil/moz.build
 index 0fb71c1f4ffed73ce4ce5926f2a12a375d9b7085..7824f8da2f091b1ecd33985e3a1eb8fb289c03a6 100644
 --- a/browser/components/veil/moz.build
