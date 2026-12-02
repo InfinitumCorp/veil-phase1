@@ -45,8 +45,8 @@ test("clean drops identity and location keys and big values", () => {
   assert.equal(clean({ geo: "x" }), undefined);
   // The collector also drops words of four letters or more inside a key.
   assert.equal(clean({ firstname: "x", homeaddress: "x", devicemodel: "x", username_len_bucket: 1, mac: "x" }), undefined);
-  assert.deepEqual(clean({ idle: 1, ipsum: 2, count: 3, source: "bar", platform: "veil-panel" }),
-    { idle: 1, ipsum: 2, count: 3, source: "bar", platform: "veil-panel" });
+  assert.deepEqual(clean({ idle: 1, ipsum: 2, count: 3, source: "bar", platform: "web" }),
+    { idle: 1, ipsum: 2, count: 3, source: "bar", platform: "web" });
   const many = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`k${i}`, i]));
   assert.equal(Object.keys(clean(many)).length, 8);
 });

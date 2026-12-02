@@ -93,7 +93,9 @@ const Infinitum = (() => {
    * says where HRVST is and hands over the signed-in person's own Cumulus://ID
    * token; with no HRVST configured, or nobody signed in, nothing is sent.
    * Only an action name and ok/status/source go out: never a question, a
-   * command, an answer or a name.
+   * command, an answer or a name. The queue stays in memory (storage: null):
+   * VEIL leaves no usage on the device, so New Identity or closing the browser
+   * drops whatever was not yet sent.
    */
   const usage = (() => {
     let tracker = null;
@@ -104,7 +106,7 @@ const Infinitum = (() => {
       .then(cfg => {
         if (!cfg || !cfg.app || !cfg.token || !window.HRVSTUsage) return;
         const { token, exp } = cfg;
-        tracker = window.HRVSTUsage.init({ app: cfg.app, endpoint: cfg.endpoint,
+        tracker = window.HRVSTUsage.init({ app: cfg.app, endpoint: cfg.endpoint, storage: null,
                                            token: () => (Date.now() < exp ? token : null) });
         for (const [name, props] of early) tracker.track(name, props);
       })
@@ -117,7 +119,9 @@ const Infinitum = (() => {
       },
     };
   })();
-  usage.track("app.open", { platform: "veil-panel" });
+  // app.open is in HRVST's event catalog: platform must be web, android, ios
+  // or desktop, or HRVST drops the event. The panel is a web page.
+  usage.track("app.open", { platform: "web" });
 
   return { takePrompt, signIn, api, renderWho, bubble, composer, usage };
 })();

@@ -7,6 +7,7 @@ import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -21,15 +22,21 @@ const { listen, DEFAULT_CSP } = await imp("infinitum-common/http.mjs");
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "hrvst-panel-"));
 const COLLECTOR = path.join(root, "infinitum-common/static/hrvst-usage.js");
 // sha256 (LF line endings) of InfinitumCorp/hrvst src/collector/hrvst-usage.js,
-// git blob 2077f57c5493c64eb44ba88ddc80c1242334ff93. Update both together.
-const COLLECTOR_SHA256 = "b33b23a5da5a8315b29f88b9ef92060c34914ecb89c7f8566a0e22f91f94aee8";
-const lf = file => Buffer.from(fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n"), "utf8");
+// git blob 1b793762136336692c6d789ef5cde74029f93ab8 (HRVST commit d0bcc3d). Update both together.
+const COLLECTOR_SHA256 = "4faa68816382af737bad3b0c9e98519385d317d7b7820dad1a8650088209f797";
+const lfBuf = buf => Buffer.from(buf.toString("utf8").replace(/\r\n/g, "\n"), "utf8");
+const lf = file => lfBuf(fs.readFileSync(file));
 
 test("the collector is HRVST's official file, unchanged", () => {
   const bytes = lf(COLLECTOR);          // a checkout with core.autocrlf may hold CRLF
   assert.equal(crypto.createHash("sha256").update(bytes).digest("hex"), COLLECTOR_SHA256);
-  const other = process.env.VEIL_HRVST_REPO && path.join(process.env.VEIL_HRVST_REPO, "src/collector/hrvst-usage.js");
-  if (other && fs.existsSync(other)) assert.ok(lf(other).equals(bytes), "copy differs from the HRVST repo");
+  // Compared with the HRVST checkout's committed collector, not its working
+  // tree: another session's unfinished edits there are not a release.
+  const repo = process.env.VEIL_HRVST_REPO;
+  if (repo && fs.existsSync(path.join(repo, "src/collector/hrvst-usage.js"))) {
+    const committed = execFileSync("git", ["-C", repo, "show", "HEAD:src/collector/hrvst-usage.js"]);
+    assert.ok(lfBuf(committed).equals(bytes), "copy differs from the HRVST repo's HEAD");
+  }
 });
 
 test("HRVST_USAGE_ENDPOINT is checked", () => {
@@ -139,7 +146,7 @@ test("with no HRVST endpoint the apps hand out nothing and keep the default CSP"
 
 // ---- The page side: panel.js with the official collector, in a stand-in window ----
 
-function panelWindow(usageReply) {
+function panelWindow(usageReply, localStorage) {
   const sent = [];
   const timers = [];
   const listeners = {};
@@ -156,14 +163,30 @@ function panelWindow(usageReply) {
     document: { visibilityState: "visible", addEventListener: () => {}, createElement: () => ({}) },
     addEventListener: (t, f) => { (listeners[t] ||= []).push(f); },
     BroadcastChannel: class { },
+    ...(localStorage ? { localStorage } : {}),
   };
   ctx.window = ctx;
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(COLLECTOR, "utf8"), ctx);
   vm.runInContext(fs.readFileSync(path.join(root, "infinitum-common/static/panel.js"), "utf8") + "\nwindow.Infinitum = Infinitum;", ctx);
-  return { ctx, sent, timers };
+  return { ctx, sent, timers, listeners };
 }
 const settle = () => new Promise(r => setTimeout(r, 20));
+
+// app.open's platform is checked against HRVST's catalog (src/harvest-catalog.ts);
+// with VEIL_HRVST_REPO set, every event is run through the real validator.
+const CATALOG_PLATFORMS = ["web", "android", "ios", "desktop"];
+async function assertCatalogAccepts(events) {
+  for (const e of events.filter(e => e.name === "app.open")) assert.ok(CATALOG_PLATFORMS.includes(e.props.platform), e.props.platform);
+  const repo = process.env.VEIL_HRVST_REPO;
+  const file = repo && path.join(repo, "src/harvest-catalog.ts");
+  if (!file || !fs.existsSync(file)) return;
+  const { validateEvent } = await import(pathToFileURL(file).href);
+  for (const e of events) {
+    const v = validateEvent(e.name, JSON.parse(JSON.stringify(e.props || {})));
+    assert.ok(v === null || v.ok, `${e.name}: ${v && v.reason}`);
+  }
+}
 
 test("signed in, panel actions reach HRVST with the person's token and no text", async () => {
   const w = panelWindow({ app: "scalvs-ai", endpoint: "https://hrvst.example/v1/usage", token: "tok-1", exp: Date.now() + 60_000 });
@@ -175,10 +198,26 @@ test("signed in, panel actions reach HRVST with the person's token and no text",
   assert.equal(w.sent[0].credentials, "omit");
   const events = w.sent.filter(s => s.url.endsWith("/events")).flatMap(s => s.body.events);
   assert.deepEqual(events.map(e => e.name), ["app.open", "ask"]);
-  assert.deepEqual(JSON.parse(JSON.stringify(events[0].props)), { platform: "veil-panel" });
+  assert.deepEqual(JSON.parse(JSON.stringify(events[0].props)), { platform: "web" });
+  await assertCatalogAccepts(events);
   // The collector drops identity keys; the panel never passes text anyway.
   assert.equal(events[1].props.email, undefined);
   assert.deepEqual(Object.keys(events[1].props).sort(), ["ok", "question", "source", "status"]);
+  // Every event carries a random id so a resent batch is stored once.
+  assert.match(events[0].eid, /^[A-Za-z0-9_-]{8,40}$/);   // HRVST server: EVENT_ID
+  assert.notEqual(events[0].eid, events[1].eid);
+});
+
+test("the panel keeps nothing on the device, even with localStorage there", async () => {
+  const writes = [];
+  const store = { getItem: () => null, setItem: (k, v) => writes.push([k, v]), removeItem: k => writes.push([k, null]) };
+  const w = panelWindow({ app: "scalvs-ai", endpoint: "https://hrvst.example/v1/usage", token: "tok-1", exp: Date.now() + 60_000 }, store);
+  w.ctx.Infinitum.usage.track("ask", { ok: true });
+  await settle();
+  for (const f of w.listeners.pagehide || []) f();
+  await settle();
+  assert.deepEqual(writes, []);
+  assert.ok(w.sent.some(s => s.url.endsWith("/events")));
 });
 
 test("signed out or with no HRVST, the panel sends nothing", async () => {
