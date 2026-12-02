@@ -14,6 +14,11 @@ Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and 
 
 `apps/android` is now a Gradle project (wrapper, library `veil-ads`). Build outputs, APKs and keystores are git-ignored.
 
+New library `veil-hrvst` (`HrvstRules.java`): HRVST's collector rules in Java (name/app patterns, blocked-word key
+filter, at most 8 props, send outcomes, https `/v1/usage` endpoint check), matching the iOS core. 4 JUnit tests pass;
+`assembleDebug testDebugUnitTest lintDebug` for both modules: BUILD SUCCESSFUL. No sender, endpoint or token is wired
+(no Android app yet; no production HRVST host is invented).
+
 ### Google-only search and Chrome addresses (patches 0010, 0011)
 
 | Check | Result on DESKTOP-TUMOL3M |

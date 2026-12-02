@@ -19,5 +19,5 @@ the build. No production ID is in this repository, and the test fails if one is 
 **Tor:** the AdMob SDK connects on its own, outside VEIL's Tor proxy, so the ad server sees the
 device's IP. Decide that before shipping production IDs (same note as iOS).
 
-HRVST on Android: reuse the official collector's rules (`infinitum-common/static/hrvst-usage.js`)
-when the app exists; nothing is ported yet.
+HRVST on Android: `veil-hrvst/HrvstRules.java` holds the official collector's rules
+(`infinitum-common/static/hrvst-usage.js`). The sender (consents, events, Cumulus ID bearer) is added with the app.

@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "veil-android"
-include(":veil-ads")
+include(":veil-ads", ":veil-hrvst")
