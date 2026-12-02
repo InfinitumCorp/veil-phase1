@@ -158,6 +158,13 @@ def copy_home(t: Tree) -> None:
 # ---------------------------------------------------------------- patches
 
 def p0001_branding(t: Tree) -> None:
+    # Rendering the icons needs rsvg-convert (Linux build hosts). Elsewhere,
+    # VEIL_REPLAY_0001=<committed 0001 patch> replays it byte for byte so the
+    # rest of the series can still be recut.
+    replay = os.environ.get("VEIL_REPLAY_0001")
+    if replay:
+        t.git("am", "--keep-cr", "--committer-date-is-author-date", str(Path(replay).resolve()))
+        return
     subprocess.run([sys.executable, "-I", str(ROOT / "veil-browser/branding/make_branding.py"), str(t.path)],
                    check=True, capture_output=True)
     t.commit("branding", "VEIL branding for the release channel", """

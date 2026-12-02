@@ -98,6 +98,7 @@ test("the redirect address is recognised; other addresses are not", () => {
 const failures = [
   ["a wrong state (forged redirect)", async ({ client, begin }) => { await begin(); return `${CID.redirect_uri}?code=abc&state=forged`; }, /state/],
   ["an error from Cumulus://ID", async ({ begin, redirect }) => redirect(await begin(), "&error=access_denied"), /refused/],
+  ["a response naming another issuer (mix-up)", async ({ begin, redirect }) => redirect(await begin(), "&iss=https%3A%2F%2Fevil.example"), /wrong issuer/],
   ["no code", async ({ begin }) => { const q = await begin(); return `${CID.redirect_uri}?state=${q.get("state")}`; }, /no code/],
   ["a sign-in older than 10 minutes", async ({ begin, redirect, clock }) => { const q = await begin(); clock.t += PENDING_TTL_MS + 1; return redirect(q); }, /too long/],
 ];
@@ -164,4 +165,19 @@ test("unsafe Cumulus://ID settings are refused", () => {
   assert.throws(() => readConfig({ signin: { cid: { ...CID, token_url: "http://id.cumulus.example/token" } } }), CumulusIDError);
   assert.throws(() => readConfig({ signin: { cid: { ...CID, client_id: "" } } }), CumulusIDError);
   assert.equal(readConfig({ signin: {} }), null);
+});
+
+test("a response naming Cumulus://ID as issuer is accepted", async () => {
+  const s = setup();
+  const q = await s.begin();
+  const r = await s.client.handleRedirect(s.redirect(q, `&iss=${encodeURIComponent(CID.issuer)}`));
+  assert.equal(r.signedIn, true);
+});
+
+test("a token response that is not JSON is reported, not thrown raw", async () => {
+  const s = setup();
+  const q = await s.begin();
+  s.client.fetch = async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError("bad"); } });
+  await assert.rejects(s.client.handleRedirect(s.redirect(q)), /not JSON/);
+  assert.ok(!s.client.signedIn());
 });

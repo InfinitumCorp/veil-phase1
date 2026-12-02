@@ -165,6 +165,11 @@ export class CumulusID {
 
     const params = new URL(address).searchParams;
     if (params.get("state") !== pending.state) throw new CumulusIDError("sign-in state does not match");
+    // RFC 9207: when the response names its issuer, it must be Cumulus://ID's,
+    // so a response from another provider cannot be replayed into this flow.
+    if (params.has("iss") && params.get("iss") !== this.config.issuer) {
+      throw new CumulusIDError("sign-in response is from the wrong issuer");
+    }
     if (params.get("error")) throw new CumulusIDError(`Cumulus://ID refused sign-in: ${params.get("error")}`);
     const code = params.get("code");
     if (!code) throw new CumulusIDError("Cumulus://ID returned no code");
@@ -183,7 +188,12 @@ export class CumulusID {
       referrerPolicy: "no-referrer",
     });
     if (!response.ok) throw new CumulusIDError(`token request failed (${response.status})`);
-    const tokens = await response.json();
+    let tokens;
+    try {
+      tokens = await response.json();
+    } catch {
+      throw new CumulusIDError("token response is not JSON");
+    }
     if (!tokens || typeof tokens.id_token !== "string") throw new CumulusIDError("no ID token returned");
 
     const claims = decodeIdToken(tokens.id_token);

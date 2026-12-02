@@ -44,7 +44,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  .../veil/AboutVeilHomeParent.sys.mjs          |  85 +++++
  browser/components/veil/VeilAppPanel.sys.mjs  | 120 +++++++
  browser/components/veil/VeilBrowser.sys.mjs   | 118 +++++++
- browser/components/veil/VeilCumulusID.sys.mjs | 214 ++++++++++++
+ browser/components/veil/VeilCumulusID.sys.mjs | 224 +++++++++++++
  browser/components/veil/VeilSidePanel.sys.mjs |  64 ++++
  browser/components/veil/VeilSignIn.sys.mjs    | 101 ++++++
  .../veil/content/generated/.gitignore         |   3 +
@@ -60,7 +60,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/jar.mn                |  16 +
  browser/components/veil/moz.build             |  18 +
  .../modules/RemotePageAccessManager.sys.mjs   |  16 +
- 35 files changed, 1698 insertions(+), 7 deletions(-)
+ 35 files changed, 1708 insertions(+), 7 deletions(-)
  create mode 100644 browser/components/veil/AboutVeilHomeChild.sys.mjs
  create mode 100644 browser/components/veil/AboutVeilHomeParent.sys.mjs
  create mode 100644 browser/components/veil/VeilAppPanel.sys.mjs
@@ -684,10 +684,10 @@ index 0000000000000000000000000000000000000000..fb9e19b308cc2415b81a6809358af808
 +};
 diff --git a/browser/components/veil/VeilCumulusID.sys.mjs b/browser/components/veil/VeilCumulusID.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..fb2c7887f652eba45d4a04c5f0fa0f845aa43134
+index 0000000000000000000000000000000000000000..25c61de95179c7cd82306dab486d4d382b768ac3
 --- /dev/null
 +++ b/browser/components/veil/VeilCumulusID.sys.mjs
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,224 @@
 +/* VEIL sign-in with Cumulus://ID.
 + *
 + * "Sign In" on the start page runs a standard OpenID Connect sign-in
@@ -855,6 +855,11 @@ index 0000000000000000000000000000000000000000..fb2c7887f652eba45d4a04c5f0fa0f84
 +
 +    const params = new URL(address).searchParams;
 +    if (params.get("state") !== pending.state) throw new CumulusIDError("sign-in state does not match");
++    // RFC 9207: when the response names its issuer, it must be Cumulus://ID's,
++    // so a response from another provider cannot be replayed into this flow.
++    if (params.has("iss") && params.get("iss") !== this.config.issuer) {
++      throw new CumulusIDError("sign-in response is from the wrong issuer");
++    }
 +    if (params.get("error")) throw new CumulusIDError(`Cumulus://ID refused sign-in: ${params.get("error")}`);
 +    const code = params.get("code");
 +    if (!code) throw new CumulusIDError("Cumulus://ID returned no code");
@@ -873,7 +878,12 @@ index 0000000000000000000000000000000000000000..fb2c7887f652eba45d4a04c5f0fa0f84
 +      referrerPolicy: "no-referrer",
 +    });
 +    if (!response.ok) throw new CumulusIDError(`token request failed (${response.status})`);
-+    const tokens = await response.json();
++    let tokens;
++    try {
++      tokens = await response.json();
++    } catch {
++      throw new CumulusIDError("token response is not JSON");
++    }
 +    if (!tokens || typeof tokens.id_token !== "string") throw new CumulusIDError("no ID token returned");
 +
 +    const claims = decodeIdToken(tokens.id_token);
