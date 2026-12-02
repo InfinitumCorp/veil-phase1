@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 import release_manifest as rm
+from _mar import make_cert, make_mar
 import update_xml as ux
 
 PIN = "\n".join(f"{k}=v-{k}" for k in rm.PIN_KEYS) + "\n"
@@ -18,8 +19,13 @@ PUBLISHED = "2026-12-01T09:00:00Z"
 AFTER_HOLD = dt.datetime(2026, 12, 2, 9, 0, 1, tzinfo=UTC)
 
 
+@pytest.fixture(scope="module")
+def mar_keys():
+    return {ch: make_cert(ch) for ch in rm.CHANNELS}
+
+
 @pytest.fixture
-def env(tmp_path, root):
+def env(tmp_path, root, mar_keys):
     keys = {}
     (tmp_path / "keys").mkdir()
     for ch in rm.CHANNELS:
@@ -28,10 +34,14 @@ def env(tmp_path, root):
         (tmp_path / "keys" / f"{ch}.pub").write_bytes(k.public_key().public_bytes(
             serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
     shutil.copy(root / "veil-update" / "channels.json", tmp_path / "channels.json")
+    (tmp_path / "certs").mkdir()
+    for ch, (_, cert) in mar_keys.items():
+        (tmp_path / "certs" / f"{ch}-mar.der").write_bytes(cert)
     art = tmp_path / "artifacts"
     art.mkdir()
     (art / "veil-1.1.0-linux-x86_64.tar.xz").write_bytes(b"browser bytes" * 100)
-    (art / "veil-1.1.0-linux-x86_64.mar").write_bytes(b"mar bytes" * 50)
+    (art / "veil-1.1.0-linux-x86_64.mar").write_bytes(
+        make_mar({"updatev3.manifest": b"m", "veil": b"mar bytes" * 50}, key=mar_keys["release"][0]))
     (tmp_path / "pin.lock").write_text(PIN, encoding="utf-8", newline="\n")
     return tmp_path, keys, art
 
@@ -74,7 +84,10 @@ def test_release_waits_for_the_rollout_hold(env):
         build(env, m, now=dt.datetime(2026, 12, 2, 8, 59, tzinfo=UTC))
 
 
-def test_alpha_has_no_hold(env):
+def test_alpha_has_no_hold(env, mar_keys):
+    _, _, art = env
+    (art / "veil-1.1.0-linux-x86_64.mar").write_bytes(make_mar(
+        {"veil": b"x"}, key=mar_keys["alpha"][0], channel="veil-infinitum-alpha", version="1.2.0-alpha.1"))
     m = signed(env, channel="alpha", version="1.2.0-alpha.1")
     xml = build(env, m, now=dt.datetime(2026, 12, 1, 9, 0, tzinfo=UTC))
     assert 'appVersion="1.2.0-alpha.1"' in xml
@@ -181,3 +194,45 @@ def test_update_xml_refuses_a_build_of_another_upstream(env):
     other.write_bytes((tmp / "pin.lock").read_bytes().replace(b"v-tor_browser_tag", b"v-other-tag"))
     with pytest.raises(rm.ManifestError, match="upstream pin differs"):
         build(env, m, pin=other)
+
+
+def resign_mar(env, data):
+    tmp, keys, art = env
+    (art / "veil-1.1.0-linux-x86_64.mar").write_bytes(data)
+    return signed(env)
+
+
+def test_mar_signed_by_another_channel_is_refused(env, mar_keys):
+    m = resign_mar(env, make_mar({"veil": b"x"}, key=mar_keys["alpha"][0]))
+    with pytest.raises(ux.UpdateXmlError, match="does not verify"):
+        build(env, m)
+
+
+def test_mar_for_another_channel_id_or_version_is_refused(env, mar_keys):
+    key = mar_keys["release"][0]
+    m = resign_mar(env, make_mar({"veil": b"x"}, key=key, channel="torbrowser-torproject-release"))
+    with pytest.raises(ux.UpdateXmlError, match="channel"):
+        build(env, m)
+    m = resign_mar(env, make_mar({"veil": b"x"}, key=key, version="1.0.9"))
+    with pytest.raises(ux.UpdateXmlError, match="product version"):
+        build(env, m)
+
+
+def test_unsigned_mar_is_refused(env):
+    m = resign_mar(env, make_mar({"veil": b"x"}, key=None, sig_count=0))
+    with pytest.raises(ux.UpdateXmlError, match="exactly one signature"):
+        build(env, m)
+
+
+def test_missing_channel_certificate_is_refused(env):
+    tmp, _, _ = env
+    (tmp / "certs" / "release-mar.der").unlink()
+    with pytest.raises(ux.UpdateXmlError, match="key ceremony"):
+        build(env, signed(env))
+
+
+def test_committed_channels_name_a_mar_cert_per_channel(root):
+    cfg = json.loads((root / "veil-update" / "channels.json").read_text(encoding="utf-8"))
+    certs = {ch: c["mar_cert"] for ch, c in cfg["channels"].items()}
+    assert set(certs) == set(rm.CHANNELS)
+    assert len(set(certs.values())) == len(certs)

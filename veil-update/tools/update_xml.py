@@ -10,10 +10,14 @@ way VEIL makes that file, and it refuses unless every release rule holds:
   * the channel's rollout hold has passed since the manifest was published,
     so independent builders had time to compare hashes,
   * the MAR is served from https:// (or http:// on a .onion address),
-    never from a placeholder ``.invalid`` host.
+    never from a placeholder ``.invalid`` host,
+  * the complete MAR is signed by the channel's MAR certificate (``mar_cert``
+    in channels.json), for the channel's MAR id (``veil-infinitum-<channel>``)
+    and the manifest's version, so VEIL never serves an update the browser's
+    updater would refuse or one signed with another channel's key.
 
-The MAR's own signature (channel NSS certificate) is still checked by the
-updater; the SHA-512 written here is the updater's download integrity check.
+The updater checks the MAR signature again before installing; the SHA-512
+written here is its download integrity check.
 
     update_xml.py build MANIFEST.json --channels CHANNELS.json --artifacts DIR \\
         --published-at 2026-12-01T09:00:00Z --mar-base-url https://HOST/PATH \\
@@ -34,6 +38,7 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 from xml.sax.saxutils import quoteattr
 
+import mar as marlib
 import release_manifest as rm
 
 BUILD_ID_RE = re.compile(r"^\d{14}$")
@@ -64,6 +69,27 @@ def hold_hours(channels_path: Path, channel: str) -> float:
     if not isinstance(hours, (int, float)) or isinstance(hours, bool) or hours < 0:
         raise UpdateXmlError(f"rollout_hold_hours for '{channel}' must be a number >= 0")
     return float(hours)
+
+
+MAR_ID_PREFIX = "veil-infinitum"  # veil-build/patches/pending/0001 (mar_id_prefix)
+
+
+def mar_cert(channels_path: Path, channel: str) -> bytes:
+    cfg = json.loads(channels_path.read_text(encoding="utf-8"))
+    rel = cfg.get("channels", {}).get(channel, {}).get("mar_cert")
+    if not rel:
+        raise UpdateXmlError(f"channel '{channel}' has no mar_cert in {channels_path.name}")
+    path = channels_path.parent / rel
+    if not path.is_file():
+        raise UpdateXmlError(f"{channel} MAR certificate {rel} is missing; it comes from VEIL's key ceremony")
+    return path.read_bytes()
+
+
+def check_mar_signature(path: Path, cert: bytes, channel: str, version: str) -> None:
+    try:
+        marlib.verify(path.read_bytes(), cert, channel=f"{MAR_ID_PREFIX}-{channel}", version=version)
+    except marlib.MarError as exc:
+        raise UpdateXmlError(f"{path.name}: {exc}")
 
 
 def check_hold(published_at: dt.datetime, now: dt.datetime, hours: float) -> None:
@@ -140,6 +166,7 @@ def build(manifest: dict, channels_path: Path, artifacts: Path, *, published_at:
                hold_hours(channels_path, channel))
 
     mar = complete_mar(manifest)
+    check_mar_signature(artifacts / mar["name"], mar_cert(channels_path, channel), channel, version)
     attrs = [
         ("type", "minor"),
         ("displayVersion", version),

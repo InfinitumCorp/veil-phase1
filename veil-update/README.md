@@ -23,7 +23,10 @@ only public keys and certificates are committed.
    re-verifies the signature and every artifact hash, refuses until the channel's
    `rollout_hold_hours` have passed since `--published-at`, serves the MAR only from
    `https://` (or `http://` on a `.onion` host, never the `.invalid` placeholder), and
-   records the MAR's SHA-512. `--pin` applies the same upstream check. With `--installed` at or above the release it writes an
+   records the MAR's SHA-512. It also refuses a MAR that is not signed by the channel's
+   MAR certificate (`mar_cert` in `channels.json`) for MAR id `veil-infinitum-<channel>` and the
+   manifest's version: `tools/mar.py verify FILE.mar --cert certs/<channel>-mar.der` runs the
+   same check the browser's updater does (one RSA-PKCS1-SHA384 signature). `--pin` applies the same upstream check. With `--installed` at or above the release it writes an
    empty `<updates></updates>`: no update, never a downgrade.
 
 ```sh
