@@ -60,16 +60,18 @@ def test_build_rejects_unknown_channel(root, tmp_path):
 
 def test_pin_names_tor_browser_16(root):
     conf = (root / "veil-build" / "veil.conf").read_text(encoding="utf-8")
-    assert "TOR_BROWSER_VERSION=16.0" in conf
-    assert "TOR_BROWSER_ESR=153.6.0esr" in conf
+    assert "TOR_BROWSER_VERSION=16.0.3" in conf
+    assert "TOR_BROWSER_ESR=153.8.0esr" in conf
 
 
 def test_pin_is_confirmed_and_signed(root):
     import resolve_upstream as ru
     conf = ru.read_conf(root / "veil-build" / "veil.conf")
-    assert conf["TOR_BROWSER_BUILD_TAG"] == "tbb-16.0-build1"
-    assert conf["TOR_BROWSER_TAG"] == "tor-browser-153.6.0esr-16.0-1-build3"
-    assert ru.tag_patterns("16.0", "153.6.0esr")["TOR_BROWSER_TAG"].match(conf["TOR_BROWSER_TAG"])
+    assert conf["TOR_BROWSER_BUILD_TAG"] == "tbb-16.0.3-build1"
+    assert conf["TOR_BROWSER_TAG"] == "tor-browser-153.8.0esr-16.0-1-build2"
+    pats = ru.tag_patterns(conf["TOR_BROWSER_VERSION"], conf["TOR_BROWSER_ESR"])
+    assert pats["TOR_BROWSER_TAG"].match(conf["TOR_BROWSER_TAG"])
+    assert pats["TOR_BROWSER_BUILD_TAG"].match(conf["TOR_BROWSER_BUILD_TAG"])
     fprs = conf["UPSTREAM_SIGNER_FPRS"].strip('"').split()
     assert "B134686F5A2C8DCA475AB4034B60306A5EA28FAE" in fprs and "6621290E449B26AFB029C3BFF21A8411E6B9D00F" in fprs
 

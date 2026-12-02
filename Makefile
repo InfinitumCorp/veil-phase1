@@ -1,5 +1,7 @@
 PY ?= python3
 WORK ?= work
+# The pinned tor-browser-build tag, from veil-build/veil.conf.
+TBB_TAG := $(shell sed -n 's/^TOR_BROWSER_BUILD_TAG=//p' veil-build/veil.conf)
 
 .PHONY: patches upstream-subset upstream-watch test lint apple-logic preview demo clean
 
@@ -55,7 +57,7 @@ patches:
 	@test -n "$(VEIL_UPSTREAM_SUBSET)" -a -n "$(VEIL_UPSTREAM_TBB)" || { echo "set VEIL_UPSTREAM_SUBSET and VEIL_UPSTREAM_TBB"; exit 2; }
 	git -C "$(VEIL_UPSTREAM_SUBSET)" checkout -q -f -B veil upstream && git -C "$(VEIL_UPSTREAM_SUBSET)" clean -qfdx
 	python3 -I veil-browser/tools/cut_patches.py "$(VEIL_UPSTREAM_SUBSET)" veil-browser/patches/pending
-	git -C "$(VEIL_UPSTREAM_TBB)" checkout -q -f -B veil-16.0 tbb-16.0-build1
+	git -C "$(VEIL_UPSTREAM_TBB)" checkout -q -f -B veil-16.0 $(TBB_TAG)
 	python3 -I veil-build/tools/cut_build_patches.py "$(VEIL_UPSTREAM_TBB)" veil-build/patches/pending
 	python3 veil-browser/tools/veil_patches.py lint --pending veil-browser/patches/pending
 	python3 veil-browser/tools/veil_patches.py lint --pending veil-build/patches/pending

@@ -73,8 +73,9 @@ jobs:
         if: always()
         run: |
           set -e
+          . veil-build/veil.conf
           for spec in "veil-browser/tools/cut_patches.py:$RUNNER_TEMP/up/subset:upstream:browser" \
-                      "veil-build/tools/cut_build_patches.py:$RUNNER_TEMP/up/tbb:tbb-16.0-build1:build"; do
+                      "veil-build/tools/cut_build_patches.py:$RUNNER_TEMP/up/tbb:$TOR_BROWSER_BUILD_TAG:build"; do
             IFS=: read -r script src base name <<<"$spec"
             [ -d "$src" ] || continue
             rm -rf "$RUNNER_TEMP/cut-$name"

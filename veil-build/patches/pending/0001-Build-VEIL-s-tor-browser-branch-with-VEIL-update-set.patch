@@ -19,7 +19,7 @@ VEIL-Reason: Without this, the build would produce Tor Browser instead of VEIL
  1 file changed, 13 insertions(+), 7 deletions(-)
 
 diff --git a/projects/firefox/config b/projects/firefox/config
-index b53d523d29fd1ffb57cb9d08e427950fd6d2e7b4..88bbd019bfc03cb22ee978b34669eb691f1d0d2e 100644
+index 7e2a3384d820b13284b673f55efc4e4e1f82b120..a589a3189fe9706b29344aea04a20f03f3c7afc7 100644
 --- a/projects/firefox/config
 +++ b/projects/firefox/config
 @@ -1,9 +1,13 @@

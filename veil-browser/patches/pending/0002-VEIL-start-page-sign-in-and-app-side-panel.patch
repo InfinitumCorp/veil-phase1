@@ -226,7 +226,7 @@ index bae515e6147cc8ef9278f83f20044be207521984..13112da9038f621cdbbefa7ce5fa50a5
      if (Services.appinfo.inSafeMode) {
        Services.ww.openWindow(
 diff --git a/browser/components/DesktopActorRegistry.sys.mjs b/browser/components/DesktopActorRegistry.sys.mjs
-index 3a3ecd2fe2cf90a643f23af4a0f57c911cad490c..d6a73db6db7f2024d5eae3ee9ba5b4b50ac52650 100644
+index b37054a5b54db80364f75c1631572a154fd1a4f4..d5dd9eb69f01b8c54d98623114b22ccff0de51fa 100644
 --- a/browser/components/DesktopActorRegistry.sys.mjs
 +++ b/browser/components/DesktopActorRegistry.sys.mjs
 @@ -244,6 +244,22 @@ let JSWINDOWACTORS = {

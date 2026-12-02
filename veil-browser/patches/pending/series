@@ -1,5 +1,5 @@
 # VEIL patch series awaiting review, cut by veil-browser/tools/cut_patches.py
-# against tor-browser 1f8c6d9758e139aee1da08d170fe59a5b4580e87.
+# against tor-browser a78fdb0765d143721ca0a9587ae738c0f9694df2.
 # Apply in order. 0005 [update] is cut once VEIL's MAR certificates exist.
 0001-VEIL-branding-for-the-release-channel.patch
 0002-VEIL-start-page-sign-in-and-app-side-panel.patch

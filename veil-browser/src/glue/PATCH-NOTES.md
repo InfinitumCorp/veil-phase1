@@ -9,8 +9,8 @@ with the file and anchor instead of guessing. Cutting is byte-reproducible, and
 
     make patches      # needs VEIL_UPSTREAM_SUBSET and VEIL_UPSTREAM_TBB (see below)
 
-Cut against tor-browser `1f8c6d9758e139aee1da08d170fe59a5b4580e87`
-(tag `tor-browser-153.6.0esr-16.0-1-build3`, Tor Browser 16.0 / Firefox ESR 153.6.0).
+Cut against tor-browser `a78fdb0765d143721ca0a9587ae738c0f9694df2`
+(tag `tor-browser-153.8.0esr-16.0-1-build2`, Tor Browser 16.0.3 / Firefox ESR 153.8.0).
 
 ## Series (veil-browser/patches/pending, awaiting review)
 
@@ -64,9 +64,30 @@ doesn't match:
     make upstream-subset      # work/subset.tar, then work/subset
 
 Point `VEIL_UPSTREAM_SUBSET` at `work/subset` and `VEIL_UPSTREAM_TBB` at a
-tor-browser-build clone with tag `tbb-16.0-build1`, then `make patches`.
+tor-browser-build clone at the `TOR_BROWSER_BUILD_TAG` in `veil-build/veil.conf`,
+then `make patches`.
 
-## Checked against upstream (2 December 2026)
+Moving to a newer upstream release (after `make upstream-watch` reports one):
+
+    python3 -I veil-browser/tools/fetch_upstream_subset.py work/subset.tar \n        --tag <new tor-browser tag> --rebase-onto work/tb-trees
+
+fetches the same files at the new signed tag (blob ids from that tag's own
+tree, about a minute of tree objects and no Firefox clone). Import it, recut,
+and update `veil.conf` with `resolve_upstream.py`.
+
+## Rebased onto Tor Browser 16.0.3 (2 December 2026)
+
+- `upstream_watch.py` found 16.0.1, 16.0.2 and 16.0.3 past their 72-hour
+  deadlines. Both 16.0.3 tags verify against `veil-build/keys` (Pier Angelo
+  Vendrame's signing subkey of the already-trusted primary key).
+- The subset was fetched at `tor-browser-153.8.0esr-16.0-1-build2` with
+  `--rebase-onto`. Every anchor still matches; the only upstream change in
+  a file VEIL touches is `DesktopActorRegistry.sys.mjs` (0002's pre-image id
+  changed, the hunk did not). 0001 replays unchanged.
+- `veil-build/patches/pending` was recut on `tbb-16.0.3-build1`; only
+  context lines changed.
+
+## Checked against upstream (2 December 2026, Tor Browser 16.0)
 
 - The pending series was recut against the verified subset. 0002-0008 and
   `series` are byte-for-byte the cutter's output (that recut fixed a

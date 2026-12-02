@@ -45,12 +45,12 @@ index 4218a5c33fae557805db0e06ffc6cd36af98975d..ce7a878f7ae1a941f4b47c74841f824f
    function mv_tbdir {
      declare args=($@)
 diff --git a/projects/browser/config b/projects/browser/config
-index 1738e9f9c8d2da30f986e3f1260dfbae0ad6c419..df1bce1e91f4768f9858aed8cc204fb2898b5641 100644
+index ff08544c86e402a143754466bf01779d9bdf1171..7e4a8c3755c8ffc10f0e337d58af7a2a1b771193 100644
 --- a/projects/browser/config
 +++ b/projects/browser/config
 @@ -98,6 +98,12 @@ input_files:
      name: mullvad-extension
-     sha256sum: d8adfd5d83c67d8d50d9466c6564755de79a8a0825f5c67a151919506d411b30
+     sha256sum: 462cb43b7e87bbae6ea377538c96866dccc193d657f9f430062fdbbab87881fd
      enable: '[% c("var/mullvad-browser") %]'
 +  # VEIL: the pinned v2fly geosite list for optional ad and tracker
 +  # blocking (veil-browser/data/geo/geo-lock.json, tag 20261108011013).

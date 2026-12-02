@@ -4,7 +4,7 @@ Needs two checkouts that aren't part of this repository (they hold upstream
 source), named by environment variables:
 
   VEIL_UPSTREAM_SUBSET  git repo from import_upstream_subset.py (branch "upstream")
-  VEIL_UPSTREAM_TBB     tor-browser-build clone with tag tbb-16.0-build1
+  VEIL_UPSTREAM_TBB     tor-browser-build clone with the TOR_BROWSER_BUILD_TAG in veil.conf
 
 Runs bootstrap with --pending (the series awaiting review) and a throwaway
 registry signing key, then checks that tor-browser carries VEIL's patches and
@@ -33,6 +33,11 @@ pytestmark = pytest.mark.skipif(not (SUBSET and TBB and Path(SUBSET).is_dir() an
 QUIET_ENV = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true", "GIT_PAGER": "cat",
              "GIT_ASKPASS": "", "SSH_ASKPASS": "", "GCM_INTERACTIVE": "never"}
 STEP_TIMEOUT = 600
+
+
+def pinned_tbb_tag(root):
+    import resolve_upstream
+    return resolve_upstream.read_conf(root / "veil-build" / "veil.conf")["TOR_BROWSER_BUILD_TAG"]
 
 
 def run(cmd, **kw):
@@ -140,7 +145,7 @@ def test_committed_patches_match_a_fresh_cut(root, tmp_path):
             (TBB, "veil-build/tools/cut_build_patches.py", "veil-build/patches/pending")):
         tree = tmp_path / Path(script).stem
         git("clone", "-q", tree_env, str(tree))
-        base = "upstream" if tree_env == SUBSET else "tbb-16.0-build1"
+        base = "upstream" if tree_env == SUBSET else pinned_tbb_tag(root)
         git("checkout", "-q", "-B", "cut", base, cwd=tree)
         out = tmp_path / (Path(script).stem + "-out")
         r = run([PYTHON, "-I", str(root / script), str(tree), str(out)], capture_output=True, text=True)

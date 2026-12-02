@@ -2,6 +2,7 @@
 """Fetch the tor-browser files VEIL's patches touch, by git blob id.
 
     python3 veil-browser/tools/fetch_upstream_subset.py SUBSET.tar
+    python3 veil-browser/tools/fetch_upstream_subset.py SUBSET.tar --tag NEW_TAG --rebase-onto TREES_DIR
     python3 veil-browser/tools/import_upstream_subset.py SUBSET.tar WORK_DIR
 
 The pending patches are written with --full-index, so every change to an
@@ -10,6 +11,9 @@ ids, downloads each blob from gitlab.torproject.org's API (no clone of the
 Firefox-sized repository), checks every download against its id, and writes
 the tar with MANIFEST.json that import_upstream_subset.py expects. A blob
 that does not hash to its id stops the run and nothing is written.
+
+With --rebase-onto, the same paths are taken at a newer signed upstream tag
+instead, with blob ids read from that tag's tree (see rebase_files).
 
 The tar is upstream source; it is a build input and is never committed.
 """
@@ -20,6 +24,7 @@ import hashlib
 import io
 import json
 import re
+import subprocess
 import sys
 import tarfile
 import time
@@ -83,6 +88,40 @@ def series_patches(pending: Path) -> tuple[str, list[Path]]:
     return m.group(1), [pending / n for n in names]
 
 
+def rebase_files(files: list[dict], git_dir: Path, tag: str) -> tuple[str, list[dict]]:
+    """The same upstream paths at a newer signed tag, with that tag's blob ids.
+
+    git_dir holds the tag's trees but no file contents, which takes about a
+    minute to fetch for tor-browser (see --rebase-onto). Blob ids then come
+    from the tag's own tree, so every download is still checked against an
+    id that the signed tag commits to, not against what the API says.
+    """
+    def git(*args: str) -> str:
+        r = subprocess.run(["git", "-C", str(git_dir), *args], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise FetchError(f"git {' '.join(args)}: {r.stderr.strip()}")
+        return r.stdout
+    commit = git("rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}").strip()
+    out = []
+    for f in files:
+        line = git("ls-tree", commit, "--", f["path"]).strip()
+        m = re.match(r"^(\d{6}) blob ([0-9a-f]{40})\t", line)
+        if not m:
+            raise FetchError(f"{f['path']} is not a file at {tag}; recut the patches by hand")
+        out.append({"path": f["path"], "id": m.group(2), "mode": m.group(1)})
+    return commit, out
+
+
+def fetch_tag_trees(git_dir: Path, tag: str) -> None:
+    """Fetch only `tag`, its commit and trees (no blobs, no history) into git_dir."""
+    if not (git_dir / ".git").exists() and not (git_dir / "HEAD").exists():
+        subprocess.run(["git", "init", "-q", str(git_dir)], check=True)
+    r = subprocess.run(["git", "-C", str(git_dir), "fetch", "-q", "--depth=1", "--filter=blob:none", "--no-tags",
+                        REPO, f"refs/tags/{tag}:refs/tags/{tag}"], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise FetchError(f"could not fetch {tag}: {r.stderr.strip()}")
+
+
 def gitlab_fetch(blob: str) -> bytes:
     url = API.format(project=urllib.parse.quote(PROJECT, safe=""), blob=blob)
     req = urllib.request.Request(url, headers={"User-Agent": "veil-fetch-upstream-subset"})
@@ -130,6 +169,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("out", type=Path, help="tar to write")
     ap.add_argument("--pending", type=Path, default=PENDING)
     ap.add_argument("--tag", default=None, help="upstream tag name (default: from veil-build/veil.conf)")
+    ap.add_argument("--rebase-onto", metavar="GIT_DIR",
+                    help="fetch the same files at --tag (a newer signed upstream tag) instead of the "
+                         "commit the series was cut against; GIT_DIR caches that tag's trees")
     args = ap.parse_args(argv)
     tag = args.tag
     if tag is None:
@@ -139,6 +181,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         commit, patches = series_patches(args.pending)
         files = upstream_files(patches)
+        if args.rebase_onto:
+            git_dir = Path(args.rebase_onto)
+            git_dir.mkdir(parents=True, exist_ok=True)
+            fetch_tag_trees(git_dir, tag)
+            commit, files = rebase_files(files, git_dir, tag)
         n = build_subset(args.out, commit, tag, files)
     except (FetchError, OSError) as exc:
         print(f"fetch_upstream_subset: {exc}", file=sys.stderr)
