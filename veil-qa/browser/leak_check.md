@@ -9,10 +9,12 @@ guard relay, during a scripted session, signed in and signed out.
 4. Run the scripted session: load 20 test sites over HTTPS and onion services, trigger WebRTC
    (a page calling `RTCPeerConnection` with a STUN server), DNS-heavy pages, a download, a PDF,
    New Identity, New Circuit, signing in through Sign In, and an update check.
-5. Stop the capture and filter: `tshark -r session.pcap -Y "not ip.addr == <guard_ip>"`.
+5. Stop the capture and check it: `python3 veil-qa/browser/leak_check.py session.pcap --allow <guard_ip>`
+   (or by hand: `tshark -r session.pcap -Y "not ip.addr == <guard_ip>"`).
 6. Pass: the filter shows nothing except local DHCP/ARP. Any DNS query, STUN packet or
    direct TCP/UDP connection is a failure.
 
 Then, with the capture still running, set `network.proxy.type` to 0 in
 about:config. Pass: the anonymity guard takes VEIL offline at once and no
-direct connection appears. Automating this procedure is part of stage 2.
+direct connection appears. `leak_check.py` automates step 5; driving the
+browser session itself is part of stage 2.
