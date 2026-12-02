@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Infinitum Corporation <info@theinfinitumcorporation.com>
 Date: Fri, 6 Nov 2026 00:00:00 +0000
-Subject: [PATCH 7/7] Local geo lists for optional ad and tracker blocking
+Subject: [PATCH 7/8] Local geo lists for optional ad and tracker blocking
 
 Add VeilGeoData, VeilGeoBlock and VeilGeoNavigation. With
 veil.geosite.extraBlocking set to true, the local geosite list is read
@@ -34,7 +34,7 @@ VEIL-Reason: Optional local ad blocking must not weaken Tor
  create mode 100644 browser/components/veil/content/geo/geo-lock.json
 
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
-index 57f5055bfb37acad82d7ad470777376f7554ca8b..a83d055c74d33d5cce06b143f83317ed91e13368 100644
+index 98332b4fffd76adfaab782567423bff5c56b1ec8..466bfcfa4ea775d23ccc58a9f75beeb6a10fda9e 100644
 --- a/browser/components/veil/VeilBrowser.sys.mjs
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
 @@ -11,6 +11,7 @@
@@ -53,7 +53,7 @@ index 57f5055bfb37acad82d7ad470777376f7554ca8b..a83d055c74d33d5cce06b143f83317ed
    AppPanel: "moz-src:///browser/components/veil/VeilAppPanel.sys.mjs",
    CumulusID: "moz-src:///browser/components/veil/VeilCumulusID.sys.mjs",
    VeilSignIn: "moz-src:///browser/components/veil/VeilSignIn.sys.mjs",
-@@ -71,6 +73,7 @@ export const VeilBrowser = {
+@@ -72,6 +74,7 @@ export const VeilBrowser = {
      registry = loadRegistry();
      lazy.VeilAnonymityGuard.init();
      lazy.VeilVpn.init();

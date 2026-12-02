@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Infinitum Corporation <info@theinfinitumcorporation.com>
 Date: Fri, 6 Nov 2026 00:00:00 +0000
-Subject: [PATCH 6/7] Optional VEIL VPN in front of Tor, off by default
+Subject: [PATCH 6/8] Optional VEIL VPN in front of Tor, off by default
 
 Add VeilVpn and keep it idle unless veil.vpn.enabled is exactly true.
 When that preference is on, Tor's upstream proxy becomes a loopback
@@ -41,7 +41,7 @@ index 9a91f8c88b33e9e75c1c22b679f96c578a0cd742..24b398f22e3d35696384cfc5094c099a
  pref("browser.base-browser-support-url", "https://support.torproject.org/tor-browser");
  // Point to our feedback url rather than Mozilla's
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
-index 8a0ae5f24c4f89578cbddf0e0978877a40f3472e..57f5055bfb37acad82d7ad470777376f7554ca8b 100644
+index 7f3b0521038b5f4cc3ab886addc94234fc0b53ce..98332b4fffd76adfaab782567423bff5c56b1ec8 100644
 --- a/browser/components/veil/VeilBrowser.sys.mjs
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
 @@ -10,6 +10,7 @@
@@ -60,7 +60,7 @@ index 8a0ae5f24c4f89578cbddf0e0978877a40f3472e..57f5055bfb37acad82d7ad470777376f
    AppPanel: "moz-src:///browser/components/veil/VeilAppPanel.sys.mjs",
    CumulusID: "moz-src:///browser/components/veil/VeilCumulusID.sys.mjs",
    VeilSignIn: "moz-src:///browser/components/veil/VeilSignIn.sys.mjs",
-@@ -68,6 +70,7 @@ export const VeilBrowser = {
+@@ -69,6 +71,7 @@ export const VeilBrowser = {
    init() {
      registry = loadRegistry();
      lazy.VeilAnonymityGuard.init();
@@ -68,7 +68,7 @@ index 8a0ae5f24c4f89578cbddf0e0978877a40f3472e..57f5055bfb37acad82d7ad470777376f
      cumulusId = new lazy.CumulusID({
        registry,
        openTab: (url, opts) => {
-@@ -117,5 +120,6 @@ export const VeilBrowser = {
+@@ -118,5 +121,6 @@ export const VeilBrowser = {
    onNewIdentity() {
      for (const win of Services.wm.getEnumerator("navigator:browser")) panels.get(win)?.onNewIdentity();
      lazy.VeilSignIn.onNewIdentity(cumulusId);

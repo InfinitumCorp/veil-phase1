@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Infinitum Corporation <info@theinfinitumcorporation.com>
 Date: Fri, 6 Nov 2026 00:00:00 +0000
-Subject: [PATCH 2/7] VEIL start page, sign-in and app side panel
+Subject: [PATCH 2/8] VEIL start page, sign-in and app side panel
 
 Add browser/components/veil: VEIL's start page (about:veil-home), the
 Cumulus://ID sign-in flow, and the side panel for VEIL's apps.
@@ -43,7 +43,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  .../veil/AboutVeilHomeChild.sys.mjs           |   9 +
  .../veil/AboutVeilHomeParent.sys.mjs          |  85 +++++
  browser/components/veil/VeilAppPanel.sys.mjs  | 120 +++++++
- browser/components/veil/VeilBrowser.sys.mjs   | 119 +++++++
+ browser/components/veil/VeilBrowser.sys.mjs   | 120 +++++++
  browser/components/veil/VeilCumulusID.sys.mjs | 224 +++++++++++++
  browser/components/veil/VeilSidePanel.sys.mjs |  64 ++++
  browser/components/veil/VeilSignIn.sys.mjs    | 136 ++++++++
@@ -60,7 +60,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/jar.mn                |  16 +
  browser/components/veil/moz.build             |  18 +
  .../modules/RemotePageAccessManager.sys.mjs   |  16 +
- 35 files changed, 1744 insertions(+), 7 deletions(-)
+ 35 files changed, 1745 insertions(+), 7 deletions(-)
  create mode 100644 browser/components/veil/AboutVeilHomeChild.sys.mjs
  create mode 100644 browser/components/veil/AboutVeilHomeParent.sys.mjs
  create mode 100644 browser/components/veil/VeilAppPanel.sys.mjs
@@ -560,10 +560,10 @@ index 0000000000000000000000000000000000000000..fb86d57bfdbfc45199d01e80f0a7e3c9
 +}
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..09e0f054ed4b0ea71598b888e8b36d8b9bd5a259
+index 0000000000000000000000000000000000000000..e3882ca14d86d83240cbe829c5cb48ba7903428b
 --- /dev/null
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
-@@ -0,0 +1,119 @@
+@@ -0,0 +1,120 @@
 +/* VEIL browser hub: wires VEIL's modules into Tor Browser (patches 0002-0006).
 + *
 + * Called from Tor Browser (patch 0002):
@@ -619,9 +619,10 @@ index 0000000000000000000000000000000000000000..09e0f054ed4b0ea71598b888e8b36d8b
 +    const win = browser?.ownerGlobal;
 +    const tab = win?.gBrowser?.getTabForBrowser(browser);
 +    if (tab) win.gBrowser.removeTab(tab);
-+    lazy.VeilSignIn.finish({ cumulusId, address: url, setTimer: lazy.setTimeout }).catch(err => {
-+      Services.obs.notifyObservers(null, "veil-sign-in-failed", err.message);
-+    });
++    lazy.VeilSignIn.finish({ cumulusId, address: url, setTimer: lazy.setTimeout })
++      .catch(err => {
++        Services.obs.notifyObservers(null, "veil-sign-in-failed", err.message);
++      });
 +  },
 +};
 +

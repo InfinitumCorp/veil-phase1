@@ -73,12 +73,14 @@ export class AboutVeilHomeParent extends JSWindowActorParent {
       case "VEIL:OpenAppPanel":
         // Only the id is used; VeilAppPanel looks the address up in the registry.
         lazy.VeilBrowser.appPanelFor(this.#window)?.handle({ name, data: { id: data?.id } });
+        if (lazy.VeilBrowser.registry?.apps?.some(a => a.id === data?.id)) lazy.VeilBrowser.hrvstTrack?.("panel_open", { app: data.id });
         break;
       case "VEIL:NewIdentity":
         this.#window.NewIdentityButton?.onCommand();      // Tor Browser's own New Identity
         break;
       case "VEIL:NewCircuit":
         lazy.TorDomainIsolator.newCircuitForBrowser(this.#window.gBrowser.selectedBrowser);
+        lazy.VeilBrowser.hrvstTrack?.("new_circuit");
         break;
     }
   }

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Infinitum Corporation <info@theinfinitumcorporation.com>
 Date: Fri, 6 Nov 2026 00:00:00 +0000
-Subject: [PATCH 3/7] Anonymity guard: go offline if Tor could be bypassed
+Subject: [PATCH 3/8] Anonymity guard: go offline if Tor could be bypassed
 
 Install VeilAnonymityGuard and start it first in _beforeUIStartup (and
 again, idempotently, from VeilBrowser.init). At startup and on every
@@ -287,7 +287,7 @@ index 0000000000000000000000000000000000000000..54483ff66a6df2aeed1eb820ed94b9cf
 +  },
 +};
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
-index 09e0f054ed4b0ea71598b888e8b36d8b9bd5a259..8a0ae5f24c4f89578cbddf0e0978877a40f3472e 100644
+index e3882ca14d86d83240cbe829c5cb48ba7903428b..7f3b0521038b5f4cc3ab886addc94234fc0b53ce 100644
 --- a/browser/components/veil/VeilBrowser.sys.mjs
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
 @@ -17,6 +17,7 @@
@@ -298,7 +298,7 @@ index 09e0f054ed4b0ea71598b888e8b36d8b9bd5a259..8a0ae5f24c4f89578cbddf0e0978877a
    AppPanel: "moz-src:///browser/components/veil/VeilAppPanel.sys.mjs",
    CumulusID: "moz-src:///browser/components/veil/VeilCumulusID.sys.mjs",
    VeilSignIn: "moz-src:///browser/components/veil/VeilSignIn.sys.mjs",
-@@ -66,6 +67,7 @@ export const VeilBrowser = {
+@@ -67,6 +68,7 @@ export const VeilBrowser = {
  
    init() {
      registry = loadRegistry();

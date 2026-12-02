@@ -48,6 +48,7 @@ change would, it does not ship; raise it with the security engineer instead.
 | `VeilCumulusID.sys.mjs` | 0002 | Sign-in with Cumulus://ID: OpenID Connect code flow with PKCE, over Tor; checks state, nonce, issuer, audience and expiry; tokens kept in memory only |
 | `VeilAppCommands.sys.mjs` | 0006 | Address-bar commands: `@scalvs …` or `@cndctr …` opens the app in the side panel with that request; never sent to the search engine or saved in history |
 | `VeilAppPanel.sys.mjs` | 0002 | Opens /CNDCTR/ or SCALVS.ai in a side panel next to the current page, like ChatGPT's sidebar; the address comes from the signed app list |
+| `VeilHRVST.sys.mjs` | 0009 | Usage for Infinitum HRVST, following HRVST's official collector: while signed in to Cumulus://ID, records tab opens, side-panel opens (app id only), new circuits and sign-in, and sends them with the access token over Tor. Never an address, host, title or typed text. Idle until the signed registry has `hrvst.endpoint` (no HRVST host is built in); New Identity drops what is waiting |
 
 All are tested under Node by `veil-qa/tests/js/`.
 

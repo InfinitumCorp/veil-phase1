@@ -16,6 +16,7 @@
  *  - keep the address bar's "Anonymous" chip in step with sign-in;
  *  - run Cumulus://ID sign-in, catching the redirect before it is sent;
  *  - forget everything VEIL keeps (sign-in, panels) on New Identity.
+ *  - (patch 0009) send usage to Infinitum HRVST while signed in (VeilHRVST.sys.mjs).
  */
 const lazy = {};
 ChromeUtils.defineESModuleGetters(lazy, {
@@ -27,6 +28,8 @@ ChromeUtils.defineESModuleGetters(lazy, {
   VeilSignIn: "moz-src:///browser/components/veil/VeilSignIn.sys.mjs",
   createSidePanel: "moz-src:///browser/components/veil/VeilSidePanel.sys.mjs",
   setTimeout: "resource://gre/modules/Timer.sys.mjs",
+  clearTimeout: "resource://gre/modules/Timer.sys.mjs", // hrvst
+  HRVSTUsage: "moz-src:///browser/components/veil/VeilHRVST.sys.mjs",
 });
 
 // Verified and written into the tree at build time by registry_tool.py build.
@@ -37,6 +40,7 @@ const NEW_IDENTITY_TOPIC = "new-identity-requested";
 const panels = new WeakMap();      // window -> AppPanel
 let registry = { apps: [] };
 let cumulusId = null;
+let hrvst = null; // HRVST usage, idle until the registry names an endpoint and someone signs in
 
 function loadRegistry() {
   const xhr = new XMLHttpRequest();          // chrome:// is local and synchronous-safe at startup
@@ -58,9 +62,12 @@ const redirectObserver = {
     const win = browser?.ownerGlobal;
     const tab = win?.gBrowser?.getTabForBrowser(browser);
     if (tab) win.gBrowser.removeTab(tab);
-    lazy.VeilSignIn.finish({ cumulusId, address: url, setTimer: lazy.setTimeout }).catch(err => {
-      Services.obs.notifyObservers(null, "veil-sign-in-failed", err.message);
-    });
+    lazy.VeilSignIn.finish({ cumulusId, address: url, setTimer: lazy.setTimeout })
+      .then(() => { hrvst?.beginSession(); hrvst?.track("sign_in"); })
+      .catch(err => {
+        hrvst?.forget();
+        Services.obs.notifyObservers(null, "veil-sign-in-failed", err.message);
+      });
   },
 };
 
@@ -83,6 +90,7 @@ export const VeilBrowser = {
       // The parent process's fetch goes through Tor like everything else.
       fetch: (url, init) => fetch(url, init),
     });
+    hrvst = new lazy.HRVSTUsage({ registry, fetch: (url, init) => fetch(url, init), token: () => (cumulusId?.signedIn() ? cumulusId.session.accessToken : null), setTimer: lazy.setTimeout, clearTimer: lazy.clearTimeout });
     Services.obs.addObserver(redirectObserver, "http-on-modify-request");
     Services.obs.addObserver(() => this.onNewIdentity(), NEW_IDENTITY_TOPIC);
   },
@@ -99,6 +107,7 @@ export const VeilBrowser = {
       onResize: px => appPanel.resize(px),
     });
     appPanel = new lazy.AppPanel({ registry, panel: side });
+    win.gBrowser.tabContainer?.addEventListener("TabOpen", () => hrvst?.track("new_tab", { tabs: win.gBrowser.tabs.length }));
     panels.set(win, appPanel);
 
     // The "Anonymous" chip: anonymous unless signed in to Cumulus://ID.
@@ -119,8 +128,11 @@ export const VeilBrowser = {
   cumulusId() {
     return cumulusId;
   },
+  /** Record one VEIL action for HRVST: a name and small props, never an address or typed text. */
+  hrvstTrack(name, props) { hrvst?.track(name, props); },
 
   onNewIdentity() {
+    hrvst?.forget(); // nothing about this identity is sent after it ends
     for (const win of Services.wm.getEnumerator("navigator:browser")) panels.get(win)?.onNewIdentity();
     lazy.VeilSignIn.onNewIdentity(cumulusId);
     lazy.VeilVpn.onNewIdentity();

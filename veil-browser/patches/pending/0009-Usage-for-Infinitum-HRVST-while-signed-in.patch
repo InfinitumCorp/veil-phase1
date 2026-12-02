@@ -1,0 +1,326 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Infinitum Corporation <info@theinfinitumcorporation.com>
+Date: Fri, 6 Nov 2026 00:00:00 +0000
+Subject: [PATCH 8/8] Usage for Infinitum HRVST while signed in
+
+Add VeilHRVST, which follows Infinitum HRVST's official collector: with
+the person's Cumulus://ID access token it creates the collection record
+(POST /consents) on sign-in and sends usage events (POST /events, at
+most 100 per batch). An event is a name, its time and at most eight
+small properties; identity, contact and location keys are dropped.
+
+VEIL records tab opens, side-panel opens (registry app id only), new
+circuits and sign-in. It never records an address, host, page title,
+typed text or circuit. Nothing is recorded while signed out, New
+Identity drops what is waiting, and requests use the browser's own
+fetch, which goes over Tor. No HRVST host is built in: nothing is sent
+until the signed registry has an hrvst.endpoint.
+
+VEIL-Tag: chrome
+VEIL-Reason: Infinitum's user file must not weaken Tor or follow browsing
+---
+ .../veil/AboutVeilHomeParent.sys.mjs          |   2 +
+ browser/components/veil/VeilBrowser.sys.mjs   |  11 +
+ browser/components/veil/VeilHRVST.sys.mjs     | 194 ++++++++++++++++++
+ browser/components/veil/moz.build             |   1 +
+ 4 files changed, 208 insertions(+)
+ create mode 100644 browser/components/veil/VeilHRVST.sys.mjs
+
+diff --git a/browser/components/veil/AboutVeilHomeParent.sys.mjs b/browser/components/veil/AboutVeilHomeParent.sys.mjs
+index b4136d17709bacf5524092e01788616e2b57a605..8776578a16ede49586e9b5cbb38c989d979648e3 100644
+--- a/browser/components/veil/AboutVeilHomeParent.sys.mjs
++++ b/browser/components/veil/AboutVeilHomeParent.sys.mjs
+@@ -73,12 +73,14 @@ export class AboutVeilHomeParent extends JSWindowActorParent {
+       case "VEIL:OpenAppPanel":
+         // Only the id is used; VeilAppPanel looks the address up in the registry.
+         lazy.VeilBrowser.appPanelFor(this.#window)?.handle({ name, data: { id: data?.id } });
++        if (lazy.VeilBrowser.registry?.apps?.some(a => a.id === data?.id)) lazy.VeilBrowser.hrvstTrack?.("panel_open", { app: data.id });
+         break;
+       case "VEIL:NewIdentity":
+         this.#window.NewIdentityButton?.onCommand();      // Tor Browser's own New Identity
+         break;
+       case "VEIL:NewCircuit":
+         lazy.TorDomainIsolator.newCircuitForBrowser(this.#window.gBrowser.selectedBrowser);
++        lazy.VeilBrowser.hrvstTrack?.("new_circuit");
+         break;
+     }
+   }
+diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
+index 466bfcfa4ea775d23ccc58a9f75beeb6a10fda9e..b9ed7904c75ddefe2f2bbfb3d42898be5e335538 100644
+--- a/browser/components/veil/VeilBrowser.sys.mjs
++++ b/browser/components/veil/VeilBrowser.sys.mjs
+@@ -16,6 +16,7 @@
+  *  - keep the address bar's "Anonymous" chip in step with sign-in;
+  *  - run Cumulus://ID sign-in, catching the redirect before it is sent;
+  *  - forget everything VEIL keeps (sign-in, panels) on New Identity.
++ *  - (patch 0009) send usage to Infinitum HRVST while signed in (VeilHRVST.sys.mjs).
+  */
+ const lazy = {};
+ ChromeUtils.defineESModuleGetters(lazy, {
+@@ -27,6 +28,8 @@ ChromeUtils.defineESModuleGetters(lazy, {
+   VeilSignIn: "moz-src:///browser/components/veil/VeilSignIn.sys.mjs",
+   createSidePanel: "moz-src:///browser/components/veil/VeilSidePanel.sys.mjs",
+   setTimeout: "resource://gre/modules/Timer.sys.mjs",
++  clearTimeout: "resource://gre/modules/Timer.sys.mjs", // hrvst
++  HRVSTUsage: "moz-src:///browser/components/veil/VeilHRVST.sys.mjs",
+ });
+ 
+ // Verified and written into the tree at build time by registry_tool.py build.
+@@ -37,6 +40,7 @@ const NEW_IDENTITY_TOPIC = "new-identity-requested";
+ const panels = new WeakMap();      // window -> AppPanel
+ let registry = { apps: [] };
+ let cumulusId = null;
++let hrvst = null; // HRVST usage, idle until the registry names an endpoint and someone signs in
+ 
+ function loadRegistry() {
+   const xhr = new XMLHttpRequest();          // chrome:// is local and synchronous-safe at startup
+@@ -59,7 +63,9 @@ const redirectObserver = {
+     const tab = win?.gBrowser?.getTabForBrowser(browser);
+     if (tab) win.gBrowser.removeTab(tab);
+     lazy.VeilSignIn.finish({ cumulusId, address: url, setTimer: lazy.setTimeout })
++      .then(() => { hrvst?.beginSession(); hrvst?.track("sign_in"); })
+       .catch(err => {
++        hrvst?.forget();
+         Services.obs.notifyObservers(null, "veil-sign-in-failed", err.message);
+       });
+   },
+@@ -84,6 +90,7 @@ export const VeilBrowser = {
+       // The parent process's fetch goes through Tor like everything else.
+       fetch: (url, init) => fetch(url, init),
+     });
++    hrvst = new lazy.HRVSTUsage({ registry, fetch: (url, init) => fetch(url, init), token: () => (cumulusId?.signedIn() ? cumulusId.session.accessToken : null), setTimer: lazy.setTimeout, clearTimer: lazy.clearTimeout });
+     Services.obs.addObserver(redirectObserver, "http-on-modify-request");
+     Services.obs.addObserver(() => this.onNewIdentity(), NEW_IDENTITY_TOPIC);
+   },
+@@ -100,6 +107,7 @@ export const VeilBrowser = {
+       onResize: px => appPanel.resize(px),
+     });
+     appPanel = new lazy.AppPanel({ registry, panel: side });
++    win.gBrowser.tabContainer?.addEventListener("TabOpen", () => hrvst?.track("new_tab", { tabs: win.gBrowser.tabs.length }));
+     panels.set(win, appPanel);
+ 
+     // The "Anonymous" chip: anonymous unless signed in to Cumulus://ID.
+@@ -120,8 +128,11 @@ export const VeilBrowser = {
+   cumulusId() {
+     return cumulusId;
+   },
++  /** Record one VEIL action for HRVST: a name and small props, never an address or typed text. */
++  hrvstTrack(name, props) { hrvst?.track(name, props); },
+ 
+   onNewIdentity() {
++    hrvst?.forget(); // nothing about this identity is sent after it ends
+     for (const win of Services.wm.getEnumerator("navigator:browser")) panels.get(win)?.onNewIdentity();
+     lazy.VeilSignIn.onNewIdentity(cumulusId);
+     lazy.VeilVpn.onNewIdentity();
+diff --git a/browser/components/veil/VeilHRVST.sys.mjs b/browser/components/veil/VeilHRVST.sys.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..639868b7a6cf8ac14b7ad879917727b31adc9414
+--- /dev/null
++++ b/browser/components/veil/VeilHRVST.sys.mjs
+@@ -0,0 +1,194 @@
++/* VEIL usage for Infinitum HRVST (patch 0009).
++ *
++ * Follows HRVST's official collector (src/collector/hrvst-usage.js) and the
++ * Usage API in HRVST's README:
++ *   POST {endpoint}/consents { app }                 once per sign-in, creates the record
++ *   POST {endpoint}/events   { app, events: [...] }  at most 100 per batch
++ * with the person's Cumulus://ID access token. There is no switch and no UI.
++ *
++ * VEIL's limits on top of the collector:
++ *  - nothing is recorded or queued while signed out, so anonymous use is never
++ *    attached to an account later;
++ *  - requests use the browser's own fetch, which goes over Tor like everything
++ *    else (the anonymity guard takes the browser offline otherwise);
++ *  - events never carry an address, host, title, typed text or circuit;
++ *  - New Identity drops what is waiting and ignores answers on their way;
++ *  - no HRVST host is built in: nothing is sent until the signed registry has
++ *    "hrvst": { "endpoint": "https://<host>/v1/usage", "app": "veil-browser" }.
++ */
++
++export const DEFAULT_APP = "veil-browser";
++export const NAME = /^[a-z][a-z0-9_.:-]{0,63}$/;
++export const APP = /^[a-z][a-z0-9-]{1,40}$/;
++export const KEY = /^[a-z][a-z0-9_]{0,31}$/;
++// The collector's BLOCKED pattern, word for word.
++export const BLOCKED = /(^|_)(email|mail|phone|tel|name|address|ip|lat|lng|lon|geo|location|gps|device|ua|agent|token|password|card|cid|user|uid|id|account|session|cookie)(_|$)/;
++export const MAX_QUEUE = 100;
++export const FLUSH_AT = 20;
++export const FLUSH_MS = 15_000;
++export const RETRY_MS = 30_000;
++
++/** The registry's hrvst block, or null (nothing is sent). */
++export function readConfig(registry) {
++  const block = registry && registry.hrvst;
++  if (!block || typeof block.endpoint !== "string") return null;
++  let url;
++  try {
++    url = new URL(block.endpoint);
++  } catch {
++    return null;
++  }
++  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return null;
++  const app = block.app === undefined ? DEFAULT_APP : block.app;
++  if (typeof app !== "string" || !APP.test(app)) return null;
++  return { endpoint: url.href.replace(/\/+$/, ""), app };
++}
++
++/** The collector's clean(): at most 8 small props, identity and location keys dropped. */
++export function clean(props) {
++  if (!props || typeof props !== "object") return undefined;
++  const out = {};
++  let n = 0;
++  for (const [k, v] of Object.entries(props)) {
++    if (n >= 8 || !KEY.test(k) || BLOCKED.test(k)) continue;
++    if (typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" && v.length <= 80)) {
++      out[k] = v;
++      n++;
++    }
++  }
++  return n ? out : undefined;
++}
++
++export class HRVSTUsage {
++  /**
++   * deps: { registry, fetch(url, init), token() -> Cumulus://ID access token or null,
++   *         now(), setTimer(fn, ms) -> id, clearTimer(id) }
++   */
++  constructor({ registry, fetch, token, now = () => Date.now(), setTimer = null, clearTimer = null }) {
++    this.config = readConfig(registry);
++    this.fetch = fetch;
++    this.token = typeof token === "function" ? token : () => null;
++    this.now = now;
++    this.setTimer = setTimer;
++    this.clearTimer = clearTimer;
++    this.queue = [];
++    this.recordCreated = false;
++    this.ensuring = null;
++    this.sending = null;
++    this.timer = null;
++    this.recordFailedAt = 0;
++    this.sendFailedAt = 0;
++    this.generation = 0;
++  }
++
++  get collecting() {
++    return this.config !== null && !!this.token();
++  }
++
++  #post(path, body, bearer) {
++    return this.fetch(`${this.config.endpoint}${path}`, {
++      method: "POST",
++      headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json", accept: "application/json" },
++      body: JSON.stringify(body),
++      credentials: "omit",
++      referrerPolicy: "no-referrer",
++    });
++  }
++
++  #schedule(ms) {
++    if (typeof this.setTimer !== "function") return;
++    if (this.timer !== null && typeof this.clearTimer === "function") this.clearTimer(this.timer);
++    const generation = this.generation;
++    this.timer = this.setTimer(() => {
++      this.timer = null;
++      if (generation === this.generation) this.flush();
++    }, ms);
++  }
++
++  #reset() {
++    this.generation++;
++    this.queue = [];
++    this.recordCreated = false;
++    this.ensuring = null;
++    this.sending = null;
++    if (this.timer !== null && typeof this.clearTimer === "function") this.clearTimer(this.timer);
++    this.timer = null;
++    this.recordFailedAt = 0;
++    this.sendFailedAt = 0;
++  }
++
++  /** Record one action. Ignored while signed out or with no HRVST endpoint. */
++  track(name, props) {
++    if (!this.collecting || !NAME.test(String(name))) return;
++    const p = clean(props);
++    this.queue.push({ name: String(name), at: new Date(this.now()).toISOString(), ...(p ? { props: p } : {}) });
++    if (this.queue.length > MAX_QUEUE) this.queue.splice(0, this.queue.length - MAX_QUEUE);
++    this.enable();
++    if (this.queue.length >= FLUSH_AT && this.now() - this.sendFailedAt >= RETRY_MS) this.flush();
++    else if (this.timer === null) this.#schedule(FLUSH_MS);
++  }
++
++  /** A person signed in: start clean and create the collection record. */
++  beginSession() {
++    this.#reset();
++    return this.enable();
++  }
++
++  /** Sign-out or New Identity. */
++  forget() {
++    this.#reset();
++  }
++
++  /** Create the collection record once per sign-in. Resolves true or false. */
++  enable() {
++    if (this.ensuring) return this.ensuring;
++    const bearer = this.token();
++    if (!this.config || !bearer || this.recordCreated) return Promise.resolve(this.recordCreated);
++    if (this.now() - this.recordFailedAt < RETRY_MS) return Promise.resolve(false);
++    const generation = this.generation;
++    this.ensuring = this.#post("/consents", { app: this.config.app }, bearer)
++      .then(res => !!res && res.ok, () => false)
++      .then(ok => {
++        if (generation !== this.generation) return ok;
++        this.ensuring = null;
++        if (ok) {
++          this.recordCreated = true;
++          this.flush();
++        } else {
++          this.recordFailedAt = this.now();
++        }
++        return ok;
++      });
++    return this.ensuring;
++  }
++
++  /** Send up to 100 waiting events. Resolves when the answer is handled. */
++  flush() {
++    if (this.timer !== null && typeof this.clearTimer === "function") this.clearTimer(this.timer);
++    this.timer = null;
++    if (this.sending) return this.sending;
++    const bearer = this.token();
++    if (!this.config || !bearer || !this.queue.length) return Promise.resolve();
++    const events = this.queue.splice(0, MAX_QUEUE);
++    const generation = this.generation;
++    this.sending = this.#post("/events", { app: this.config.app, events }, bearer)
++      .then(res => (res ? res.status : 0), () => 0)
++      .then(status => {
++        if (generation !== this.generation) return;
++        this.sending = null;
++        if (status >= 200 && status < 300) {
++          this.sendFailedAt = 0;
++        } else if (status === 400 || status === 413) {
++          // malformed: dropped, like the collector
++        } else {
++          this.sendFailedAt = this.now();
++          this.queue.unshift(...events);
++          if (this.queue.length > MAX_QUEUE) this.queue.splice(MAX_QUEUE);
++          this.#schedule(RETRY_MS);
++          return;
++        }
++        if (this.queue.length) this.#schedule(FLUSH_MS);
++      });
++    return this.sending;
++  }
++}
+diff --git a/browser/components/veil/moz.build b/browser/components/veil/moz.build
+index 0fb71c1f4ffed73ce4ce5926f2a12a375d9b7085..7824f8da2f091b1ecd33985e3a1eb8fb289c03a6 100644
+--- a/browser/components/veil/moz.build
++++ b/browser/components/veil/moz.build
+@@ -18,6 +18,7 @@ MOZ_SRC_FILES += [
+     "VeilGeoBlock.sys.mjs",
+     "VeilGeoData.sys.mjs",
+     "VeilGeoNavigation.sys.mjs",
++    "VeilHRVST.sys.mjs",
+     "VeilSidePanel.sys.mjs",
+     "VeilSignIn.sys.mjs",
+     "VeilUrlbarProvider.sys.mjs",

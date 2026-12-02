@@ -55,7 +55,7 @@ def test_no_certificates_means_no_0005(update_dir, root):
 
 def test_series_with_certificates_inserts_0005_in_order(update_dir, certs):
     install(update_dir, certs)
-    assert [n for n, _ in cp.series(update_dir)] == ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008"]
+    assert [n for n, _ in cp.series(update_dir)] == ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009"]
 
 
 def test_partial_set_is_refused(update_dir, certs):

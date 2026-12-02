@@ -24,6 +24,7 @@ Cut against tor-browser `a78fdb0765d143721ca0a9587ae738c0f9694df2`
 | 0006 | chrome | `@scalvs` / `@cndctr` address-bar commands | `urlbar/UrlbarProvidersManager.sys.mjs` (`localProviderModules`) |
 | 0007 | network | Optional VEIL VPN in front of Tor, off unless `veil.vpn.enabled` | `000-tor-browser.js` (one default pref), `browser/components/veil` modules. No chrome |
 | 0008 | chrome | Optional top-level ad and tracker blocking from local, hash-pinned geo lists, off unless `veil.geosite.extraBlocking` | `browser/components/veil` only (modules, `content/geo/geo-lock.json`). No chrome, no default pref |
+| 0009 | chrome | Usage for Infinitum HRVST while signed in (`VeilHRVST`); idle until the registry names `hrvst.endpoint`. Lines mentioning HRVST in `VeilBrowser` and `AboutVeilHomeParent` are kept out of 0002-0008 by `module_text` | `browser/components/veil` only (modules, `moz.build`). No chrome, no pref |
 
 `veil-build/patches/pending/0001` makes tor-browser-build build the VEIL branch
 (by commit, from `rbm.local.conf` written by bootstrap.sh) with VEIL's update URL

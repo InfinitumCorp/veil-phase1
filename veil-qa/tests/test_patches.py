@@ -95,10 +95,10 @@ def test_pending_series_passes_lint_except_reviews(root):
 def test_pending_series_is_the_planned_order(root):
     names = [l for l in (root / "veil-browser/patches/pending/series").read_text(encoding="utf-8").splitlines()
              if l and not l.startswith("#")]
-    assert [n[:4] for n in names] == ["0001", "0002", "0003", "0004", "0006", "0007", "0008"]
+    assert [n[:4] for n in names] == ["0001", "0002", "0003", "0004", "0006", "0007", "0008", "0009"]
     tags = [veil_patches.parse_patch(root / "veil-browser/patches/pending" / n, pending=True).tag for n in names]
-    assert tags == ["branding", "chrome", "network", "network", "chrome", "network", "chrome"]
-    vpn = (root / "veil-browser/patches/pending" / names[-2]).read_text(encoding="utf-8")
+    assert tags == ["branding", "chrome", "network", "network", "chrome", "network", "chrome", "chrome"]
+    vpn = (root / "veil-browser/patches/pending" / next(n for n in names if n.startswith("0007-"))).read_text(encoding="utf-8")
     assert 'pref("veil.vpn.enabled", false);' in vpn
     assert "VeilVpn.init()" in vpn
     for ui in (".xhtml", ".css", "home.html", "navigator-toolbox"):
@@ -162,3 +162,15 @@ def test_build_series_ships_the_pinned_geosite_from_the_lock(root):
     assert '"$geodir/geosite.dat"' in patch
     glue = (root / "veil-browser/src/glue/VeilGeoNavigation.sys.mjs").read_text(encoding="utf-8")
     assert 'const GEO_DIR = "veil-geo";' in glue and '["GreD", "XCurProcD"]' in glue
+
+
+def test_hrvst_is_only_in_0009(root):
+    """HRVST usage arrives in one reviewable patch; earlier patches never mention it."""
+    pending = root / "veil-browser" / "patches" / "pending"
+    for patch in sorted(pending.glob("*.patch")):
+        text = patch.read_text(encoding="utf-8")
+        if patch.name.startswith("0009-"):
+            assert "browser/components/veil/VeilHRVST.sys.mjs" in text
+            assert "hrvst?.forget()" in text
+        else:
+            assert "hrvst" not in text.lower(), patch.name

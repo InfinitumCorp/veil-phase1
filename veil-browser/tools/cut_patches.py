@@ -101,12 +101,15 @@ class Tree:
 
 # ---------------------------------------------------------------- component
 
-def module_text(name: str, *, without: tuple[str, ...] = ()) -> str:
+def module_text(name: str, *, without: tuple[str, ...] = (), hrvst: bool = False) -> str:
     """A VEIL module's source; `without` drops lines mentioning those names
-    (used to cut VeilBrowser before the guard exists, in patch 0002)."""
+    (used to cut VeilBrowser before the guard exists, in patch 0002).
+    Lines mentioning HRVST (any case) belong to patch 0009 and are dropped
+    unless `hrvst` is set."""
     src = (GLUE / name) if (GLUE / name).exists() else (SRC / name)
     lines = src.read_text(encoding="utf-8").splitlines(keepends=True)
-    return "".join(l for l in lines if not any(w in l for w in without))
+    return "".join(l for l in lines if not any(w in l for w in without)
+                   and (hrvst or "hrvst" not in l.lower()))
 
 
 def write_component(t: Tree, modules: list[str], content: dict[str, str]) -> None:
@@ -576,6 +579,28 @@ their SHA-256 and writes a gitignored cache.""",
              "Optional local ad blocking must not weaken Tor")
 
 
+def p0009_hrvst(t: Tree) -> None:
+    modules = (P0002_MODULES + ["VeilAnonymityGuard.sys.mjs", "VeilAppCommands.sys.mjs",
+                                "VeilUrlbarProvider.sys.mjs"] + VPN_MODULES + GEO_MODULES + ["VeilHRVST.sys.mjs"])
+    for name in ("VeilHRVST.sys.mjs", "VeilBrowser.sys.mjs", "AboutVeilHomeParent.sys.mjs"):
+        t.write(f"{COMPONENT}/{name}", module_text(name, hrvst=True))
+    write_component(t, modules, {**HOME_CONTENT, **ICONS, "geo/geo-lock.json": "content/geo/geo-lock.json"})
+    t.commit("chrome", "Usage for Infinitum HRVST while signed in", """
+Add VeilHRVST, which follows Infinitum HRVST's official collector: with
+the person's Cumulus://ID access token it creates the collection record
+(POST /consents) on sign-in and sends usage events (POST /events, at
+most 100 per batch). An event is a name, its time and at most eight
+small properties; identity, contact and location keys are dropped.
+
+VEIL records tab opens, side-panel opens (registry app id only), new
+circuits and sign-in. It never records an address, host, page title,
+typed text or circuit. Nothing is recorded while signed out, New
+Identity drops what is waiting, and requests use the browser's own
+fetch, which goes over Tor. No HRVST host is built in: nothing is sent
+until the signed registry has an hrvst.endpoint.""",
+             "Infinitum's user file must not weaken Tor or follow browsing")
+
+
 SERIES = [
     ("0001", p0001_branding),
     ("0002", p0002_chrome),
@@ -586,6 +611,7 @@ SERIES = [
     ("0006", p0006_commands),
     ("0007", p0007_vpn),
     ("0008", p0008_geodata),
+    ("0009", p0009_hrvst),
 ]
 
 
