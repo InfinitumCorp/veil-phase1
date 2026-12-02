@@ -60,6 +60,11 @@ Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and 
     and `update_xml.py build --pin` refuse a build of another upstream.
 12. **Leak check asks tor for its guards**: `tor_guards.py` reads first hops
     over the control port; `leak_check.py --tor-control` uses it.
+13. **Every builder gets the same VEIL commit.** `git am` used the build
+    machine's clock as committer date (and the registry commit used "now"),
+    so two builders built different commit hashes from identical trees and
+    Gate 1 could not pass. Patch dates now come from the patches; the e2e
+    test reruns bootstrap with another clock and requires the same HEAD.
 
 
 ### State of the checks
