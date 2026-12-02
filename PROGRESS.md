@@ -4,6 +4,32 @@ Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and 
 
 ## 2 December 2026 (Europe/Moscow)
 
+### Late session: audit of AdMob and HRVST coverage
+
+| Check | Result on DESKTOP-TUMOL3M |
+| --- | --- |
+| `pytest veil-qa/tests` | 257 passed, 3 skipped (the three e2e tests) |
+| `node --test veil-qa/tests/js/` (`VEIL_HRVST_REPO` set) | 222 passed, 1 skipped |
+| `bash -n` on `veil-build/*.sh` | ok |
+| Patch lint, pending | 8 patches; the only failures are the missing `Reviewed-by` trailers listed below |
+
+No code change was needed this round. What was checked:
+
+- **HRVST**: `infinitum-common/static/hrvst-usage.js` is byte-identical to
+  `src/collector/hrvst-usage.js` in the HRVST worktree (same blob hash; the
+  worktree's only local change is `src/harvest.ts`, not the collector). Every
+  VEIL surface that exists uses it or a word-for-word port: side-panel apps
+  (SCALVS.ai, /CNDCTR/), desktop (patch 0009), iOS (`HRVSTUsage.swift`).
+- **AdMob**: iOS has the banner and the interstitial with Google's TEST IDs
+  (see the night session below). **There is no Android target in this
+  repository** (no Gradle project, manifest or GeckoView/Fenix patch), so
+  Android AdMob has nothing to attach to yet. When the Android build is added,
+  use the same TEST IDs (App `ca-app-pub-3940256099942544~3347511713`, Banner
+  `.../6300978111`, Interstitial `.../1033173712`), the same `AdPolicy` rule
+  (no TEST IDs in release) and the same placement (one banner on the start
+  page, an interstitial on a new tab, at most every fourth, 3 minutes apart).
+  No production AdMob ID exists in this tree.
+
 ### Evening session: HRVST key filter caught up with the collector
 
 | Check | Result on DESKTOP-TUMOL3M |
