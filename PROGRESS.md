@@ -2,6 +2,19 @@
 
 Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and how it was checked.
 
+## 3 December 2026 (Europe/Moscow), HRVST facade for the Android app
+
+| Check | Result on DESKTOP-TUMOL3M |
+| --- | --- |
+| `apps/android: ./gradlew assembleDebug testDebugUnitTest lintDebug` | BUILD SUCCESSFUL; 3 new JUnit tests for `VeilUsage` (15 across both modules), lint clean |
+| `pytest veil-qa/tests/test_android_ads.py` | 4 passed |
+| Device | Libraries only, no APK: nothing to install or launch |
+
+`veil-hrvst/VeilUsage.java`: the single object the Android app calls (app id `veil-browser`). Same action names as the
+iOS app (`sign_in`, `new_tab`, `close_tab`, `app_open`, `bookmark_add`, `new_circuit`, ...), every network step on the
+app's background executor, `create(...)` wires `TorTransport`. No on/off switch; idle until the app passes an https
+`/v1/usage` endpoint and a Cumulus ID token source. No host invented.
+
 ## 3 December 2026 (Europe/Moscow), HRVST over Tor on Android
 
 | Check | Result on DESKTOP-TUMOL3M |
