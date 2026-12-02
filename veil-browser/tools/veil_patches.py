@@ -146,7 +146,10 @@ def apply(patch_dir: Path, checkout: Path, pending: bool = False) -> int:
     for path in read_series(patch_dir):
         print(f"==> git am {path.name}")
         result = subprocess.run(
-            ["git", "-C", str(checkout), "am", "--3way", "--keep-cr", str(path.resolve())])
+            # The committer date comes from the patch, so every builder makes
+            # the same commits and builds the same commit hash (Gate 1).
+            ["git", "-C", str(checkout), "am", "--3way", "--keep-cr", "--committer-date-is-author-date",
+             str(path.resolve())])
         if result.returncode != 0:
             subprocess.run(["git", "-C", str(checkout), "am", "--abort"])
             print(f"apply: {path.name} did not apply; rebase it onto the new upstream", file=sys.stderr)

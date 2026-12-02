@@ -109,10 +109,15 @@ def test_bootstrap_builds_the_veil_branch(root, tmp_path):
     assert f"veil_browser_head={head}" in pin and "veil_patches=pending-review" in pin
 
     # Running bootstrap again gives the same branch, not patches applied twice.
+    # A second builder, with its clock somewhere else entirely.
+    import os
+    later = {**os.environ, "GIT_COMMITTER_DATE": "2031-03-04T05:06:07Z", "GIT_AUTHOR_DATE": "2031-03-04T05:06:07Z"}
     r2 = run([BASH, str(work / "veil-build" / "bootstrap.sh"), "--work-dir", out.as_posix(),
-                         "--skip-verify", "--pending"], capture_output=True, text=True)
+                         "--skip-verify", "--pending"], capture_output=True, text=True, env=later)
     assert r2.returncode == 0, r2.stdout + r2.stderr
-    assert git("rev-parse", "HEAD^{tree}", cwd=tb) == git("rev-parse", f"{head}^{{tree}}", cwd=tb)
+    # Same commits, not only the same files: rbm builds by commit hash and
+    # pin.lock records it, so a second builder must get exactly this head.
+    assert git("rev-parse", "HEAD", cwd=tb).strip() == head
 
 
 def test_bootstrap_refuses_an_unsigned_registry(root, tmp_path):
