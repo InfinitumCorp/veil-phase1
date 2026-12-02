@@ -34,7 +34,7 @@ VEIL-Reason: Optional local ad blocking must not weaken Tor
  create mode 100644 browser/components/veil/content/geo/geo-lock.json
 
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
-index f1ce3ff910995cbd324c467a2c56848c4162f9d7..afe1b204fbe0fe17f9ae89ccbff296949d44f6b5 100644
+index a8f7221a519e929573bf024a54e4c74a275f2ad9..f51d0b49a4b7713196b46a951ccf8f44fd190982 100644
 --- a/browser/components/veil/VeilBrowser.sys.mjs
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
 @@ -11,6 +11,7 @@

@@ -41,7 +41,7 @@ index 9a91f8c88b33e9e75c1c22b679f96c578a0cd742..24b398f22e3d35696384cfc5094c099a
  pref("browser.base-browser-support-url", "https://support.torproject.org/tor-browser");
  // Point to our feedback url rather than Mozilla's
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
-index 355695a166b12450f12776cdc2e41107f8053294..f1ce3ff910995cbd324c467a2c56848c4162f9d7 100644
+index bc0f0d3b202732e9b3f5c5bf84888fac59a9546a..a8f7221a519e929573bf024a54e4c74a275f2ad9 100644
 --- a/browser/components/veil/VeilBrowser.sys.mjs
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
 @@ -10,6 +10,7 @@

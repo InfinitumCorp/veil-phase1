@@ -81,3 +81,12 @@ def test_geo_blocking_is_top_level_only_and_cancelled_before_send(root):
     assert 'getBoolPref(lazy.PREF, false)' in p          # missing pref is off
     assert "network.proxy" not in p and "setBoolPref" not in p and "setCharPref" not in p
     assert "lazy.VeilGeoNavigation.init();" in glue(root, "VeilBrowser.sys.mjs")
+
+
+def test_chip_reads_signed_in_state_not_the_account_object(root):
+    # VeilSignIn always passes an account object, so a truthiness test would
+    # show "Signed in" to a signed-out user. Behaviour is run in js/glue.test.mjs.
+    for text in (glue(root, "VeilBrowser.sys.mjs"),
+                 next((root / "veil-browser" / "patches" / "pending").glob("0002-*.patch")).read_text(encoding="utf-8")):
+        assert 'chip.textContent = account.signedIn ? "Signed in" : "Anonymous";' in text
+        assert 'chip.toggleAttribute("signed-in", account.signedIn);' in text

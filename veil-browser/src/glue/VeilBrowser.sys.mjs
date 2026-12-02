@@ -104,8 +104,8 @@ export const VeilBrowser = {
     const chip = win.document.getElementById("veil-anonymous-chip");
     if (chip) {
       const unsubscribe = lazy.VeilSignIn.subscribe(account => {
-        chip.textContent = account ? "Signed in" : "Anonymous";
-        chip.toggleAttribute("signed-in", !!account);
+        chip.textContent = account.signedIn ? "Signed in" : "Anonymous";
+        chip.toggleAttribute("signed-in", account.signedIn);
       });
       win.addEventListener("unload", unsubscribe, { once: true });
     }

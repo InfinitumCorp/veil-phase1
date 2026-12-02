@@ -560,7 +560,7 @@ index 0000000000000000000000000000000000000000..fb86d57bfdbfc45199d01e80f0a7e3c9
 +}
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ed5f98e7bc4c3cfdff0cfe6132fe5e834411f26d
+index 0000000000000000000000000000000000000000..fb9e19b308cc2415b81a6809358af808da10a28d
 --- /dev/null
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
 @@ -0,0 +1,118 @@
@@ -662,8 +662,8 @@ index 0000000000000000000000000000000000000000..ed5f98e7bc4c3cfdff0cfe6132fe5e83
 +    const chip = win.document.getElementById("veil-anonymous-chip");
 +    if (chip) {
 +      const unsubscribe = lazy.VeilSignIn.subscribe(account => {
-+        chip.textContent = account ? "Signed in" : "Anonymous";
-+        chip.toggleAttribute("signed-in", !!account);
++        chip.textContent = account.signedIn ? "Signed in" : "Anonymous";
++        chip.toggleAttribute("signed-in", account.signedIn);
 +      });
 +      win.addEventListener("unload", unsubscribe, { once: true });
 +    }
