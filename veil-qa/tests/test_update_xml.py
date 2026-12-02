@@ -158,7 +158,7 @@ def test_details_url_rules_match_mar_url(env):
 def test_cli(env, tmp_path):
     tmp, keys, art = env
     manifest = tmp / "manifest.json"
-    manifest.write_text(json.dumps(signed(env)), encoding="utf-8")
+    manifest.write_text(json.dumps(signed(env)), encoding="utf-8", newline="\n")
     out = tmp / "update.xml"
     assert ux.main(["build", str(manifest), "--channels", str(tmp / "channels.json"),
                     "--artifacts", str(art), "--published-at", PUBLISHED,
