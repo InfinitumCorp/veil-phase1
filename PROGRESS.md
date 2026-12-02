@@ -4,6 +4,39 @@ Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and 
 
 ## 2 December 2026 (Europe/Moscow)
 
+### Day session: HRVST usage on iOS and desktop
+
+| Check | Result on DESKTOP-TUMOL3M |
+| --- | --- |
+| `pytest veil-qa/tests` | 253 passed, 3 skipped (the three e2e tests) |
+| `node --test veil-qa/tests/js/` | 213 passed (9 new in `hrvst.test.mjs`) |
+| Patch lint, pending | 8 patches, 0 failures |
+| Swift (`VeilLogic` tests, `xcodebuild`) | not run here (no Swift toolchain on Windows); `apple.yml` runs them |
+
+1. **iOS app: HRVST usage** (`apps/apple/Veil/HRVSTUsage.swift`,
+   `VeilLogic/HRVSTUsageCore.swift`). It follows HRVST's official collector
+   (`src/collector/hrvst-usage.js`) and its README Usage API: `POST /consents`
+   on sign-in, then `POST /events` in batches, with the Cumulus://ID access
+   token, through the Tor-only `ProxiedFormPoster` (now also sends JSON with a
+   bearer). Events: sign-in, tabs, circuits, side panel, app opens (registry
+   id only), bookmarks, history clear, mail. Never an address, host, title or
+   typed text. VEIL limits: nothing while signed out, New Identity drops the
+   queue, flush when the app goes to the background. `PrivacyInfo.xcprivacy`
+   declares Product Interaction (linked, not tracking, analytics). Tests:
+   `HRVSTUsageCoreTests` (Linux), `HRVSTUsageTests` (XCTest),
+   `veil-qa/tests/test_apple_hrvst.py` (5, from the source).
+2. **Desktop browser: patch 0009 [chrome]** adds `VeilHRVST.sys.mjs` with the
+   same rules, wired in `VeilBrowser` (tab opens, sign-in, New Identity) and
+   `AboutVeilHomeParent` (panel opens, new circuit). `cut_patches.py` keeps
+   HRVST lines out of 0002-0008; the series was re-cut against tor-browser
+   a78fdb07 (16.0.3, subset imported from `work/subset-1603.tar`, 0001
+   replayed). Note: `work/subset` holds an older upstream commit; do not
+   cut from it.
+   - **Open for William:** no production HRVST host is in this repository, so
+     both apps stay idle until the signed registry gets
+     `"hrvst": { "endpoint": "https://<host>/v1/usage", "app": "veil-browser" }`.
+     Nothing was invented.
+
 ### Night session: AdMob on iOS, Xcode project generator on Windows
 
 1. **Google AdMob in the iOS app** (`apps/apple`; the repository has no
