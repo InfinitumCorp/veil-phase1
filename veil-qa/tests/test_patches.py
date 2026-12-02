@@ -156,9 +156,9 @@ def test_build_series_ships_the_pinned_geosite_from_the_lock(root):
     assert f"+  - URL: {pin['url']}\n" in patch
     assert f"+    sha256sum: {pin['sha256']}\n" in patch
     assert "VEIL-Tag: content\n" in patch
-    # Installed where VeilGeoNavigation reads it (XCurProcD/veil-geo).
+    # Installed where VeilGeoNavigation reads it (GreD/veil-geo: Contents/Resources on macOS).
     assert '+  geodir="$tbdir/veil-geo"\n' in patch
     assert '+  geodir="$tbdir/Contents/Resources/veil-geo"\n' in patch
     assert '"$geodir/geosite.dat"' in patch
     glue = (root / "veil-browser/src/glue/VeilGeoNavigation.sys.mjs").read_text(encoding="utf-8")
-    assert 'const GEO_DIR = "veil-geo";' in glue and '"XCurProcD"' in glue
+    assert 'const GEO_DIR = "veil-geo";' in glue and '["GreD", "XCurProcD"]' in glue

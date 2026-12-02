@@ -2,7 +2,9 @@
  *
  * Started by VeilBrowser.init(). Idle unless veil.geosite.extraBlocking is
  * true. When it is, geosite.dat is read from the profile's veil-geo folder
- * (or, failing that, from the browser's own veil-geo folder), checked
+ * (or, failing that, from the veil-geo folder the build installs: GreD,
+ * which is Contents/Resources on macOS and the binary's folder elsewhere),
+ * checked
  * against the SHA-256 pinned in geo-lock.json, and top-level http(s)
  * navigations to hosts in the extra ad and tracker categories are cancelled
  * before the request is sent. Subresources are never touched, so web
@@ -41,9 +43,15 @@ function candidates() {
   try {
     dirs.push(PathUtils.join(PathUtils.profileDir, GEO_DIR));
   } catch {}
-  try {
-    dirs.push(PathUtils.join(Services.dirsvc.get("XCurProcD", Ci.nsIFile).path, GEO_DIR));
-  } catch {}
+  // tor-browser-build patch 0002 installs veil-geo/ in GreD. XCurProcD (the
+  // binary's folder) is the same place except on macOS, where it is
+  // Contents/MacOS; it stays as a fallback for hand-placed lists.
+  for (const key of ["GreD", "XCurProcD"]) {
+    try {
+      const dir = PathUtils.join(Services.dirsvc.get(key, Ci.nsIFile).path, GEO_DIR);
+      if (!dirs.includes(dir)) dirs.push(dir);
+    } catch {}
+  }
   return dirs.map(d => PathUtils.join(d, lazy.GEOSITE_FILENAME));
 }
 

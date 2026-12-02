@@ -23,11 +23,11 @@ VEIL-Reason: Optional local ad blocking must not weaken Tor
  browser/components/veil/VeilBrowser.sys.mjs   |   3 +
  browser/components/veil/VeilGeoBlock.sys.mjs  | 175 +++++++++
  browser/components/veil/VeilGeoData.sys.mjs   | 334 ++++++++++++++++++
- .../components/veil/VeilGeoNavigation.sys.mjs | 119 +++++++
+ .../components/veil/VeilGeoNavigation.sys.mjs | 127 +++++++
  .../components/veil/content/geo/geo-lock.json |  29 ++
  browser/components/veil/jar.mn                |   1 +
  browser/components/veil/moz.build             |   3 +
- 7 files changed, 664 insertions(+)
+ 7 files changed, 672 insertions(+)
  create mode 100644 browser/components/veil/VeilGeoBlock.sys.mjs
  create mode 100644 browser/components/veil/VeilGeoData.sys.mjs
  create mode 100644 browser/components/veil/VeilGeoNavigation.sys.mjs
@@ -584,15 +584,17 @@ index 0000000000000000000000000000000000000000..1afbec9192c7c21a18d64d294df43c8c
 +}
 diff --git a/browser/components/veil/VeilGeoNavigation.sys.mjs b/browser/components/veil/VeilGeoNavigation.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a8c8f17992128ff7255d1441d9e15134ee0187f8
+index 0000000000000000000000000000000000000000..25664f04e7cafea298b5927e55fbdb8017f1cfb6
 --- /dev/null
 +++ b/browser/components/veil/VeilGeoNavigation.sys.mjs
-@@ -0,0 +1,119 @@
+@@ -0,0 +1,127 @@
 +/* Firefox wiring for VeilGeoBlock (patch 0008).
 + *
 + * Started by VeilBrowser.init(). Idle unless veil.geosite.extraBlocking is
 + * true. When it is, geosite.dat is read from the profile's veil-geo folder
-+ * (or, failing that, from the browser's own veil-geo folder), checked
++ * (or, failing that, from the veil-geo folder the build installs: GreD,
++ * which is Contents/Resources on macOS and the binary's folder elsewhere),
++ * checked
 + * against the SHA-256 pinned in geo-lock.json, and top-level http(s)
 + * navigations to hosts in the extra ad and tracker categories are cancelled
 + * before the request is sent. Subresources are never touched, so web
@@ -631,9 +633,15 @@ index 0000000000000000000000000000000000000000..a8c8f17992128ff7255d1441d9e15134
 +  try {
 +    dirs.push(PathUtils.join(PathUtils.profileDir, GEO_DIR));
 +  } catch {}
-+  try {
-+    dirs.push(PathUtils.join(Services.dirsvc.get("XCurProcD", Ci.nsIFile).path, GEO_DIR));
-+  } catch {}
++  // tor-browser-build patch 0002 installs veil-geo/ in GreD. XCurProcD (the
++  // binary's folder) is the same place except on macOS, where it is
++  // Contents/MacOS; it stays as a fallback for hand-placed lists.
++  for (const key of ["GreD", "XCurProcD"]) {
++    try {
++      const dir = PathUtils.join(Services.dirsvc.get(key, Ci.nsIFile).path, GEO_DIR);
++      if (!dirs.includes(dir)) dirs.push(dir);
++    } catch {}
++  }
 +  return dirs.map(d => PathUtils.join(d, lazy.GEOSITE_FILENAME));
 +}
 +

@@ -107,7 +107,9 @@ export function resetServices({ windows = [] } = {}) {
     },
     scriptSecurityManager: { getSystemPrincipal: () => ({ system: true }) },
     io: { newURI: spec => ({ spec }) },
-    dirsvc: { get: () => ({ path: "/install" }) },
+    // GreD is Contents/Resources on macOS; tests set dirs to model that.
+    dirs: { GreD: "/install", XCurProcD: "/install" },
+    dirsvc: { get: key => ({ path: services.dirs[key] ?? "/install" }) },
   };
   globalThis.Services = services;
   return services;

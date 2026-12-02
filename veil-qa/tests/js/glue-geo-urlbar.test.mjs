@@ -72,6 +72,41 @@ test("non-http channels are ignored", () => {
   VeilGeoNavigation.uninit();
 });
 
+test("the list shipped in GreD is found on macOS, where it is not beside the binary", async () => {
+  const services = resetServices();
+  // Contents/Resources (GreD) holds veil-geo; Contents/MacOS is the binary's folder.
+  services.dirs = { GreD: "/VEIL.app/Contents/Resources", XCurProcD: "/VEIL.app/Contents/MacOS" };
+  const files = new Map([["/VEIL.app/Contents/Resources/veil-geo/geosite.dat", new Uint8Array([1, 2, 3])]]);
+  const tried = [];
+  globalThis.PathUtils = { profileDir: "/profile", join: (...parts) => parts.join("/") };
+  globalThis.IOUtils = {
+    async stat(path) {
+      tried.push(path);
+      if (!files.has(path)) throw new Error("NotFoundError");
+      return { type: "regular", size: files.get(path).length };
+    },
+    async read(path) { return files.get(path); },
+  };
+  try {
+    VeilGeoNavigation.init();
+    assert.deepEqual(await made.deps.readList(), new Uint8Array([1, 2, 3]));
+    assert.deepEqual(tried, ["/profile/veil-geo/geosite.dat", "/VEIL.app/Contents/Resources/veil-geo/geosite.dat"]);
+
+    files.set("/profile/veil-geo/geosite.dat", new Uint8Array([9]));
+    assert.deepEqual(await made.deps.readList(), new Uint8Array([9]), "a list in the profile wins");
+
+    files.clear();
+    tried.length = 0;
+    assert.equal(await made.deps.readList(), null);
+    assert.deepEqual(tried, ["/profile/veil-geo/geosite.dat", "/VEIL.app/Contents/Resources/veil-geo/geosite.dat",
+      "/VEIL.app/Contents/MacOS/veil-geo/geosite.dat"]);
+  } finally {
+    VeilGeoNavigation.uninit();
+    delete globalThis.PathUtils;
+    delete globalThis.IOUtils;
+  }
+});
+
 // ---------------------------------------------------------------- urlbar
 
 const REGISTRY = {
