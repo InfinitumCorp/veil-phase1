@@ -2,6 +2,17 @@
 
 Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and how it was checked.
 
+## 3 December 2026 (Europe/Moscow), Android libraries tested on the connected device
+
+| Check | Result on DESKTOP-TUMOL3M |
+| --- | --- |
+| `apps/android: ./gradlew assembleDebug testDebugUnitTest lintDebug connectedDebugAndroidTest` | BUILD SUCCESSFUL; `connectedDebugAndroidTest` ran on TECNO KM4 (Android 15): 1 test in `veil-ads`, 2 in `veil-hrvst`, all passed |
+
+New `androidTest` sources: `VeilUsageDeviceTest` (facade, consent then events with Bearer, idle without endpoint, on ART) and
+`AdsManifestDeviceTest` (the merged manifest carries only Google's TEST App ID and TEST units). These are instrumentation
+tests of the libraries; no app was invented. There is still no VEIL Android APK (no GeckoView/Fenix patch in this repo), so
+launch/logcat checks of an app remain open.
+
 ## 3 December 2026 (Europe/Moscow), HRVST facade for the Android app
 
 | Check | Result on DESKTOP-TUMOL3M |
