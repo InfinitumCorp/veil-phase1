@@ -88,8 +88,8 @@ final class VeilAds {
     }
 
     #if os(iOS) && canImport(GoogleMobileAds)
-    func makeRequest() -> GoogleMobileAds.Request {
-        let request = GoogleMobileAds.Request()
+    func makeRequest() -> Request {
+        let request = Request()
         let extras = Extras()
         extras.additionalParameters = ["npa": "1"]
         request.register(extras)
@@ -154,6 +154,7 @@ private struct BannerAdRepresentable: UIViewRepresentable {
 
 /// The standard 320×50 AdMob banner. Renders nothing when ads are off
 /// (macOS, unit tests, or a Release build without production IDs).
+@MainActor
 struct VeilAdBanner: View {
     @ViewBuilder
     var body: some View {
