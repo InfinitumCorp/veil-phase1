@@ -43,6 +43,8 @@ export const LEAK_RULES = Object.freeze([
   ["network.proxy.socks", v => typeof v === "string" && v.trim() !== "", "Tor's SOCKS proxy must stay configured"],
   ["network.proxy.socks_version", v => v === 5, "SOCKS version must stay 5"],
   ["network.proxy.socks_remote_dns", v => v === true, "DNS must stay inside Tor"],
+  ["network.proxy.socks5_remote_dns", v => v === true || v === undefined, "SOCKS 5 DNS must stay inside Tor"],
+  ["network.proxy.allow_bypass", v => v === false || v === undefined, "no browser request may bypass the proxy"],
   ["network.proxy.failover_direct", v => v !== true, "the browser must not fall back to a direct connection"],
   ["network.proxy.no_proxies_on", v => v === undefined || String(v).trim() === "", "no site may bypass the proxy"],
   ["network.proxy.http", v => v === undefined || v === "", "no HTTP proxy may bypass Tor"],
@@ -52,6 +54,7 @@ export const LEAK_RULES = Object.freeze([
   ["network.http.http3.enable", v => v === false || v === undefined, "HTTP/3 (UDP) must stay off"],
   ["network.dns.disablePrefetch", v => v === true, "DNS prefetch must stay off"],
   ["media.peerconnection.enabled", v => v === false, "WebRTC must stay off"],
+  ["media.peerconnection.ice.proxy_only_if_behind_proxy", v => v === true, "WebRTC must only use the proxy"],
   ["media.navigator.enabled", v => v === false, "media devices must stay off"],
 ]);
 

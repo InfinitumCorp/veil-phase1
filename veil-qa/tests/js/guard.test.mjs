@@ -22,6 +22,8 @@ const SAFE = {
   "network.trr.mode": 5,
   "network.dns.disabled": true,
   "network.http.http3.enable": false,
+  "network.proxy.allow_bypass": false,
+  "media.peerconnection.ice.proxy_only_if_behind_proxy": true,
 };
 
 function fakeBrowser(initial = SAFE) {
@@ -70,6 +72,10 @@ for (const [pref, bad] of [
   ["network.trr.mode", 3],              // DoH only
   ["network.dns.disabled", false],      // the browser could resolve names itself
   ["network.http.http3.enable", true],  // QUIC is UDP and cannot go through Tor
+  ["network.proxy.socks5_remote_dns", false],  // SOCKS 5 DNS resolved locally (Firefox 128+)
+  ["network.proxy.allow_bypass", true],        // system requests may skip the proxy
+  ["media.peerconnection.ice.proxy_only_if_behind_proxy", false],  // WebRTC direct UDP
+  ["media.peerconnection.ice.proxy_only_if_behind_proxy", undefined],
 ]) {
   test(`${pref} = ${JSON.stringify(bad)} is unsafe`, () => {
     const problems = assess(n => ({ ...SAFE, [pref]: bad })[n]);
@@ -176,4 +182,14 @@ test("turning on local DNS or HTTP/3 at runtime takes the browser offline, and b
     b.set(pref, good);
     assert.equal(b.io.offline, false, pref);
   }
+});
+
+test("turning WebRTC's proxy-only off takes VEIL offline at once", () => {
+  const { guard, io, set } = fakeBrowser();
+  guard.start();
+  assert.equal(io.offline, false);
+  set("media.peerconnection.ice.proxy_only_if_behind_proxy", false);
+  assert.equal(io.offline, true);
+  set("media.peerconnection.ice.proxy_only_if_behind_proxy", true);
+  assert.equal(io.offline, false);
 });

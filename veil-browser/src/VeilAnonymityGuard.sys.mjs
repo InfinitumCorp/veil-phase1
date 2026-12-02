@@ -47,6 +47,20 @@ export const RULES = Object.freeze([
     why: "DNS lookups must go through Tor",
   },
   {
+    pref: "network.proxy.socks5_remote_dns",
+    // Since Firefox 128 this, not socks_remote_dns, decides remote DNS for
+    // SOCKS 5. Tor Browser leaves it at Firefox's default, true.
+    ok: v => v === true || v === undefined,
+    why: "DNS lookups over SOCKS 5 must go through Tor",
+  },
+  {
+    pref: "network.proxy.allow_bypass",
+    // Tor Browser locks this false (tor-browser#40682): system requests
+    // such as telemetry must not skip the proxy.
+    ok: v => v === false || v === undefined,
+    why: "no browser request may bypass the Tor proxy",
+  },
+  {
     pref: "network.proxy.failover_direct",
     ok: v => v === false || v === undefined,
     why: "the browser must never fall back to a direct connection",
@@ -87,6 +101,13 @@ export const RULES = Object.freeze([
     why: "HTTP/3 must stay off; its UDP traffic cannot go through Tor",
   },
   {
+    pref: "media.peerconnection.ice.proxy_only_if_behind_proxy",
+    // Tor Browser sets this true: if WebRTC is ever turned on, its ICE
+    // traffic may only use the proxy, never direct UDP to a peer.
+    ok: v => v === true,
+    why: "WebRTC must only connect through the Tor proxy",
+  },
+  {
     pref: "veil.vpn.blocked",
     // Only the VPN controller sets this, and only while the feature is on
     // but the tunnel is not. Unset is the normal Tor-only browser.
@@ -95,7 +116,8 @@ export const RULES = Object.freeze([
   },
 ]);
 
-const WATCHED_BRANCHES = ["network.proxy.", "network.trr.", "network.dns.disabled", "network.http.http3.", "veil.vpn."];
+const WATCHED_BRANCHES = ["network.proxy.", "network.trr.", "network.dns.disabled", "network.http.http3.",
+                          "media.peerconnection.ice.proxy_only_if_behind_proxy", "veil.vpn."];
 export const BLOCKED_TOPIC = "veil-anonymity-blocked";
 export const RESTORED_TOPIC = "veil-anonymity-restored";
 

@@ -37,6 +37,7 @@ const LEAK_SAFE = {
   "network.dns.disabled": true,
   "network.http.http3.enable": false,
   "media.peerconnection.enabled": false,
+  "media.peerconnection.ice.proxy_only_if_behind_proxy": true,
   "media.navigator.enabled": false,
 };
 
@@ -323,6 +324,9 @@ test("leak rules refuse WebRTC, direct fallback, and DNS prefetch before any dia
   assert.ok(leakProblems(name => ({ ...LEAK_SAFE, "network.proxy.failover_direct": true }[name])).length);
   assert.ok(leakProblems(name => ({ ...LEAK_SAFE, "network.proxy.socks_remote_dns": false }[name])).length);
   assert.ok(leakProblems(name => ({ ...LEAK_SAFE, "network.dns.disabled": false }[name])).length);
+  assert.ok(leakProblems(name => ({ ...LEAK_SAFE, "network.proxy.socks5_remote_dns": false }[name])).length);
+  assert.ok(leakProblems(name => ({ ...LEAK_SAFE, "network.proxy.allow_bypass": true }[name])).length);
+  assert.ok(leakProblems(name => ({ ...LEAK_SAFE, "media.peerconnection.ice.proxy_only_if_behind_proxy": false }[name])).length);
   assert.ok(leakProblems(name => ({ ...LEAK_SAFE, "network.http.http3.enable": true }[name])).length);
 });
 

@@ -16,11 +16,11 @@ VEIL-Reason: VEIL VPN must be optional, Tor must stay in front of every site, an
 ---
  browser/app/profile/000-tor-browser.js        |   4 +
  browser/components/veil/VeilBrowser.sys.mjs   |   4 +
- browser/components/veil/VeilVpn.sys.mjs       | 677 ++++++++++++++++++
+ browser/components/veil/VeilVpn.sys.mjs       | 680 ++++++++++++++++++
  browser/components/veil/VeilVpnBlake3.sys.mjs | 153 ++++
  browser/components/veil/VeilVpnTunnel.sys.mjs | 451 ++++++++++++
  browser/components/veil/moz.build             |   3 +
- 6 files changed, 1292 insertions(+)
+ 6 files changed, 1295 insertions(+)
  create mode 100644 browser/components/veil/VeilVpn.sys.mjs
  create mode 100644 browser/components/veil/VeilVpnBlake3.sys.mjs
  create mode 100644 browser/components/veil/VeilVpnTunnel.sys.mjs
@@ -77,10 +77,10 @@ index 8a0ae5f24c4f89578cbddf0e0978877a40f3472e..57f5055bfb37acad82d7ad470777376f
  };
 diff --git a/browser/components/veil/VeilVpn.sys.mjs b/browser/components/veil/VeilVpn.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7f300caae6bf0db2b47eee7a78eead914f200475
+index 0000000000000000000000000000000000000000..bca594817e30ff7d70e36b7b3f7120c5c1399054
 --- /dev/null
 +++ b/browser/components/veil/VeilVpn.sys.mjs
-@@ -0,0 +1,677 @@
+@@ -0,0 +1,680 @@
 +/* Optional VEIL VPN in front of Tor. Off unless veil.vpn.enabled is exactly
 + * true. While it is off this module does not open a socket, fetch a directory,
 + * or change Tor. While it is on, Tor's own upstream proxy is the loopback
@@ -126,6 +126,8 @@ index 0000000000000000000000000000000000000000..7f300caae6bf0db2b47eee7a78eead91
 +  ["network.proxy.socks", v => typeof v === "string" && v.trim() !== "", "Tor's SOCKS proxy must stay configured"],
 +  ["network.proxy.socks_version", v => v === 5, "SOCKS version must stay 5"],
 +  ["network.proxy.socks_remote_dns", v => v === true, "DNS must stay inside Tor"],
++  ["network.proxy.socks5_remote_dns", v => v === true || v === undefined, "SOCKS 5 DNS must stay inside Tor"],
++  ["network.proxy.allow_bypass", v => v === false || v === undefined, "no browser request may bypass the proxy"],
 +  ["network.proxy.failover_direct", v => v !== true, "the browser must not fall back to a direct connection"],
 +  ["network.proxy.no_proxies_on", v => v === undefined || String(v).trim() === "", "no site may bypass the proxy"],
 +  ["network.proxy.http", v => v === undefined || v === "", "no HTTP proxy may bypass Tor"],
@@ -135,6 +137,7 @@ index 0000000000000000000000000000000000000000..7f300caae6bf0db2b47eee7a78eead91
 +  ["network.http.http3.enable", v => v === false || v === undefined, "HTTP/3 (UDP) must stay off"],
 +  ["network.dns.disablePrefetch", v => v === true, "DNS prefetch must stay off"],
 +  ["media.peerconnection.enabled", v => v === false, "WebRTC must stay off"],
++  ["media.peerconnection.ice.proxy_only_if_behind_proxy", v => v === true, "WebRTC must only use the proxy"],
 +  ["media.navigator.enabled", v => v === false, "media devices must stay off"],
 +]);
 +
