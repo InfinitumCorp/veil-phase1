@@ -21,8 +21,18 @@ export const DEFAULT_APP = "veil-browser";
 export const NAME = /^[a-z][a-z0-9_.:-]{0,63}$/;
 export const APP = /^[a-z][a-z0-9-]{1,40}$/;
 export const KEY = /^[a-z][a-z0-9_]{0,31}$/;
-// The collector's BLOCKED pattern, word for word.
-export const BLOCKED = /(^|_)(email|mail|phone|tel|name|address|ip|lat|lng|lon|geo|location|gps|device|ua|agent|token|password|card|cid|user|uid|id|account|session|cookie)(_|$)/;
+// The collector's blocked words, word for word (HRVST's server drops the same, src/usage.ts):
+// whole words between underscores, and words of four letters or more anywhere in a key
+// ("firstname", "homeaddress", "devicemodel").
+export const BLOCKED_WORDS = Object.freeze([
+  "email", "mail", "phone", "tel", "name", "address", "addr", "ip", "lat", "lng", "lon", "latitude", "longitude",
+  "geo", "location", "loc", "gps", "device", "ua", "useragent", "agent", "token", "password", "pass", "card",
+  "cid", "user", "userid", "uid", "id", "account", "session", "cookie", "fingerprint", "imei", "mac", "serial",
+]);
+const BLOCKED_INSIDE = BLOCKED_WORDS.filter(w => w.length >= 4);
+export function blocked(key) {
+  return key.split("_").some(w => BLOCKED_WORDS.includes(w)) || BLOCKED_INSIDE.some(w => key.includes(w));
+}
 export const MAX_QUEUE = 100;
 export const FLUSH_AT = 20;
 export const FLUSH_MS = 15_000;
@@ -50,7 +60,7 @@ export function clean(props) {
   const out = {};
   let n = 0;
   for (const [k, v] of Object.entries(props)) {
-    if (n >= 8 || !KEY.test(k) || BLOCKED.test(k)) continue;
+    if (n >= 8 || !KEY.test(k) || blocked(k)) continue;
     if (typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" && v.length <= 80)) {
       out[k] = v;
       n++;

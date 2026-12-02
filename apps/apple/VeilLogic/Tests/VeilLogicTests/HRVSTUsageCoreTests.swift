@@ -15,10 +15,11 @@ final class HRVSTUsageCoreTests: XCTestCase {
 
     func testIdentityAndLocationKeysAreDropped() {
         for blocked in ["email", "user_id", "ip", "geo", "device", "session", "cid", "account_type", "home_address",
-                        "lat", "url_user", "name", "token", "cookie"] {
+                        "lat", "url_user", "name", "token", "cookie", "firstname", "homeaddress", "devicemodel",
+                        "username_len_bucket", "mac", "imei", "pass", "addr", "loc"] {
             XCTAssertFalse(HRVSTUsageRules.isAllowedKey(blocked), blocked)
         }
-        for allowed in ["app", "count", "kind", "panel", "via", "ipsum", "idle", "username_len_bucket"] {
+        for allowed in ["app", "count", "kind", "panel", "via", "ipsum", "idle", "tabs", "ok", "status", "source", "platform"] {
             XCTAssertTrue(HRVSTUsageRules.isAllowedKey(allowed), allowed)
         }
         XCTAssertFalse(HRVSTUsageRules.isAllowedKey("Kind"))

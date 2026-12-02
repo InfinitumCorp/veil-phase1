@@ -64,3 +64,20 @@ def test_privacy_manifest_declares_product_interaction(root):
     assert entry["NSPrivacyCollectedDataTypeLinked"] is True
     assert entry["NSPrivacyCollectedDataTypeTracking"] is False
     assert entry["NSPrivacyCollectedDataTypePurposes"] == ["NSPrivacyCollectedDataTypePurposeAnalytics"]
+
+
+def _words(text, start):
+    block = text.split(start, 1)[1].split("]", 1)[0]
+    return re.findall(r'"([a-z]+)"', block)
+
+
+def test_blocked_words_match_the_official_collector(root):
+    collector = (root / "infinitum-common/static/hrvst-usage.js").read_text(encoding="utf-8")
+    swift = _src(root, "VeilLogic/Sources/VeilLogic/HRVSTUsageCore.swift")
+    expected = _words(collector, "const BLOCKED_WORDS = [")
+    assert len(expected) > 30
+    assert _words(swift, "static let blockedWords: [String] = [") == expected
+    # The collector also blocks words of four letters or more anywhere in a key; so must the app.
+    assert "BLOCKED_WORDS.filter((w) => w.length >= 4)" in collector
+    assert "blockedWords.filter { $0.count >= 4 }" in swift
+    assert "blockedInside.contains { key.contains($0) }" in swift

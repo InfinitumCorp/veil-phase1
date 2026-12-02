@@ -3,9 +3,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
+import { readFileSync } from "node:fs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const { HRVSTUsage, readConfig, clean, MAX_QUEUE } =
+const { HRVSTUsage, readConfig, clean, MAX_QUEUE, BLOCKED_WORDS } =
   await import(pathToFileURL(path.join(here, "../../../veil-browser/src/VeilHRVST.sys.mjs")).href);
 
 const REG = { hrvst: { endpoint: "https://hrvst.example/v1/usage/" } };
@@ -42,6 +43,10 @@ test("config comes only from the registry, https only", () => {
 test("clean drops identity and location keys and big values", () => {
   assert.deepEqual(clean({ email: "a@b", user_id: 1, ip: "x", tabs: 2, on: true, long: "x".repeat(81), nan: NaN }), { tabs: 2, on: true });
   assert.equal(clean({ geo: "x" }), undefined);
+  // The collector also drops words of four letters or more inside a key.
+  assert.equal(clean({ firstname: "x", homeaddress: "x", devicemodel: "x", username_len_bucket: 1, mac: "x" }), undefined);
+  assert.deepEqual(clean({ idle: 1, ipsum: 2, count: 3, source: "bar", platform: "veil-panel" }),
+    { idle: 1, ipsum: 2, count: 3, source: "bar", platform: "veil-panel" });
   const many = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`k${i}`, i]));
   assert.equal(Object.keys(clean(many)).length, 8);
 });
@@ -120,4 +125,13 @@ test("bad event names are ignored", () => {
   usage.track("New Tab");
   usage.track("https://example.com/");
   assert.equal(usage.queue.length, 0);
+});
+
+test("blocked words are the official collector's, word for word", () => {
+  const collector = readFileSync(new URL("../../../infinitum-common/static/hrvst-usage.js", import.meta.url), "utf8");
+  const list = collector.match(/const BLOCKED_WORDS = \[([^\]]*)\]/);
+  assert.ok(list, "collector lists its BLOCKED_WORDS");
+  const words = [...list[1].matchAll(/"([a-z]+)"/g)].map(m => m[1]);
+  assert.deepEqual([...BLOCKED_WORDS], words);
+  assert.ok(/BLOCKED_WORDS\.filter\(\(w\) => w\.length >= 4\)/.test(collector), "collector still blocks 4+ letter words inside keys");
 });

@@ -4,6 +4,30 @@ Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and 
 
 ## 2 December 2026 (Europe/Moscow)
 
+### Evening session: HRVST key filter caught up with the collector
+
+| Check | Result on DESKTOP-TUMOL3M |
+| --- | --- |
+| `pytest veil-qa/tests` | 255 passed, 3 skipped (the three e2e tests) |
+| `test_bootstrap_e2e.py` with the 16.0.3 trees | 3 passed: `bootstrap.sh --pending` builds all 8 patches, and the committed series matches a fresh cut |
+| `node --test veil-qa/tests/js/` | 221 passed, 1 skipped |
+| Patch lint, pending | 8 patches, 0 failures |
+
+1. **Desktop and iOS now drop the same keys as HRVST's collector.** HRVST
+   changed its key filter (`ee5b86d`, "collector filter matches the
+   server") to a word list, blocked as whole words between underscores and,
+   for words of four letters or more, anywhere in a key (`firstname`,
+   `homeaddress`, `devicemodel`, `username_len_bucket`). The side panel
+   already used the new collector; `VeilHRVST.sys.mjs` (patch 0009, cut again)
+   and `HRVSTUsageCore.swift` still had the old regex. Both now copy the list
+   word for word. VEIL's own keys (`app`, `tabs`, `ok`, `status`, `source`,
+   `platform`) are unaffected.
+   - New tests compare both word lists with the shipped collector
+     (`hrvst.test.mjs`, `test_apple_hrvst.py`), so they cannot drift again.
+2. **`test_bootstrap_e2e.py`** expected the series to end at patch 0008; it
+   now includes 0009. Run it with `VEIL_REPLAY_0001` set to the committed
+   0001 patch path (not `1`).
+
 ### Afternoon session: HRVST usage in the side-panel apps
 
 | Check | Result on DESKTOP-TUMOL3M |

@@ -34,11 +34,23 @@ public enum HRVSTUsageRules {
     /// `^[a-z][a-z0-9_]{0,31}$`, and not an identity, contact or location word.
     public static func isAllowedKey(_ key: String) -> Bool {
         guard matches(key, #"^[a-z][a-z0-9_]{0,31}$"#) else { return false }
-        return !matches(key, blocked)
+        return !isBlocked(key)
     }
 
-    /// The collector's `BLOCKED` pattern, word for word.
-    static let blocked = #"(^|_)(email|mail|phone|tel|name|address|ip|lat|lng|lon|geo|location|gps|device|ua|agent|token|password|card|cid|user|uid|id|account|session|cookie)(_|$)"#
+    /// The collector's blocked words, word for word (HRVST's server drops the same).
+    static let blockedWords: [String] = [
+        "email", "mail", "phone", "tel", "name", "address", "addr", "ip", "lat", "lng", "lon", "latitude", "longitude",
+        "geo", "location", "loc", "gps", "device", "ua", "useragent", "agent", "token", "password", "pass", "card",
+        "cid", "user", "userid", "uid", "id", "account", "session", "cookie", "fingerprint", "imei", "mac", "serial",
+    ]
+    static let blockedInside = blockedWords.filter { $0.count >= 4 }
+
+    /// The collector's `blocked`: a whole word between underscores, or a word of four letters
+    /// or more anywhere in the key ("firstname", "homeaddress", "devicemodel").
+    static func isBlocked(_ key: String) -> Bool {
+        key.split(separator: "_", omittingEmptySubsequences: false).contains { blockedWords.contains(String($0)) }
+            || blockedInside.contains { key.contains($0) }
+    }
 
     /// The collector's `clean`: at most 8 props, booleans, finite numbers and strings of 80 or fewer characters.
     /// Props are taken in key order so the result does not depend on dictionary order.
