@@ -32,7 +32,8 @@
     return s;
   }
 
-  async function run(text) {
+  // source: "bar" when it came from "@cndctr" in VEIL's address bar. The command itself is never tracked.
+  async function run(text, source = "panel") {
     Infinitum.bubble(feed, "user", text);
     if (!user) {
       // Keep the command and run it as soon as sign-in finishes.
@@ -42,15 +43,17 @@
     }
     try {
       const r = await Infinitum.api("/api/command", { text, tz });
+      Infinitum.usage.track("command", { ok: true, status: "ran", source });
       Infinitum.bubble(feed, "app", r.reply);
       showTasks(r.tasks);
       if (r.activity && r.activity.length) seen = Math.max(seen, r.activity[0].at);
     } catch (err) {
+      Infinitum.usage.track("command", { ok: false, status: "error", source });
       Infinitum.bubble(feed, "app error", err.message);
     }
   }
 
-  Infinitum.composer(document.getElementById("cmd"), document.getElementById("q"), run);
+  Infinitum.composer(document.getElementById("cmd"), document.getElementById("q"), text => run(text));
   await refresh().catch(() => {});
   setInterval(() => refresh().catch(() => {}), 15000);   // pick up scheduled runs
 
@@ -59,6 +62,7 @@
     pending = sessionStorage.getItem("cndctr:pending") || "";
     if (user) sessionStorage.removeItem("cndctr:pending");    // keep it until signed in
   } catch { /* storage blocked */ }
-  const prompt = Infinitum.takePrompt() || (user ? pending : "");   // from "@cndctr …", or held until sign-in
-  if (prompt) run(prompt);
+  const typed = Infinitum.takePrompt();                              // from "@cndctr …"
+  const prompt = typed || (user ? pending : "");                     // or held until sign-in
+  if (prompt) run(prompt, typed ? "bar" : "panel");
 })();

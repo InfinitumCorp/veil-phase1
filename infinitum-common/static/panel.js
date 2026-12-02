@@ -87,5 +87,37 @@ const Infinitum = (() => {
     sync();
   }
 
-  return { takePrompt, signIn, api, renderWho, bubble, composer };
+  /**
+   * Usage for Infinitum HRVST, with HRVST's official collector
+   * (/static/common/hrvst-usage.js, copied unchanged from HRVST). The server
+   * says where HRVST is and hands over the signed-in person's own Cumulus://ID
+   * token; with no HRVST configured, or nobody signed in, nothing is sent.
+   * Only an action name and ok/status/source go out: never a question, a
+   * command, an answer or a name.
+   */
+  const usage = (() => {
+    let tracker = null;
+    let settled = false;
+    const early = [];
+    fetch("/api/usage", { credentials: "same-origin" })
+      .then(r => (r.ok ? r.json() : { app: null }))
+      .then(cfg => {
+        if (!cfg || !cfg.app || !cfg.token || !window.HRVSTUsage) return;
+        const { token, exp } = cfg;
+        tracker = window.HRVSTUsage.init({ app: cfg.app, endpoint: cfg.endpoint,
+                                           token: () => (Date.now() < exp ? token : null) });
+        for (const [name, props] of early) tracker.track(name, props);
+      })
+      .catch(() => {})
+      .finally(() => { settled = true; early.length = 0; });
+    return {
+      track(name, props) {
+        if (tracker) tracker.track(name, props);
+        else if (!settled && early.length < 20) early.push([name, props]);
+      },
+    };
+  })();
+  usage.track("app.open", { platform: "veil-panel" });
+
+  return { takePrompt, signIn, api, renderWho, bubble, composer, usage };
 })();

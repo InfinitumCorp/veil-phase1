@@ -11,6 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { json, readBody, listen } from "../../infinitum-common/http.mjs";
 import { createInfinitumApp } from "../../infinitum-common/app-server.mjs";
+import { hrvstConfig } from "../../infinitum-common/hrvst.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MAX_MESSAGES = 20;
@@ -53,7 +54,8 @@ export async function askModel(messages, { apiKey, model, fetchImpl = fetch }) {
 
 export function createScalvs({ publicUrl, issuer, clientSecret, dataDir, frameAncestors,
                                apiKey = process.env.ANTHROPIC_API_KEY, model = process.env.SCALVS_MODEL || "claude-sonnet-5-5",
-                               serviceToken = process.env.SCALVS_SERVICE_TOKEN || "", fetchImpl = fetch }) {
+                               serviceToken = process.env.SCALVS_SERVICE_TOKEN || "", fetchImpl = fetch,
+                               hrvstEndpoint = process.env.HRVST_USAGE_ENDPOINT }) {
   const hits = new Map();
   const limited = key => {
     const now = Date.now();
@@ -66,6 +68,8 @@ export function createScalvs({ publicUrl, issuer, clientSecret, dataDir, frameAn
   return createInfinitumApp({
     name: "scalvs", publicUrl, issuer, clientId: "scalvs", clientSecret, dataDir, frameAncestors,
     staticDir: path.join(HERE, "static"), fetchImpl,
+    // Usage for HRVST as app "scalvs-ai" (its id in HRVST's data inventory); idle without an endpoint.
+    hrvst: hrvstConfig("scalvs-ai", hrvstEndpoint),
     routes: ({ auth }) => [
       { method: "GET", path: "/api/status", handler: (req, res) => json(res, 200, { model: apiKey ? model : null }) },
       { method: "POST", path: "/api/ask", handler: async (req, res, ctx) => {

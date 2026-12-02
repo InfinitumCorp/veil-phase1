@@ -11,6 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { json, readBody, jsonStore, randomToken, listen } from "../../infinitum-common/http.mjs";
 import { createInfinitumApp } from "../../infinitum-common/app-server.mjs";
+import { hrvstConfig } from "../../infinitum-common/hrvst.mjs";
 import { parseCommand, nextRun, describeSchedule, describeAction, validTimeZone, HELP } from "./commands.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -20,7 +21,8 @@ const MAX_NOTES = 200;
 
 export function createConductor({ publicUrl, issuer, clientSecret, dataDir, frameAncestors,
                                   scalvsUrl = process.env.SCALVS_INTERNAL_URL || "", scalvsToken = process.env.SCALVS_SERVICE_TOKEN || "",
-                                  tickMs = 10_000, now = () => Date.now(), fetchImpl = fetch }) {
+                                  tickMs = 10_000, now = () => Date.now(), fetchImpl = fetch,
+                                  hrvstEndpoint = process.env.HRVST_USAGE_ENDPOINT }) {
   const store = jsonStore(path.join(dataDir, "accounts.json"), { accounts: {} });
   const account = sub => (store.get().accounts[sub] ||= { tz: "UTC", tasks: [], notes: [], activity: [] });
 
@@ -110,6 +112,8 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
   const app = createInfinitumApp({
     name: "cndctr", publicUrl, issuer, clientId: "cndctr", clientSecret, dataDir, frameAncestors,
     staticDir: path.join(HERE, "static"), fetchImpl,
+    // Usage for HRVST as app "architect" (its id in HRVST's data inventory); idle without an endpoint.
+    hrvst: hrvstConfig("architect", hrvstEndpoint),
     routes: ({ auth }) => [
       { method: "GET", path: "/api/state", handler: (req, res, ctx) => {
         const user = auth.user(ctx);

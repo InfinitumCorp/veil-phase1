@@ -15,7 +15,32 @@ const TX_TTL_MS = 10 * 60 * 1000;
 
 export function cidClient({ issuer, clientId, clientSecret, redirectUri, secret, secure = false, fetchImpl = fetch }) {
   const box = signer(secret);
+  // The session cookie is signed, not secret, so the access token inside it is
+  // sealed (AES-256-GCM) with a key derived from the cookie secret.
+  const sealKey = crypto.createHmac("sha256", secret).update("cid-access-token-seal").digest();
   let jwksCache = null;
+
+  /** { at, atExp } for the session: the access token sealed, and when it stops working. */
+  function sealAccessToken(tokens, sessionExp) {
+    const t = tokens && tokens.access_token;
+    if (typeof t !== "string" || !t || t.length > 4096) return {};
+    const ttl = Number(tokens.expires_in);
+    const atExp = Math.min(sessionExp, Number.isFinite(ttl) && ttl > 0 ? Date.now() + ttl * 1000 : sessionExp);
+    const iv = crypto.randomBytes(12);
+    const c = crypto.createCipheriv("aes-256-gcm", sealKey, iv);
+    const body = Buffer.concat([c.update(t, "utf8"), c.final()]);
+    return { at: Buffer.concat([iv, c.getAuthTag(), body]).toString("base64url"), atExp };
+  }
+
+  function openAccessToken(at) {
+    try {
+      const raw = Buffer.from(at, "base64url");
+      if (raw.length < 29) return null;
+      const d = crypto.createDecipheriv("aes-256-gcm", sealKey, raw.subarray(0, 12));
+      d.setAuthTag(raw.subarray(12, 28));
+      return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString("utf8");
+    } catch { return null; }
+  }
 
   async function jwks(force = false) {
     if (!jwksCache || force) {
@@ -67,7 +92,9 @@ export function cidClient({ issuer, clientId, clientSecret, redirectUri, secret,
       if (err.message !== "unknown signing key") return fail(`ID token rejected: ${err.message}`);
       claims = verifyJwt(tokens.id_token, await jwks(true), { issuer, audience: clientId, nonce: tx.nonce });
     }
-    const session = box.sign({ sub: claims.sub, name: claims.name || "", email: claims.email || "", exp: Date.now() + SESSION_TTL_MS });
+    const exp = Date.now() + SESSION_TTL_MS;
+    const session = box.sign({ sub: claims.sub, name: claims.name || "", email: claims.email || "", exp,
+                               ...sealAccessToken(tokens, exp) });
     const cookies = [clear, cookie(SESSION_COOKIE, session, { maxAge: SESSION_TTL_MS / 1000, secure })];
     if (tx.popup) {
       // Tell the panel (window.opener) to reload, then close the popup.
@@ -81,11 +108,22 @@ export function cidClient({ issuer, clientId, clientSecret, redirectUri, secret,
     return s ? { sub: s.sub, name: s.name, email: s.email } : null;
   }
 
+  /**
+   * The signed-in person's own Cumulus://ID access token, for their own page to
+   * send usage to HRVST: { token, exp } or null (signed out, or it expired).
+   */
+  function accessToken(ctx) {
+    const s = box.verify(ctx.cookies[SESSION_COOKIE]);
+    if (!s || typeof s.at !== "string" || !(s.atExp > Date.now())) return null;
+    const token = openAccessToken(s.at);
+    return token ? { token, exp: s.atExp } : null;
+  }
+
   function logout(req, res) {
     redirect(res, "/", { "Set-Cookie": cookie(SESSION_COOKIE, "", { maxAge: 0, secure }) });
   }
 
-  return { login, callback, user, logout };
+  return { login, callback, user, accessToken, logout };
 }
 
 function page(title, body) {
