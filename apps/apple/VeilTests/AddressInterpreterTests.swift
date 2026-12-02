@@ -71,8 +71,10 @@ final class AddressInterpreterTests: XCTestCase {
         guard case .search(let search) = AddressInterpreter.decide("private search", registry: registry, settings: settings) else {
             return XCTFail("search")
         }
-        XCTAssertEqual(search.host, "duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion")
-        XCTAssertNotEqual(search.host, "duckduckgo.com")
+        XCTAssertEqual(search.host, "www.google.com")
+        XCTAssertEqual(search.path, "/search")
+        XCTAssertEqual(search.scheme, "https")
+        XCTAssertFalse(search.host?.hasSuffix(".onion") ?? true, "no onion host is invented for Google")
         XCTAssertEqual(URLComponents(url: search, resolvingAgainstBaseURL: false)?.queryItems?.first?.value, "private search")
         for input in ["javascript:alert(1)", "data:text/html,hi", "file:///etc/passwd", "blob:https://example.com/id"] {
             guard case .search = AddressInterpreter.decide(input, registry: registry, settings: settings) else {

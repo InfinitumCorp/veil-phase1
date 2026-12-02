@@ -68,7 +68,7 @@ def test_no_production_admob_ids_anywhere_in_the_tree(root):
         except UnicodeDecodeError:
             continue
         for match in AD_ID.findall(text):
-            if not match.startswith(TEST_PUBLISHER) and "test_apple_project.py" not in rel and "AdPolicyTests.swift" not in rel:
+            if not match.startswith(TEST_PUBLISHER) and "test_apple_project.py" not in rel and "AdPolicyTests.swift" not in rel and "AdsTest.java" not in rel:
                 offenders.append(f"{rel}: {match}")
     assert not offenders, offenders
 

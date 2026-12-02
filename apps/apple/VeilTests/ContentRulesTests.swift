@@ -28,7 +28,7 @@ final class ContentRulesTests: XCTestCase {
         XCTAssertFalse(ContentRules.blocks(URL(string: "https://notdoubleclick.net/")!))
         XCTAssertFalse(ContentRules.blocks(URL(string: "https://doubleclick.net.evil.com/")!))
         XCTAssertFalse(ContentRules.blocks(URL(string: "https://example.com/?q=doubleclick.net")!))
-        XCTAssertFalse(ContentRules.blocks(VeilSearch.duckDuckGoOnion))
+        XCTAssertFalse(ContentRules.blocks(VeilSearch.google))
         XCTAssertFalse(ContentRules.blocks(URL(string: "https://infinitum-corporation.vercel.app/products/veil")!))
     }
 

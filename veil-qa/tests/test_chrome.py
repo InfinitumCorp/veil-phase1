@@ -15,9 +15,8 @@ from _platform import find_chrome
 import registry_tool
 
 ALLOWED_FORM_ACTIONS = {
-    "https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/",
-    "https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion",
-    "https://duckduckgo.com",
+    "https://www.google.com",
+    "https://www.google.com/search",
 }
 NETWORK_APIS = re.compile(r"\b(fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts|navigator\.connection)\b|\bimport\s*\(")
 REMOTE_ATTR = re.compile(r"""\b(src|href|srcset|poster|data)\s*=\s*["']\s*(https?:)?//""", re.I)

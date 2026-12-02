@@ -188,7 +188,7 @@ def p0002_chrome(t: Tree) -> None:
     for m in P0002_MODULES:
         # VeilVpn is wired in patch 0007. Drop those lines here so this patch
         # does not refer to a module it does not install.
-        drop = ("VeilAnonymityGuard", "VeilVpn", "VeilGeoNavigation") if m == "VeilBrowser.sys.mjs" else ()
+        drop = ("VeilAnonymityGuard", "VeilVpn", "VeilGeoNavigation", "VeilSearch") if m == "VeilBrowser.sys.mjs" else ()
         t.write(f"{COMPONENT}/{m}", module_text(m, without=drop))
     copy_home(t)
     write_component(t, P0002_MODULES, HOME_CONTENT)
@@ -338,7 +338,7 @@ Cumulus://ID sign-in flow, and the side panel for VEIL's apps.
 def p0003_guard(t: Tree) -> None:
     modules = P0002_MODULES + ["VeilAnonymityGuard.sys.mjs"]
     t.write(f"{COMPONENT}/VeilAnonymityGuard.sys.mjs", module_text("VeilAnonymityGuard.sys.mjs"))
-    t.write(f"{COMPONENT}/VeilBrowser.sys.mjs", module_text("VeilBrowser.sys.mjs", without=("VeilVpn", "VeilGeoNavigation")))
+    t.write(f"{COMPONENT}/VeilBrowser.sys.mjs", module_text("VeilBrowser.sys.mjs", without=("VeilVpn", "VeilGeoNavigation", "VeilSearch")))
     write_component(t, modules, HOME_CONTENT)
     t.insert_before("browser/components/BrowserGlue.sys.mjs",
                     "\n    // VEIL: registry, sign-in and side panels, before the first window.\n",
@@ -411,7 +411,7 @@ def p0007_vpn(t: Tree) -> None:
                                 "VeilUrlbarProvider.sys.mjs"] + VPN_MODULES)
     for name in VPN_MODULES:
         t.write(f"{COMPONENT}/{name}", module_text(name))
-    t.write(f"{COMPONENT}/VeilBrowser.sys.mjs", module_text("VeilBrowser.sys.mjs", without=("VeilGeoNavigation",)))
+    t.write(f"{COMPONENT}/VeilBrowser.sys.mjs", module_text("VeilBrowser.sys.mjs", without=("VeilGeoNavigation", "VeilSearch")))
     write_component(t, modules, {**HOME_CONTENT, **ICONS})
     t.insert_after("browser/app/profile/000-tor-browser.js",
                    'pref("browser.startup.homepage", "about:veil-home");\n',
@@ -558,7 +558,7 @@ def p0008_geodata(t: Tree) -> None:
                                 "VeilUrlbarProvider.sys.mjs"] + VPN_MODULES + GEO_MODULES)
     for name in GEO_MODULES:
         t.write(f"{COMPONENT}/{name}", module_text(name))
-    t.write(f"{COMPONENT}/VeilBrowser.sys.mjs", module_text("VeilBrowser.sys.mjs"))
+    t.write(f"{COMPONENT}/VeilBrowser.sys.mjs", module_text("VeilBrowser.sys.mjs", without=("VeilSearch",)))
     # The pin travels with the browser; the dat files do not.
     t.write(f"{COMPONENT}/content/geo/geo-lock.json", GEO_LOCK.read_text(encoding="utf-8"))
     write_component(t, modules, {**HOME_CONTENT, **ICONS, "geo/geo-lock.json": "content/geo/geo-lock.json"})
@@ -583,7 +583,7 @@ def p0009_hrvst(t: Tree) -> None:
     modules = (P0002_MODULES + ["VeilAnonymityGuard.sys.mjs", "VeilAppCommands.sys.mjs",
                                 "VeilUrlbarProvider.sys.mjs"] + VPN_MODULES + GEO_MODULES + ["VeilHRVST.sys.mjs"])
     for name in ("VeilHRVST.sys.mjs", "VeilBrowser.sys.mjs", "AboutVeilHomeParent.sys.mjs", "VeilUrlbarProvider.sys.mjs"):
-        t.write(f"{COMPONENT}/{name}", module_text(name, hrvst=True))
+        t.write(f"{COMPONENT}/{name}", module_text(name, without=("VeilSearch",) if name == "VeilBrowser.sys.mjs" else (), hrvst=True))
     write_component(t, modules, {**HOME_CONTENT, **ICONS, "geo/geo-lock.json": "content/geo/geo-lock.json"})
     t.commit("chrome", "Usage for Infinitum HRVST while signed in", """
 Add VeilHRVST, which follows Infinitum HRVST's official collector: with
@@ -602,6 +602,30 @@ until the signed registry has an hrvst.endpoint.""",
              "Infinitum's user file must not weaken Tor or follow browsing")
 
 
+def p0010_google_only(t: Tree) -> None:
+    modules = (P0002_MODULES + ["VeilAnonymityGuard.sys.mjs", "VeilAppCommands.sys.mjs",
+                                "VeilUrlbarProvider.sys.mjs"] + VPN_MODULES + GEO_MODULES
+               + ["VeilHRVST.sys.mjs", "VeilSearch.sys.mjs"])
+    t.write(f"{COMPONENT}/VeilSearch.sys.mjs", module_text("VeilSearch.sys.mjs"))
+    t.write(f"{COMPONENT}/VeilBrowser.sys.mjs", module_text("VeilBrowser.sys.mjs", hrvst=True))
+    write_component(t, modules, {**HOME_CONTENT, **ICONS, "geo/geo-lock.json": "content/geo/geo-lock.json"})
+    t.commit("chrome", "Google is the only search engine", """
+Add VeilSearch. VEIL has no search-engine picker: Google is made the
+default engine (and the default for private windows) and every other
+engine is removed, at start and again whenever the search service
+reports a change, so an engine added by a page, by sync or by an import
+does not stay. An engine named Google that does not search Google's own
+https address is replaced. The start page form already sends to Google.
+
+Tor mode: Google has no official onion search service (checked
+2026-12-02: Google's documentation, google.com's response headers (no
+Onion-Location) and Tor's own listings name none), so no onion host is
+used or guessed. Search stays on Google, over Tor, at Google's official
+clearnet address. If Google publishes an official onion service, only
+GOOGLE_SEARCH_URL and the start page form change.""",
+             "A search engine that is not Google must not be reachable")
+
+
 SERIES = [
     ("0001", p0001_branding),
     ("0002", p0002_chrome),
@@ -613,6 +637,7 @@ SERIES = [
     ("0007", p0007_vpn),
     ("0008", p0008_geodata),
     ("0009", p0009_hrvst),
+    ("0010", p0010_google_only),
 ]
 
 
