@@ -4,6 +4,44 @@ Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and 
 
 ## 2 December 2026 (Europe/Moscow)
 
+### Later session: 16.0.3, Gate 2 tooling, sign-in fixes
+
+| Check | Result on DESKTOP-TUMOL3M |
+| --- | --- |
+| `pytest veil-qa/tests` | 189 passed, 3 skipped (same three `test_bootstrap_e2e` tests) |
+| `node --test veil-qa/tests/js/` | 189 passed |
+| Patch lint, pending (browser, build) | 7 and 2 patches, 0 failures |
+| `git am` of both pending series on Tor Browser 16.0.3 | both apply |
+
+1. **VEIL is on Tor Browser 16.0.3 (Firefox ESR 153.8.0).** New
+   `veil-build/scripts/upstream_watch.py` (`make upstream-watch`) lists
+   releases newer than the pin with their 72-hour VEIL deadline; it found
+   16.0.1-16.0.3, all overdue. `resolve_upstream.py` could not resolve a
+   point release (tor-browser tags name the series, `16.0`); fixed. Both
+   16.0.3 tags verify against `veil-build/keys` (same trusted signer).
+   `fetch_upstream_subset.py --rebase-onto` fetches the patched files at the
+   new tag, checked against that tag's own tree. Every anchor still matched;
+   both series were recut and apply with `git am`. Makefile, `upstream.yml`
+   and the e2e test read the tor-browser-build tag from `veil.conf`.
+2. **Gate 2 leak check reads the capture.** `veil-qa/browser/leak_check.py`
+   parses pcap/pcapng (Ethernet, VLAN, SLL, SLL2, raw IP, loopback) and
+   reports every packet that is not TCP to the guard (or VEIL VPN node),
+   naming DNS, STUN, QUIC and direct TCP leaks. ARP, DHCP, DHCPv6 and IPv6
+   neighbour discovery are allowed; an empty capture never passes. 13 tests.
+3. **Fingerprint diff refuses incomparable runs**: both browsers report Gecko
+   and Tor Browser version, OS, locale, security level and RFP first; a
+   mismatch exits 2 instead of producing a meaningless diff.
+4. **Cumulus://ID**: a sign-in response naming another issuer is refused
+   (RFC 9207 mix-up defence); a non-JSON token response is a clean error.
+5. **Signed in expires with the ID token.** The start page and address-bar
+   chip flip back to Sign In when the token expires (timer from the glue,
+   plus a check on every read); stale timers are ignored.
+6. **The series can no longer silently go stale.** `test_patch_sources.py`
+   checks that every VEIL module and start-page file the pending series
+   installs matches its source by git blob id. `cut_patches.py` replays the
+   committed 0001 when `VEIL_REPLAY_0001` is set (hosts without rsvg-convert).
+
+
 ### State of the checks
 
 | Check | Result on DESKTOP-TUMOL3M (Windows 10, Python 3.14, Node 26) |
@@ -81,6 +119,8 @@ python -m pytest -q veil-qa/tests
 
 ### Still open (needs something this host does not have)
 
+- **Moving to a future upstream release**: run `make upstream-watch`, then the
+  `--rebase-onto` steps in `veil-browser/src/glue/PATCH-NOTES.md`.
 - **0001 regeneration** needs `rsvg-convert` (Linux build host, `make patches`);
   it was replayed from the committed patch, subject renumbered to 1/7.
 - **`test_bootstrap_e2e.py`** needs a Linux host (rsvg-convert, POSIX
