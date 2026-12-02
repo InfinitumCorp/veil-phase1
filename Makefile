@@ -1,7 +1,7 @@
 PY ?= python3
 WORK ?= work
 
-.PHONY: patches upstream-subset test lint apple-logic preview demo clean
+.PHONY: patches upstream-subset upstream-watch test lint apple-logic preview demo clean
 
 ## Run every check that does not need a built browser.
 test: lint apple-logic
@@ -35,6 +35,10 @@ preview:
 
 clean:
 	rm -rf $(WORK)
+
+## Tor Browser releases newer than the pin, with their 72-hour VEIL deadline.
+upstream-watch:
+	$(PY) veil-build/scripts/upstream_watch.py
 
 ## Fetch the tor-browser files VEIL's patches touch (checked by git blob id)
 ## and import them as a git tree for `make patches`:

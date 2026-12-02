@@ -34,6 +34,11 @@ python3 tools/update_xml.py build manifest.json --channels channels.json --artif
 An upstream Tor Browser security release has a 72-hour target to a VEIL
 release. Missing it is handled as a security incident.
 
+`python3 veil-build/scripts/upstream_watch.py` (or `make upstream-watch`) lists
+Tor Browser releases newer than the pin in `veil-build/veil.conf`, with each
+one's VEIL deadline (72 hours after its upstream tag) and the time left. Exit
+status 1 means a release is due, 3 means a deadline has passed.
+
 ## Key compromise
 
 Rotate the affected channel's keys from the offline backup, ship a browser
