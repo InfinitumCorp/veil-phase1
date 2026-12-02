@@ -61,10 +61,11 @@ jobs:
           git -C "$RUNNER_TEMP/up/tbb" verify-tag "$TOR_BROWSER_BUILD_TAG"
 
       - name: Bootstrap end to end, and committed patches match a fresh cut
+        timeout-minutes: 15
         env:
           VEIL_UPSTREAM_SUBSET: ${{ runner.temp }}/up/subset
           VEIL_UPSTREAM_TBB: ${{ runner.temp }}/up/tbb
-        run: python3 -m pytest -q -rs veil-qa/tests/test_bootstrap_e2e.py
+        run: python3 -m pytest -v -rs -p faulthandler -o faulthandler_timeout=600 veil-qa/tests/test_bootstrap_e2e.py < /dev/null
 
       # A Linux cut of both series, so a reviewer can take patch 0001 (whose
       # icons need rsvg-convert) from a known host when it is stale.

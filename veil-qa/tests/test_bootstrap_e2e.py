@@ -27,8 +27,23 @@ pytestmark = pytest.mark.skipif(not (SUBSET and TBB and Path(SUBSET).is_dir() an
                                 reason="set VEIL_UPSTREAM_SUBSET and VEIL_UPSTREAM_TBB to run")
 
 
+# Nothing here may wait for a person: no stdin, no git prompts or editors, and
+# every step has a deadline, so a stuck step fails with its output instead of
+# hanging CI until the job is cancelled.
+QUIET_ENV = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true", "GIT_PAGER": "cat",
+             "GIT_ASKPASS": "", "SSH_ASKPASS": "", "GCM_INTERACTIVE": "never"}
+STEP_TIMEOUT = 600
+
+
+def run(cmd, **kw):
+    kw.setdefault("stdin", subprocess.DEVNULL)
+    kw.setdefault("env", QUIET_ENV)
+    kw.setdefault("timeout", STEP_TIMEOUT)
+    return subprocess.run(cmd, **kw)
+
+
 def git(*args, cwd=None):
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout
+    return run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout
 
 
 def test_bootstrap_builds_the_veil_branch(root, tmp_path):
@@ -44,20 +59,20 @@ def test_bootstrap_builds_the_veil_branch(root, tmp_path):
     tag = next(l.split("=", 1)[1] for l in conf.splitlines() if l.startswith("TOR_BROWSER_TAG="))
     git("tag", tag, "upstream", cwd=browser)
     conf = "\n".join(
-        f"TOR_BROWSER_URL=file://{browser}" if l.startswith("TOR_BROWSER_URL=") else
-        f"TOR_BROWSER_BUILD_URL=file://{Path(TBB).resolve()}" if l.startswith("TOR_BROWSER_BUILD_URL=") else l
+        f"TOR_BROWSER_URL={browser.resolve().as_uri()}" if l.startswith("TOR_BROWSER_URL=") else
+        f"TOR_BROWSER_BUILD_URL={Path(TBB).resolve().as_uri()}" if l.startswith("TOR_BROWSER_BUILD_URL=") else l
         for l in conf.splitlines()) + "\n"
     (work / "veil-build" / "veil.conf").write_text(conf, encoding="utf-8", newline="\n")
 
     # A throwaway key signs the app registry.
     tool = work / "veil-chrome" / "tools" / "registry_tool.py"
-    subprocess.run([PYTHON, str(tool), "keygen", str(tmp_path / "keys" / "test")], check=True, capture_output=True)
+    run([PYTHON, str(tool), "keygen", str(tmp_path / "keys" / "test")], check=True, capture_output=True)
     shutil.copy(tmp_path / "keys" / "test.pub", work / "veil-chrome" / "registry" / "keys" / "test.pub")
-    subprocess.run([PYTHON, str(tool), "sign", str(work / "veil-chrome" / "registry" / "registry.json"),
+    run([PYTHON, str(tool), "sign", str(work / "veil-chrome" / "registry" / "registry.json"),
                     str(tmp_path / "keys" / "test.key")], check=True, capture_output=True)
 
     out = tmp_path / "out"
-    r = subprocess.run([BASH, str(work / "veil-build" / "bootstrap.sh"), "--work-dir", str(out),
+    r = run([BASH, str(work / "veil-build" / "bootstrap.sh"), "--work-dir", out.as_posix(),
                         "--skip-verify", "--pending"], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
 
@@ -78,7 +93,7 @@ def test_bootstrap_builds_the_veil_branch(root, tmp_path):
 
     local = (out / "tor-browser-build" / "rbm.local.conf").read_text(encoding="utf-8")
     assert f"veil_browser_commit: '{head}'" in local
-    assert f"veil_browser_git_url: '{tb}'" in local
+    assert f"veil_browser_git_url: '{tb.as_posix()}'" in local
     cfg = (out / "tor-browser-build" / "projects" / "firefox" / "config").read_text(encoding="utf-8")
     assert "git_hash: '[% c(\"var/veil_browser_commit\") %]'" in cfg
     assert "update.veil.invalid" in cfg and "aus1.torproject.org" not in cfg
@@ -89,7 +104,7 @@ def test_bootstrap_builds_the_veil_branch(root, tmp_path):
     assert f"veil_browser_head={head}" in pin and "veil_patches=pending-review" in pin
 
     # Running bootstrap again gives the same branch, not patches applied twice.
-    r2 = subprocess.run([BASH, str(work / "veil-build" / "bootstrap.sh"), "--work-dir", str(out),
+    r2 = run([BASH, str(work / "veil-build" / "bootstrap.sh"), "--work-dir", out.as_posix(),
                          "--skip-verify", "--pending"], capture_output=True, text=True)
     assert r2.returncode == 0, r2.stdout + r2.stderr
     assert git("rev-parse", "HEAD^{tree}", cwd=tb) == git("rev-parse", f"{head}^{{tree}}", cwd=tb)
@@ -106,13 +121,13 @@ def test_bootstrap_refuses_an_unsigned_registry(root, tmp_path):
     tag = next(l.split("=", 1)[1] for l in conf.splitlines() if l.startswith("TOR_BROWSER_TAG="))
     git("tag", tag, "upstream", cwd=browser)
     conf = "\n".join(
-        f"TOR_BROWSER_URL=file://{browser}" if l.startswith("TOR_BROWSER_URL=") else
-        f"TOR_BROWSER_BUILD_URL=file://{Path(TBB).resolve()}" if l.startswith("TOR_BROWSER_BUILD_URL=") else l
+        f"TOR_BROWSER_URL={browser.resolve().as_uri()}" if l.startswith("TOR_BROWSER_URL=") else
+        f"TOR_BROWSER_BUILD_URL={Path(TBB).resolve().as_uri()}" if l.startswith("TOR_BROWSER_BUILD_URL=") else l
         for l in conf.splitlines()) + "\n"
     (work / "veil-build" / "veil.conf").write_text(conf, encoding="utf-8", newline="\n")
     sig = work / "veil-chrome" / "registry" / "registry.json.sig"
     sig.unlink(missing_ok=True)
-    r = subprocess.run([BASH, str(work / "veil-build" / "bootstrap.sh"), "--work-dir", str(tmp_path / "out"),
+    r = run([BASH, str(work / "veil-build" / "bootstrap.sh"), "--work-dir", (tmp_path / "out").as_posix(),
                         "--skip-verify", "--pending"], capture_output=True, text=True)
     assert r.returncode != 0
     assert "not signed by a VEIL key" in r.stderr
@@ -128,7 +143,7 @@ def test_committed_patches_match_a_fresh_cut(root, tmp_path):
         base = "upstream" if tree_env == SUBSET else "tbb-16.0-build1"
         git("checkout", "-q", "-B", "cut", base, cwd=tree)
         out = tmp_path / (Path(script).stem + "-out")
-        r = subprocess.run([PYTHON, "-I", str(root / script), str(tree), str(out)], capture_output=True, text=True)
+        r = run([PYTHON, "-I", str(root / script), str(tree), str(out)], capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
         for f in sorted((root / committed).iterdir()):
             assert (out / f.name).read_bytes() == f.read_bytes(), f"{committed}/{f.name} is stale: rerun {script}"

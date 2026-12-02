@@ -46,6 +46,10 @@ done
 
 mkdir -p "$WORK_DIR"
 
+# Build machines run this unattended: git must fail rather than wait for a
+# password, an editor or a pager.
+export GIT_TERMINAL_PROMPT=0 GIT_EDITOR=true GIT_PAGER=cat
+
 # Verify upstream tags against VEIL's own copy of the signers' public keys
 # (veil-build/keys/*.gpg, taken from tor-browser-build's keyring/), in a
 # keyring used for nothing else.
@@ -110,12 +114,12 @@ export GIT_COMMITTER_NAME="VEIL bootstrap" GIT_COMMITTER_EMAIL="bootstrap@veil.i
 
 echo "==> applying VEIL patch series to tor-browser"
 python3 "$ROOT/veil-browser/tools/veil_patches.py" apply "${APPLY_FLAGS[@]}" \
-  "$BROWSER_PATCHES" "$WORK_DIR/tor-browser"
+  "$BROWSER_PATCHES" "$WORK_DIR/tor-browser" </dev/null
 
 if [[ -d "$BUILD_PATCHES" ]]; then
   echo "==> applying VEIL patch series to tor-browser-build"
   python3 "$ROOT/veil-browser/tools/veil_patches.py" apply "${APPLY_FLAGS[@]}" \
-    "$BUILD_PATCHES" "$WORK_DIR/tor-browser-build"
+    "$BUILD_PATCHES" "$WORK_DIR/tor-browser-build" </dev/null
 fi
 
 # The app registry ships only if its signature verifies. tor-browser-build
