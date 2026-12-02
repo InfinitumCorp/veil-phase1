@@ -65,6 +65,14 @@ Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and 
     so two builders built different commit hashes from identical trees and
     Gate 1 could not pass. Patch dates now come from the patches; the e2e
     test reruns bootstrap with another clock and requires the same HEAD.
+14. **`build.sh` collects the whole build, and only this build.** rbm fills
+    `torbrowser/<channel>/unsigned/<version>-<build>/` from its cache with the
+    files' old timestamps, so "newer than pin.lock" skipped cached artifacts
+    (more likely now that bootstrap keeps the cache), and flattening the
+    subfolders let same-named files overwrite each other. The publish folder
+    is now emptied before `make` and copied with its paths;
+    `sha256sums.txt` lists every file by relative path; a previous run's
+    output is cleared first.
 
 
 ### State of the checks
@@ -148,8 +156,9 @@ python -m pytest -q veil-qa/tests
   `--rebase-onto` steps in `veil-browser/src/glue/PATCH-NOTES.md`.
 - **0001 regeneration** needs `rsvg-convert` (Linux build host, `make patches`);
   it was replayed from the committed patch, subject renumbered to 1/7.
-- **`test_bootstrap_e2e.py`** needs a Linux host (rsvg-convert, POSIX
-  `bootstrap.sh`); set `VEIL_UPSTREAM_SUBSET` and `VEIL_UPSTREAM_TBB` there.
+- **`test_bootstrap_e2e.py`** skips unless `VEIL_UPSTREAM_SUBSET` and
+  `VEIL_UPSTREAM_TBB` point at the 16.0.3 trees. With them set, the two
+  main tests pass on this PC too (2 Dec 2026).
 - **0005 [update]**: VEIL's MAR certificates replace Tor's. Needs the key
   ceremony; no certificate is invented here.
 - **Reviews**: every pending patch needs its `Reviewed-by:` trailers
