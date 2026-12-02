@@ -2,6 +2,18 @@
 
 Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and how it was checked.
 
+## 3 December 2026 (Europe/Moscow), HRVST sender on Android
+
+| Check | Result on DESKTOP-TUMOL3M |
+| --- | --- |
+| `apps/android: ./gradlew assembleDebug testDebugUnitTest lintDebug` | BUILD SUCCESSFUL; 4 new JUnit tests for `HrvstUsage` plus the earlier ones, lint clean |
+| Device | `adb devices` shows one device, but the Android modules are libraries with no APK, so nothing to install or launch |
+
+`veil-hrvst/HrvstUsage.java`: the sender (POST `/consents` once per sign-in, then `/events` in batches of up to 100,
+Cumulus ID bearer, retry/drop outcomes, queue cap, `forget()` on sign-out/New Identity). Always on, no switch. Idle
+until an https `/v1/usage` endpoint and a token exist; no host invented. The transport is injected: the app must route it
+through VEIL's Tor proxy.
+
 ## 3 December 2026 (Europe/Moscow), later
 
 ### Android Gradle build for the AdMob layer

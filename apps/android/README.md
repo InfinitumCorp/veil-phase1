@@ -20,4 +20,4 @@ the build. No production ID is in this repository, and the test fails if one is 
 device's IP. Decide that before shipping production IDs (same note as iOS).
 
 HRVST on Android: `veil-hrvst/HrvstRules.java` holds the official collector's rules
-(`infinitum-common/static/hrvst-usage.js`). The sender (consents, events, Cumulus ID bearer) is added with the app.
+(`infinitum-common/static/hrvst-usage.js`). `HrvstUsage.java` is the sender (consents, events, Cumulus ID bearer, injected transport that must use VEIL's Tor proxy); it stays idle until an endpoint is configured.
