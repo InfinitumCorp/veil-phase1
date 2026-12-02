@@ -4,6 +4,37 @@ Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and 
 
 ## 2 December 2026 (Europe/Moscow)
 
+### Afternoon session: HRVST usage in the side-panel apps
+
+| Check | Result on DESKTOP-TUMOL3M |
+| --- | --- |
+| `pytest veil-qa/tests` | 254 passed, 3 skipped (the three e2e tests) |
+| `node --test veil-qa/tests/js/` | 220 passed, 1 skipped (7 new in `hrvst-panel.test.mjs`) |
+
+1. **SCALVS.ai and /CNDCTR/ send usage to HRVST** with HRVST's official
+   collector, copied unchanged to `infinitum-common/static/hrvst-usage.js`
+   (git blob 2077f57, the same as `InfinitumCorp/hrvst`
+   `src/collector/hrvst-usage.js`; the test pins its hash and, with
+   `VEIL_HRVST_REPO` set, compares it to the HRVST checkout).
+   - `HRVST_USAGE_ENDPOINT` (https, ending in `/v1/usage`; plain http only on
+     loopback) names the server. A bad value stops the app at start. Unset,
+     the apps hand out nothing and keep their CSP; set, only `connect-src`
+     gains the HRVST origin.
+   - The OIDC client keeps the Cumulus://ID access token, sealed
+     (AES-256-GCM) in the session cookie. `GET /api/usage` gives it only to
+     the signed-in person's own page, with its expiry; the collector stops
+     when it expires.
+   - App ids from HRVST's data inventory: `scalvs-ai` and `architect`.
+     Events: `app.open` (`platform: veil-panel`), `ask` and `command` with
+     only `ok`, `status` and `source` (`bar` or `panel`). Never the question,
+     command, answer or a name.
+   - Tests: real Cumulus://ID sign-in into SCALVS.ai, the token works at
+     `/userinfo` and is not readable in the cookie; `panel.js` with the
+     collector in a stand-in window sends `/consents` then `/events` with the
+     bearer and nothing while signed out or unconfigured.
+   - **Open for William:** same as below: no production HRVST host is in this
+     repository, so nothing is sent until one is configured.
+
 ### Day session: HRVST usage on iOS and desktop
 
 | Check | Result on DESKTOP-TUMOL3M |

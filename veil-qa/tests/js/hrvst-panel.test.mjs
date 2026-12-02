@@ -20,14 +20,16 @@ const { listen, DEFAULT_CSP } = await imp("infinitum-common/http.mjs");
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "hrvst-panel-"));
 const COLLECTOR = path.join(root, "infinitum-common/static/hrvst-usage.js");
-// sha256 of InfinitumCorp/hrvst src/collector/hrvst-usage.js at ee5b86d. Update both together.
-const COLLECTOR_SHA256 = "20593f1a9f16ef0648cd49eebd3c4035301f3b29952e2b013c057d4aebb0bb1a";
+// sha256 (LF line endings) of InfinitumCorp/hrvst src/collector/hrvst-usage.js,
+// git blob 2077f57c5493c64eb44ba88ddc80c1242334ff93. Update both together.
+const COLLECTOR_SHA256 = "b33b23a5da5a8315b29f88b9ef92060c34914ecb89c7f8566a0e22f91f94aee8";
+const lf = file => Buffer.from(fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n"), "utf8");
 
 test("the collector is HRVST's official file, unchanged", () => {
-  const bytes = fs.readFileSync(COLLECTOR);
+  const bytes = lf(COLLECTOR);          // a checkout with core.autocrlf may hold CRLF
   assert.equal(crypto.createHash("sha256").update(bytes).digest("hex"), COLLECTOR_SHA256);
   const other = process.env.VEIL_HRVST_REPO && path.join(process.env.VEIL_HRVST_REPO, "src/collector/hrvst-usage.js");
-  if (other && fs.existsSync(other)) assert.ok(fs.readFileSync(other).equals(bytes), "copy differs from the HRVST repo");
+  if (other && fs.existsSync(other)) assert.ok(lf(other).equals(bytes), "copy differs from the HRVST repo");
 });
 
 test("HRVST_USAGE_ENDPOINT is checked", () => {
