@@ -307,6 +307,13 @@ final class CumulusSession {
         return expiresAt > (date ?? now())
     }
 
+    /// The access token for Infinitum services that check it at Cumulus://ID
+    /// (HRVST asks the issuer's userinfo). Nil when signed out or expired.
+    func bearerToken(at date: Date? = nil) -> String? {
+        guard signedIn(at: date) else { return nil }
+        return accessToken
+    }
+
     func forget() {
         pending = nil
         idToken = nil

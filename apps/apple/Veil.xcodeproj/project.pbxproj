@@ -15,6 +15,7 @@
 		4C2BA2844C9772E405EEBB28 /* ContentRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36D033BD3176C83145274F2E /* ContentRules.swift */; };
 		A42EC1C8C2C1D3510F0C55A9 /* CumulusSignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11597FD6D77FA631EC2DDC6E /* CumulusSignIn.swift */; };
 		9DD42E56CB5E77ECD823D4B4 /* FrameworkTorDaemon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A0756D19A447383F792EF7F /* FrameworkTorDaemon.swift */; };
+		C503F8D9D1348EF0B0E4785A /* HRVSTUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC1E63292E4BA6F797434C4C /* HRVSTUsage.swift */; };
 		317F186CE0771890A7CE620F /* LibraryViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EDFEF139239F0506E6D5958 /* LibraryViews.swift */; };
 		4BDDE0B234CAB31EFDAD39F0 /* SessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A539915ED1983F5943219A6E /* SessionStore.swift */; };
 		6E979DC07CD6D7D09D880FC8 /* SettingsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EFCEEF5DB50972A4541A785 /* SettingsStore.swift */; };
@@ -35,6 +36,7 @@
 		1A910AD75E609371219CF951 /* AddressInterpreterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0636BB7D50B47DCB2036EE19 /* AddressInterpreterTests.swift */; };
 		695E91D96EE19397F0047609 /* AdsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0ABAF76F869E2A4358FA327 /* AdsTests.swift */; };
 		2F1E58064459E4B6CC7DDC93 /* ContentRulesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 926E56620BBFB16E3F52AAEC /* ContentRulesTests.swift */; };
+		674AEB4002B7D4C9B14B4070 /* HRVSTUsageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86AB0351A4C5292C05015AD6 /* HRVSTUsageTests.swift */; };
 		1DE4DEE468866AE9E71C4A73 /* ProxyGateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20D06E4ECED033F4C9091854 /* ProxyGateTests.swift */; };
 		31C9FF66A78E8DCDA3E9944E /* SettingsStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 385451C9E458C4A3A6DACCD4 /* SettingsStoreTests.swift */; };
 		8C9FC439CD8D1E7A1E9CF1B8 /* Support.swift in Sources */ = {isa = PBXBuildFile; fileRef = 362B7B9169D3BC375D56EB6C /* Support.swift */; };
@@ -71,6 +73,7 @@
 		36D033BD3176C83145274F2E /* ContentRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentRules.swift; sourceTree = "<group>"; };
 		11597FD6D77FA631EC2DDC6E /* CumulusSignIn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CumulusSignIn.swift; sourceTree = "<group>"; };
 		3A0756D19A447383F792EF7F /* FrameworkTorDaemon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameworkTorDaemon.swift; sourceTree = "<group>"; };
+		FC1E63292E4BA6F797434C4C /* HRVSTUsage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HRVSTUsage.swift; sourceTree = "<group>"; };
 		5EDFEF139239F0506E6D5958 /* LibraryViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryViews.swift; sourceTree = "<group>"; };
 		A539915ED1983F5943219A6E /* SessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionStore.swift; sourceTree = "<group>"; };
 		6EFCEEF5DB50972A4541A785 /* SettingsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsStore.swift; sourceTree = "<group>"; };
@@ -88,6 +91,7 @@
 		0636BB7D50B47DCB2036EE19 /* AddressInterpreterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddressInterpreterTests.swift; sourceTree = "<group>"; };
 		E0ABAF76F869E2A4358FA327 /* AdsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdsTests.swift; sourceTree = "<group>"; };
 		926E56620BBFB16E3F52AAEC /* ContentRulesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentRulesTests.swift; sourceTree = "<group>"; };
+		86AB0351A4C5292C05015AD6 /* HRVSTUsageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HRVSTUsageTests.swift; sourceTree = "<group>"; };
 		20D06E4ECED033F4C9091854 /* ProxyGateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProxyGateTests.swift; sourceTree = "<group>"; };
 		385451C9E458C4A3A6DACCD4 /* SettingsStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsStoreTests.swift; sourceTree = "<group>"; };
 		362B7B9169D3BC375D56EB6C /* Support.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Support.swift; sourceTree = "<group>"; };
@@ -140,6 +144,7 @@
 				36D033BD3176C83145274F2E /* ContentRules.swift */,
 				11597FD6D77FA631EC2DDC6E /* CumulusSignIn.swift */,
 				3A0756D19A447383F792EF7F /* FrameworkTorDaemon.swift */,
+				FC1E63292E4BA6F797434C4C /* HRVSTUsage.swift */,
 				5EDFEF139239F0506E6D5958 /* LibraryViews.swift */,
 				A539915ED1983F5943219A6E /* SessionStore.swift */,
 				6EFCEEF5DB50972A4541A785 /* SettingsStore.swift */,
@@ -171,6 +176,7 @@
 				0636BB7D50B47DCB2036EE19 /* AddressInterpreterTests.swift */,
 				E0ABAF76F869E2A4358FA327 /* AdsTests.swift */,
 				926E56620BBFB16E3F52AAEC /* ContentRulesTests.swift */,
+				86AB0351A4C5292C05015AD6 /* HRVSTUsageTests.swift */,
 				20D06E4ECED033F4C9091854 /* ProxyGateTests.swift */,
 				385451C9E458C4A3A6DACCD4 /* SettingsStoreTests.swift */,
 				362B7B9169D3BC375D56EB6C /* Support.swift */,
@@ -336,6 +342,7 @@
 				4C2BA2844C9772E405EEBB28 /* ContentRules.swift in Sources */,
 				A42EC1C8C2C1D3510F0C55A9 /* CumulusSignIn.swift in Sources */,
 				9DD42E56CB5E77ECD823D4B4 /* FrameworkTorDaemon.swift in Sources */,
+				C503F8D9D1348EF0B0E4785A /* HRVSTUsage.swift in Sources */,
 				317F186CE0771890A7CE620F /* LibraryViews.swift in Sources */,
 				4BDDE0B234CAB31EFDAD39F0 /* SessionStore.swift in Sources */,
 				6E979DC07CD6D7D09D880FC8 /* SettingsStore.swift in Sources */,
@@ -360,6 +367,7 @@
 				1A910AD75E609371219CF951 /* AddressInterpreterTests.swift in Sources */,
 				695E91D96EE19397F0047609 /* AdsTests.swift in Sources */,
 				2F1E58064459E4B6CC7DDC93 /* ContentRulesTests.swift in Sources */,
+				674AEB4002B7D4C9B14B4070 /* HRVSTUsageTests.swift in Sources */,
 				1DE4DEE468866AE9E71C4A73 /* ProxyGateTests.swift in Sources */,
 				31C9FF66A78E8DCDA3E9944E /* SettingsStoreTests.swift in Sources */,
 				8C9FC439CD8D1E7A1E9CF1B8 /* Support.swift in Sources */,

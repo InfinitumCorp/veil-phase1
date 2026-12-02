@@ -79,7 +79,10 @@ struct BrowserRoot: View {
         }
         .task { await model.start() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { model.discardDiskIfWiping() }
+            if phase == .background {
+                model.usage.flush()
+                model.discardDiskIfWiping()
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: terminateNotification)) { _ in
             model.wipeIfNeeded()

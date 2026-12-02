@@ -48,6 +48,21 @@ Requests ask for non-personalized ads (`npa=1`). The app never shows the App Tra
 
 **Tor:** the Google Mobile Ads SDK opens its own connections. Only the browsing web view is pointed at Tor's SOCKS port, so ad requests leave the device directly, from the device's own IP address, not over Tor. Pages the user browses still go only over Tor and the ad SDK does not see them, but the ad server sees that this device runs VEIL. Before a Release build carries production IDs, decide whether that is acceptable for VEIL; App Store privacy labels must then declare the SDK's data collection (Google ships its own privacy manifest inside the SDK).
 
+## HRVST usage (Infinitum user file)
+
+`HRVSTUsage.swift` sends usage to Infinitum HRVST the way HRVST's official collector (`src/collector/hrvst-usage.js` in the HRVST repository) does, through the API in HRVST's README ("Usage collection"): `POST {endpoint}/consents { app }` once per sign-in to create the collection record, then `POST {endpoint}/events { app, events }`, at most 100 per batch, with the person's Cumulus://ID access token. There is no switch and no new UI. The rules (event names, the identity/location key filter, at most 8 props, 80-character strings, a queue of 100, flush at 20 or after 15 s, retry after 30 s, drop on 400/413) are in `HRVSTUsageCore.swift` in VeilLogic and tested on Linux.
+
+What is recorded: `sign_in`, `new_tab` and `close_tab` (tab count), `new_circuit`, `panel_open`, `panel_close`, `app_command`, `app_open` (the registry app id only), `mail_open`, `bookmark_add`, `bookmark_remove`, `history_clear`. Never an address, host, page title, search or command text, or circuit.
+
+VEIL's own limits on top of HRVST's:
+
+- **Signed in only.** Nothing is recorded or queued while signed out, so anonymous use is never attached to an account later (the web collector queues before sign-in; VEIL does not).
+- **Over Tor only.** Requests go through `ProxiedFormPoster` on the local SOCKS port. If Tor is not ready the batch waits and is retried; it never goes direct.
+- **New Identity** and a failed sign-in drop what is waiting and ignore answers still on their way. A new sign-in starts a clean queue.
+- **No host is built in.** The app sends nothing until the bundled app registry has `"hrvst": { "endpoint": "https://<HRVST host>/v1/usage", "app": "veil-browser" }` (HTTPS only; `app` defaults to `veil-browser`). No production HRVST host is in this repository, so the shipped registry has no `hrvst` block yet. The app is native, so HRVST needs no `HRVST_USAGE_ORIGINS` entry for it.
+
+`PrivacyInfo.xcprivacy` declares Product Interaction, linked to the person, not tracking, for analytics. App Store privacy labels need the same.
+
 ## App Store
 
 App Store Review Guideline 2.5.6 requires iOS apps that browse the web to use WebKit. VEIL uses `WKWebView` on both platforms. Gecko and Chromium are not part of this app, so Tor Browser's fingerprinting patches cannot be copied here. A mismatched desktop user agent would make the app easier to single out. The user agent is left as WebKit's own.

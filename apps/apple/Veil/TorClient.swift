@@ -302,7 +302,7 @@ extension TorBinaryLocator {
 
 /// POST that can only leave through the local Tor SOCKS port.
 /// The process-wide shared session is intentionally unused: it would not use that port.
-final class ProxiedFormPoster: FormPosting, @unchecked Sendable {
+final class ProxiedFormPoster: FormPosting, JSONPosting, @unchecked Sendable {
     private let gate: @MainActor () -> TrafficGate
 
     init(gate: @escaping @MainActor () -> TrafficGate) {
@@ -310,6 +310,14 @@ final class ProxiedFormPoster: FormPosting, @unchecked Sendable {
     }
 
     func post(url: URL, body: String) async throws -> HTTPResult {
+        try await send(url: url, body: Data(body.utf8), contentType: "application/x-www-form-urlencoded", bearer: nil)
+    }
+
+    func postJSON(url: URL, body: Data, bearer: String) async throws -> HTTPResult {
+        try await send(url: url, body: body, contentType: "application/json", bearer: bearer)
+    }
+
+    private func send(url: URL, body: Data, contentType: String, bearer: String?) async throws -> HTTPResult {
         let endpoint = try await MainActor.run { try TorProtectedRequest.validate(url: url, gate: gate()) }
         guard let port = NWEndpoint.Port(rawValue: endpoint.port) else { throw TorClientError.trafficPaused }
         let configuration = URLSessionConfiguration.ephemeral
@@ -324,9 +332,12 @@ final class ProxiedFormPoster: FormPosting, @unchecked Sendable {
         let session = URLSession(configuration: configuration)
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.httpBody = Data(body.utf8)
-        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let bearer {
+            request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        }
         let (data, response) = try await session.data(for: request)
         session.finishTasksAndInvalidate()
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0

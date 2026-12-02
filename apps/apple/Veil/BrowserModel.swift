@@ -125,6 +125,7 @@ final class BrowserModel: ObservableObject {
     private let settingsStore: SettingsStore
     private let sessions: SessionStore
     private let cumulus: CumulusSession
+    let usage: HRVSTUsage
     private let gateSource: GateSource
     private var dataStore: WKWebsiteDataStore?
     private var contentRules: WKContentRuleList?
@@ -138,17 +139,25 @@ final class BrowserModel: ObservableObject {
         settingsStore: SettingsStore,
         sessions: SessionStore,
         tor: EmbeddedTorClient,
-        fetcher: (any FormPosting)? = nil
+        fetcher: (any FormPosting)? = nil,
+        usagePoster: (any JSONPosting)? = nil
     ) {
         let source = GateSource()
-        let poster = fetcher ?? ProxiedFormPoster { source.current() }
+        let proxied = ProxiedFormPoster { source.current() }
+        let poster = fetcher ?? proxied
         let first = BrowserTab.start()
         self.registry = registry
         self.tor = tor
         self.settingsStore = settingsStore
         self.sessions = sessions
         self.settings = settingsStore.load()
-        self.cumulus = CumulusSession(registryJSON: registryJSON, fetcher: poster)
+        let cumulus = CumulusSession(registryJSON: registryJSON, fetcher: poster)
+        self.cumulus = cumulus
+        self.usage = HRVSTUsage(
+            registryJSON: registryJSON,
+            poster: usagePoster ?? (fetcher as? any JSONPosting) ?? proxied,
+            token: { [weak cumulus] in cumulus?.bearerToken() }
+        )
         self.gateSource = source
         tabs = [first]
         selectedTabID = first.id
@@ -321,6 +330,8 @@ final class BrowserModel: ObservableObject {
             return
         }
         guard let url = URL(string: AppCommands.panelURL(base: app.url.absoluteString, prompt: command.prompt)) else { return }
+        // The app id only; the request text stays in the browser.
+        usage.track(command.prompt.isEmpty ? "panel_open" : "app_command", ["app": .string(app.id)])
         if panel?.appID == app.id {
             panel?.url = url
             panel?.generation += 1
@@ -336,6 +347,7 @@ final class BrowserModel: ObservableObject {
     func togglePanel(appID: String) {
         if panel?.appID == appID {
             panel = nil
+            usage.track("panel_close", ["app": .string(appID)])
             return
         }
         guard let app = registry.app(id: appID) else { return }
@@ -384,11 +396,13 @@ final class BrowserModel: ObservableObject {
         suggestions = []
         addressFocusToken += 1
         VeilAds.shared.noteNewTab()
+        usage.track("new_tab", ["tabs": .number(Double(tabs.count))])
     }
 
     func closeTab(_ id: UUID) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         tabs.remove(at: index)
+        usage.track("close_tab", ["tabs": .number(Double(tabs.count))])
         if tabs.isEmpty {
             let tab = BrowserTab.start()
             tabs = [tab]
@@ -418,8 +432,10 @@ final class BrowserModel: ObservableObject {
         guard let url = selected.url, !selected.showsStartPage else { return }
         if bookmarks.contains(where: { $0.url == url }) {
             sessions.removeBookmark(url: url)
+            usage.track("bookmark_remove")
         } else {
             sessions.addBookmark(title: selected.title, url: url)
+            usage.track("bookmark_add")
         }
         bookmarks = sessions.bookmarks
     }
@@ -433,6 +449,7 @@ final class BrowserModel: ObservableObject {
         sessions.clearHistory()
         history = []
         lastRecorded = [:]
+        usage.track("history_clear")
     }
 
     func signIn() {
@@ -451,6 +468,7 @@ final class BrowserModel: ObservableObject {
 
     func openMail() {
         guard let mail = registry.mail else { return }
+        usage.track("mail_open")
         openURL(mail.url, newTab: true)
     }
 
@@ -459,11 +477,14 @@ final class BrowserModel: ObservableObject {
         if app.panel {
             togglePanel(appID: app.id)
         } else {
+            usage.track("app_open", ["app": .string(app.id)])
             openURL(app.url, newTab: true)
         }
     }
 
     func newIdentity() {
+        // Nothing about this identity is sent after it ends.
+        usage.forget()
         cumulus.forget()
         accountName = nil
         panel = nil
@@ -486,6 +507,7 @@ final class BrowserModel: ObservableObject {
 
     func newCircuit() {
         let host = selected.url?.host ?? ""
+        usage.track("new_circuit")
         Task {
             await tor.newCircuit(forHost: host)
             toast = tor.diagnostics
@@ -566,12 +588,16 @@ final class BrowserModel: ObservableObject {
             let account = try await cumulus.handleRedirect(url, gate: gate)
             accountName = account.name.isEmpty ? VeilCopy.chipSignedIn : account.name
             toast = accountName
+            usage.beginSession()
+            usage.track("sign_in")
         } catch let error as CumulusSignInError {
             if case .message(let text) = error { toast = text }
+            usage.forget()
             cumulus.forget()
             accountName = nil
         } catch {
             toast = "Sign-in did not finish."
+            usage.forget()
             cumulus.forget()
             accountName = nil
         }
