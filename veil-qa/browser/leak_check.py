@@ -4,6 +4,7 @@ not Tor traffic to the allowed peer (the Tor guard, or the VEIL VPN node when
 patch 0007's tunnel is on).
 
     leak_check.py session.pcap --allow GUARD_IP [--allow IP ...] [--out report.json]
+    leak_check.py session.pcap --tor-control 127.0.0.1:9151 --cookie DATA/control_auth_cookie
 
 Exit status 0 means no leak, 1 means at least one leaking packet, 2 means the
 capture could not be read. Reads classic pcap (tcpdump -w) and pcapng
@@ -249,12 +250,24 @@ def analyze(raw: bytes, allowed_ips) -> dict:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("capture", type=Path)
-    ap.add_argument("--allow", action="append", default=[], required=True,
+    ap.add_argument("--allow", action="append", default=[],
                     help="Tor guard (or VEIL VPN node) address; repeat for several")
+    ap.add_argument("--tor-control", metavar="HOST:PORT",
+                    help="also allow the first hops tor reports on its control port (see tor_guards.py)")
+    ap.add_argument("--cookie", type=Path, help="tor's control_auth_cookie, with --tor-control")
     ap.add_argument("--out", type=Path, help="write the JSON report here")
     args = ap.parse_args(argv)
+    allowed = list(args.allow)
     try:
-        report = analyze(args.capture.read_bytes(), args.allow)
+        if args.tor_control:
+            import tor_guards
+            try:
+                allowed += tor_guards.discover(args.tor_control, cookie=args.cookie)
+            except tor_guards.ControlError as exc:
+                raise ValueError(str(exc)) from exc
+        if not allowed:
+            raise ValueError("give the guard with --allow, or --tor-control to ask tor")
+        report = analyze(args.capture.read_bytes(), allowed)
     except (OSError, CaptureError, ValueError) as e:
         print(f"leak_check: {e}", file=sys.stderr)
         return 2

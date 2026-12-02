@@ -141,3 +141,19 @@ def test_cli_exit_codes_and_report(tmp_path, capsys):
     assert b"\r\n" not in out.read_bytes()
     (tmp_path / "junk").write_bytes(b"junk")
     assert leak_check.main([str(tmp_path / "junk"), "--allow", GUARD]) == 2
+
+
+def test_cli_can_take_the_guard_from_tor(tmp_path, monkeypatch):
+    import tor_guards
+    cap = tmp_path / "s.pcap"
+    cap.write_bytes(pcap([TOR, DNS]))
+    monkeypatch.setattr(tor_guards, "discover", lambda spec, cookie=None: [GUARD])
+    assert leak_check.main([str(cap), "--tor-control", "127.0.0.1:9151"]) == 1   # DNS still leaks
+    cap.write_bytes(pcap([TOR]))
+    assert leak_check.main([str(cap), "--tor-control", "127.0.0.1:9151"]) == 0
+
+    def down(spec, cookie=None):
+        raise tor_guards.ControlError("cannot reach tor")
+    monkeypatch.setattr(tor_guards, "discover", down)
+    assert leak_check.main([str(cap), "--tor-control", "127.0.0.1:9151"]) == 2
+    assert leak_check.main([str(cap)]) == 2, "no allowed peer at all"
