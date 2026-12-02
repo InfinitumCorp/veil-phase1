@@ -43,3 +43,27 @@ def test_diff_flags_every_difference(root):
     problems = fingerprint_diff.diff(a, b)
     assert [p["signal"] for p in problems] == ["apis.webrtc"]
     assert fingerprint_diff.diff(a, a) == []
+
+
+BUILD = {"platformVersion": "153.4.0", "torBrowserVersion": "16.0.2", "os": "Linux",
+         "securityLevel": 4, "resistFingerprinting": True, "locale": "en-US"}
+
+
+def test_runs_of_different_releases_or_levels_are_not_compared(root):
+    sys.path.insert(0, str(root / "veil-qa" / "browser"))
+    import fingerprint_diff
+    assert fingerprint_diff.comparable(BUILD, dict(BUILD)) == []
+    safest = dict(BUILD, securityLevel=1)
+    assert fingerprint_diff.comparable(BUILD, safest) == ["securityLevel: veil=4 upstream=1"]
+    older = dict(BUILD, torBrowserVersion="16.0.1", platformVersion="153.3.0")
+    assert [m.split(":")[0] for m in fingerprint_diff.comparable(BUILD, older)] == \
+        ["platformVersion", "torBrowserVersion"]
+    blank = {k: None for k in BUILD}
+    assert "securityLevel: not reported by either browser" in fingerprint_diff.comparable(blank, blank)
+
+
+def test_build_info_script_reads_every_comparable_fact(root):
+    sys.path.insert(0, str(root / "veil-qa" / "browser"))
+    import fingerprint_diff
+    for key in fingerprint_diff.COMPARABLE:
+        assert f"{key}:" in fingerprint_diff.BUILD_INFO_JS, key

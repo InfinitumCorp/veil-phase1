@@ -13,6 +13,10 @@ the real ones. The collector is served from 127.0.0.1, which Tor Browser
 allows without a Tor connection, so the test runs offline.
 
 Known-volatile signals (none today) go in IGNORE with a written reason.
+
+Before comparing, both browsers report their Gecko and Tor Browser version,
+OS, locale, security level and resistFingerprinting; any difference there
+stops the run with exit status 2, since the diff would then be meaningless.
 """
 from __future__ import annotations
 
@@ -54,9 +58,48 @@ def collect(binary: Path, profile: Path | None, url: str) -> dict:
         driver.set_window_size(1000, 1000)
         driver.get(url)
         WebDriverWait(driver, 60).until(lambda d: d.title == "done")
-        return driver.execute_script("return window.__veilFingerprint;")
+        signals = driver.execute_script("return window.__veilFingerprint;")
+        with driver.context(driver.CONTEXT_CHROME):
+            build = driver.execute_script(BUILD_INFO_JS)
+        return {"signals": signals, "build": build}
     finally:
         driver.quit()
+
+
+# Read in the browser's chrome context: what makes two runs comparable.
+BUILD_INFO_JS = """
+const { AppConstants } = ChromeUtils.importESModule("resource://gre/modules/AppConstants.sys.mjs");
+const prefs = Services.prefs;
+const pref = (name) => prefs.getPrefType(name) === prefs.PREF_INT ? prefs.getIntPref(name)
+  : prefs.getPrefType(name) === prefs.PREF_BOOL ? prefs.getBoolPref(name)
+  : prefs.getPrefType(name) === prefs.PREF_STRING ? prefs.getStringPref(name) : null;
+return {
+  platformVersion: Services.appinfo.platformVersion,
+  torBrowserVersion: AppConstants.BASE_BROWSER_VERSION ?? null,
+  os: Services.appinfo.OS,
+  securityLevel: pref("browser.security_level.security_slider"),
+  resistFingerprinting: pref("privacy.resistFingerprinting"),
+  locale: Services.locale.appLocaleAsBCP47,
+};
+"""
+
+# Build facts that must be equal before signals are compared: a diff between
+# Tor Browser 16.0.1 and 16.0.2, or between Standard and Safest, says nothing
+# about VEIL's patches.
+COMPARABLE = ("platformVersion", "torBrowserVersion", "os", "securityLevel",
+              "resistFingerprinting", "locale")
+
+
+def comparable(veil_build: dict, upstream_build: dict) -> list[str]:
+    """Return why the two runs cannot be compared (empty when they can)."""
+    out = []
+    for key in COMPARABLE:
+        a, b = veil_build.get(key), upstream_build.get(key)
+        if a is None and b is None and key != "torBrowserVersion":
+            out.append(f"{key}: not reported by either browser")
+        elif a != b:
+            out.append(f"{key}: veil={a!r} upstream={b!r}")
+    return out
 
 
 def flatten(obj, prefix="") -> dict:
@@ -96,9 +139,21 @@ def main(argv=None) -> int:
     finally:
         server.shutdown()
 
-    problems = diff(veil, upstream)
+    mismatch = comparable(veil["build"], upstream["build"])
+    if mismatch:
+        for m in mismatch:
+            print(f"NOT COMPARABLE {m}")
+        print("FAIL: run both browsers from the same Tor Browser release at the same security level")
+        if args.out:
+            args.out.write_text(json.dumps({"identical": False, "notComparable": mismatch,
+                                            "veil": veil["build"], "upstream": upstream["build"]},
+                                           indent=2), encoding="utf-8", newline="\n")
+        return 2
+
+    problems = diff(veil["signals"], upstream["signals"])
     report = {"identical": not problems, "differences": problems,
-              "veil": veil, "upstream": upstream, "ignored": IGNORE}
+              "build": veil["build"],
+              "veil": veil["signals"], "upstream": upstream["signals"], "ignored": IGNORE}
     if args.out:
         args.out.write_text(json.dumps(report, indent=2), encoding="utf-8", newline="\n")
     for p in problems:
