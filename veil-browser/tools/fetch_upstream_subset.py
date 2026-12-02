@@ -47,6 +47,30 @@ INDEX_RE = re.compile(r"^index ([0-9a-f]{40})\.\.[0-9a-f]{40}(?: (\d{6}))?$")
 SERIES_BASE_RE = re.compile(r"against tor-browser ([0-9a-f]{40})")
 
 
+# Upstream files a patch planned but not yet cut will touch: 0005 [update]
+# replaces the MAR certificates once VEIL's key ceremony has made them. They
+# are fetched with the rest so cut_patches.py can cut 0005 on the subset.
+# Blob ids are at PLANNED_BASE; after a rebase, rebase_files reads new ones.
+PLANNED_BASE = "a78fdb0765d143721ca0a9587ae738c0f9694df2"
+PLANNED_FILES = [
+    {"path": "toolkit/mozapps/update/updater/moz.build", "id": "fb5999b4af099b20f73a8ada811a3bc3f0e7c52e", "mode": "100644"},
+    {"path": "toolkit/mozapps/update/updater/nightly_aurora_level3_primary.der", "id": "d579cf801e1a3ef89e743a2cfa13ccdd1375a39d", "mode": "100644"},
+    {"path": "toolkit/mozapps/update/updater/nightly_aurora_level3_secondary.der", "id": "7cbfa77d06e7a30ff9ba8be81bc483aa21f48c02", "mode": "100644"},
+    {"path": "toolkit/mozapps/update/updater/release_primary.der", "id": "0103a171de88ab508c0110510e8dc99ff649b80c", "mode": "100644"},
+    {"path": "toolkit/mozapps/update/updater/release_secondary.der", "id": "fcee3944e9b7ad5b35f766296054f01c68cdbb73", "mode": "100644"},
+]
+
+
+def with_planned(base: str, files: list[dict]) -> list[dict]:
+    """files plus PLANNED_FILES the series does not touch yet (only at PLANNED_BASE)."""
+    have = {f["path"] for f in files}
+    missing = [f for f in PLANNED_FILES if f["path"] not in have]
+    if missing and base != PLANNED_BASE:
+        raise FetchError(f"PLANNED_FILES are pinned to {PLANNED_BASE[:12]}, the series to {base[:12]}; "
+                         "update PLANNED_FILES (or use --rebase-onto)")
+    return sorted(files + missing, key=lambda f: f["path"])
+
+
 class FetchError(Exception):
     pass
 
@@ -180,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
         tag = m.group(1) if m else "unknown"
     try:
         commit, patches = series_patches(args.pending)
-        files = upstream_files(patches)
+        files = with_planned(commit, upstream_files(patches))
         if args.rebase_onto:
             git_dir = Path(args.rebase_onto)
             git_dir.mkdir(parents=True, exist_ok=True)

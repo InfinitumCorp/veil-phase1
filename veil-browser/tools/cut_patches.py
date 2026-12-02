@@ -426,6 +426,97 @@ chrome changes.""",
              "VEIL VPN must be optional, Tor must stay in front of every site, and a down tunnel must not fall back to a direct connection")
 
 
+UPDATER = "toolkit/mozapps/update/updater"
+UPDATE_DIR = ROOT / "veil-update"
+# Channel -> the certificate files the updater compiles in for it (moz.build).
+MAR_CERT_FILES = {
+    "release": ("release_primary.der", "release_secondary.der"),
+    "alpha": ("alpha_primary.der", "alpha_secondary.der"),  # new: 0005 gives alpha its own
+    "nightly": ("nightly_aurora_level3_primary.der", "nightly_aurora_level3_secondary.der"),
+}
+MAR_MIN_RSA_BITS = 4096
+
+
+class CertError(Exception):
+    pass
+
+
+def mar_cert_paths(update_dir: Path = UPDATE_DIR) -> dict[str, tuple[Path, Path]]:
+    """Primary and secondary MAR certificate of every channel, from channels.json."""
+    import json
+    cfg = json.loads((update_dir / "channels.json").read_text(encoding="utf-8"))["channels"]
+    if set(cfg) != set(MAR_CERT_FILES):
+        raise CertError(f"channels.json has {sorted(cfg)}, 0005 knows {sorted(MAR_CERT_FILES)}")
+    return {ch: (update_dir / c["mar_cert"], update_dir / c["mar_cert_secondary"]) for ch, c in cfg.items()}
+
+
+def mar_certs(update_dir: Path = UPDATE_DIR) -> dict[str, tuple[bytes, bytes]] | None:
+    """The six MAR certificates, checked; None while none exist (0005 is then not cut).
+
+    Each must be a DER X.509 certificate with an RSA key of at least 4096
+    bits, and all six must differ: one channel's key never signs another's
+    updates, and the secondary is a real second key for rotation. A private
+    key or PEM file is refused, so only public certificates reach the tree.
+    """
+    paths = mar_cert_paths(update_dir)
+    flat = [p for pair in paths.values() for p in pair]
+    present = [p for p in flat if p.exists()]
+    if not present:
+        return None
+    if len(present) != len(flat):
+        missing = ", ".join(str(p.relative_to(update_dir)) for p in flat if not p.exists())
+        raise CertError(f"MAR certificates incomplete, missing: {missing}")
+    sys.path.insert(0, str(update_dir / "tools"))
+    import mar
+    out, seen = {}, {}
+    for ch, pair in paths.items():
+        datas = []
+        for path in pair:
+            data = path.read_bytes()
+            name = path.relative_to(update_dir).as_posix()
+            if b"PRIVATE KEY" in data or data.lstrip().startswith(b"-----"):
+                raise CertError(f"{name}: want a DER certificate, not PEM or a private key")
+            try:
+                key = mar.load_cert(data)
+            except mar.MarError as exc:
+                raise CertError(f"{name}: {exc}")
+            if key.key_size < MAR_MIN_RSA_BITS:
+                raise CertError(f"{name}: RSA key is {key.key_size} bits, want at least {MAR_MIN_RSA_BITS}")
+            spki = key.public_numbers()
+            if (spki.n, spki.e) in seen:
+                raise CertError(f"{name} holds the same key as {seen[(spki.n, spki.e)]}")
+            seen[(spki.n, spki.e)] = name
+            datas.append(data)
+        out[ch] = (datas[0], datas[1])
+    return out
+
+
+def p0005_mar_certs(t: Tree, certs: dict[str, tuple[bytes, bytes]]) -> None:
+    for ch, (primary, secondary) in certs.items():
+        for rel, data in zip(MAR_CERT_FILES[ch], (primary, secondary)):
+            path = t.p(f"{UPDATER}/{rel}")
+            if path.exists() and path.read_bytes() == data:
+                raise CertError(f"{ch}: {rel} is already upstream's certificate")
+            t.write(f"{UPDATER}/{rel}", data)
+    t.replace(f"{UPDATER}/moz.build",
+              'if CONFIG["MOZ_UPDATE_CHANNEL"] in ("alpha", "beta", "release", "esr"):\n',
+              'if CONFIG["MOZ_UPDATE_CHANNEL"] == "alpha":\n'
+              "    # VEIL: alpha has its own MAR certificates, so an alpha key can never\n"
+              "    # sign an update that release builds install.\n"
+              '    primary_cert.inputs += ["alpha_primary.der"]\n'
+              '    secondary_cert.inputs += ["alpha_secondary.der"]\n'
+              'elif CONFIG["MOZ_UPDATE_CHANNEL"] in ("beta", "release", "esr"):\n')
+    t.commit("update", "VEIL's MAR certificates for the updater", """
+Replace the certificates the updater compiles in for release and nightly
+builds with VEIL's, and give alpha its own pair instead of release's.
+A VEIL browser then installs only MAR files signed by VEIL's key for its
+own channel; a Tor Project or another channel's signature is refused.
+The certificates are public (veil-update/certs, from VEIL's key
+ceremony); the private keys stay in the HSM. dep1/dep2 (local builds)
+and the xpcshell test certificate are unchanged.""",
+             "VEIL updates must be signed by VEIL, per channel")
+
+
 def p0006_commands(t: Tree) -> None:
     modules = P0002_MODULES + ["VeilAnonymityGuard.sys.mjs", "VeilAppCommands.sys.mjs", "VeilUrlbarProvider.sys.mjs"]
     for m in ("VeilAppCommands.sys.mjs", "VeilUrlbarProvider.sys.mjs"):
@@ -490,16 +581,25 @@ SERIES = [
     ("0002", p0002_chrome),
     ("0003", p0003_guard),
     ("0004", p0004_no_tor_off),
-    # 0005 [update]: VEIL's MAR certificates replace Tor's in
-    # toolkit/mozapps/update/updater. Cut once the certificates exist.
+    # 0005 [update] (p0005_mar_certs) is inserted by cut() once VEIL's MAR
+    # certificates exist in veil-update/certs.
     ("0006", p0006_commands),
     ("0007", p0007_vpn),
     ("0008", p0008_geodata),
 ]
 
 
-def cut(tree: Path, out: Path) -> list[Path]:
+def series(update_dir: Path = UPDATE_DIR) -> list:
+    certs = mar_certs(update_dir)
+    if certs is None:
+        return list(SERIES)
+    p0005 = ("0005", lambda t: p0005_mar_certs(t, certs))
+    return [s for s in SERIES if s[0] < "0005"] + [p0005] + [s for s in SERIES if s[0] > "0005"]
+
+
+def cut(tree: Path, out: Path, update_dir: Path = UPDATE_DIR) -> list[Path]:
     tree, out = tree.resolve(), out.resolve()
+    plan = series(update_dir)
     t = Tree(tree)
     if t.git("status", "--porcelain").strip():
         raise SystemExit(f"{tree} has uncommitted changes")
@@ -508,7 +608,7 @@ def cut(tree: Path, out: Path) -> list[Path]:
     # In a verified subset, the base commit names the upstream commit it holds.
     m = re.search(r"\(([0-9a-f]{40})\)", t.git("log", "-1", "--format=%s", base))
     upstream = m.group(1) if m else base
-    for number, fn in SERIES:
+    for number, fn in plan:
         fn(t)
     out.mkdir(parents=True, exist_ok=True)
     for old in out.glob("*.patch"):
@@ -517,7 +617,7 @@ def cut(tree: Path, out: Path) -> list[Path]:
                   "-o", str(out), f"{base}..HEAD").split()
     # Number files as the plan does (0001, 0002, 0003, 0004, 0006).
     paths = []
-    for (number, _), name in zip(SERIES, names):
+    for (number, _), name in zip(plan, names):
         src = Path(name)
         dst = out / (number + src.name[4:])
         src.rename(dst)
@@ -525,7 +625,9 @@ def cut(tree: Path, out: Path) -> list[Path]:
     (out / "series").write_text(
         "# VEIL patch series awaiting review, cut by veil-browser/tools/cut_patches.py\n"
         f"# against tor-browser {upstream}.\n"
-        "# Apply in order. 0005 [update] is cut once VEIL's MAR certificates exist.\n" + "".join(p.name + "\n" for p in paths), encoding="utf-8", newline="\n")
+        + ("# Apply in order.\n" if any(n == "0005" for n, _ in plan)
+           else "# Apply in order. 0005 [update] is cut once VEIL's MAR certificates exist.\n")
+        + "".join(p.name + "\n" for p in paths), encoding="utf-8", newline="\n")
     return paths
 
 

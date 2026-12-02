@@ -5,6 +5,7 @@
       "description": "Stable builds for everyone",
       "manifest_key": "keys/release.pub",
       "mar_cert": "certs/release-mar.der",
+      "mar_cert_secondary": "certs/release-mar-secondary.der",
       "update_url": "https://update.veil.invalid/release/%BUILD_TARGET%/%VERSION%/update.xml",
       "rollout_hold_hours": 24
     },
@@ -12,6 +13,7 @@
       "description": "Early builds for testers",
       "manifest_key": "keys/alpha.pub",
       "mar_cert": "certs/alpha-mar.der",
+      "mar_cert_secondary": "certs/alpha-mar-secondary.der",
       "update_url": "https://update.veil.invalid/alpha/%BUILD_TARGET%/%VERSION%/update.xml",
       "rollout_hold_hours": 0
     },
@@ -19,6 +21,7 @@
       "description": "Automated builds from the main branch",
       "manifest_key": "keys/nightly.pub",
       "mar_cert": "certs/nightly-mar.der",
+      "mar_cert_secondary": "certs/nightly-mar-secondary.der",
       "update_url": "https://update.veil.invalid/nightly/%BUILD_TARGET%/%VERSION%/update.xml",
       "rollout_hold_hours": 0
     }
