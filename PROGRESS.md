@@ -8,8 +8,8 @@ Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and 
 
 | Check | Result on DESKTOP-TUMOL3M |
 | --- | --- |
-| `pytest veil-qa/tests` | 189 passed, 3 skipped (same three `test_bootstrap_e2e` tests) |
-| `node --test veil-qa/tests/js/` | 189 passed |
+| `pytest veil-qa/tests` | 203 passed, 3 skipped (same three `test_bootstrap_e2e` tests) |
+| `node --test veil-qa/tests/js/` | 192 passed |
 | Patch lint, pending (browser, build) | 7 and 2 patches, 0 failures |
 | `git am` of both pending series on Tor Browser 16.0.3 | both apply |
 
@@ -40,6 +40,26 @@ Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and 
    checks that every VEIL module and start-page file the pending series
    installs matches its source by git blob id. `cut_patches.py` replays the
    committed 0001 when `VEIL_REPLAY_0001` is set (hosts without rsvg-convert).
+
+7. **`build.sh` could never have built.** tor-browser-build has no
+   `make help` and names targets `torbrowser-<channel>-<platform>`, writing
+   to `torbrowser/<channel>`; the wrapper looked for `<channel>-<platform>`
+   in `make help` and read `<channel>/`. Fixed against `tbb-16.0.3-build1`'s
+   Makefile; a build that produces nothing new now fails. Tested with a
+   stand-in `make`.
+8. **Bootstrap keeps rbm's caches.** `git clean -fdx` deleted `out/` and the
+   upstream clones on every run (a full toolchain rebuild each time); they
+   now survive, everything else is still cleaned.
+9. **Geo blocking finds the shipped list on macOS** (`GreD` =
+   `Contents/Resources`, where build patch 0002 installs it; it looked only
+   in `Contents/MacOS`).
+10. **VEIL VPN dial timeout is held**, so an unresponsive node reports
+    `tunnel-down` instead of possibly hanging (the `nsITimer` was only
+    referenced by a local).
+11. **Release manifests check the pin**: `release_manifest.py verify --pin`
+    and `update_xml.py build --pin` refuse a build of another upstream.
+12. **Leak check asks tor for its guards**: `tor_guards.py` reads first hops
+    over the control port; `leak_check.py --tor-control` uses it.
 
 
 ### State of the checks
