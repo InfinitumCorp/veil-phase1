@@ -23,17 +23,25 @@ OUT="$WORK_DIR/out/$CHANNEL/$TARGET"
 mkdir -p "$OUT"
 
 echo "==> building $TARGET on channel $CHANNEL"
-# tor-browser-build exposes make targets per channel and platform; the exact
-# target name is checked against `make help` so a renamed target fails loudly.
-MAKE_TARGET="$CHANNEL-$TARGET"
-if ! make -C "$TBB" help 2>/dev/null | grep -qw -- "$MAKE_TARGET"; then
-  echo "tor-browser-build has no target '$MAKE_TARGET'; check 'make -C $TBB help'" >&2
+# tor-browser-build names its targets <project>-<channel>-<platform>, e.g.
+# torbrowser-release-linux-x86_64 (it has no `make help`). The target is
+# checked against its Makefile so a renamed target fails loudly instead of
+# building something else.
+PROJECT=torbrowser
+MAKE_TARGET="$PROJECT-$CHANNEL-$TARGET"
+if ! grep -q "^${MAKE_TARGET}:" "$TBB/Makefile"; then
+  echo "tor-browser-build has no target '$MAKE_TARGET'; see the targets in $TBB/Makefile" >&2
   exit 1
 fi
 make -C "$TBB" "$MAKE_TARGET"
 
 echo "==> collecting artifacts"
-find "$TBB/$CHANNEL" -type f -newer "$WORK_DIR/pin.lock" -exec cp -t "$OUT" {} +
+# projects/release/config writes to <projectname>/<channel> under the
+# tor-browser-build checkout (torbrowser/release, torbrowser/alpha, ...).
+RELEASE_DIR="$TBB/$PROJECT/$CHANNEL"
+[[ -d "$RELEASE_DIR" ]] || { echo "no build output in $RELEASE_DIR" >&2; exit 1; }
+find "$RELEASE_DIR" -type f -newer "$WORK_DIR/pin.lock" -exec cp -t "$OUT" {} +
+[[ -n "$(ls -A "$OUT")" ]] || { echo "the build produced no new files in $RELEASE_DIR" >&2; exit 1; }
 ( cd "$OUT" && sha256sum -- * | grep -v ' sha256sums.txt$' > sha256sums.txt )
 cp "$WORK_DIR/pin.lock" "$OUT/pin.lock"
 echo "==> artifacts and hashes in $OUT"

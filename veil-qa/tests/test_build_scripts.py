@@ -87,3 +87,49 @@ def test_shipped_keys_cover_pinned_signers(root, tmp_path):
                          capture_output=True, text=True, env=env).stdout
     shipped = {l.split(":")[9] for l in out.splitlines() if l.startswith("fpr:")}
     assert set(fprs) <= shipped
+
+
+def _fake_tbb(tmp_path, produce=True):
+    """A work dir after bootstrap, with a tor-browser-build whose make only writes artifacts."""
+    work = tmp_path / "work"
+    tbb = work / "tor-browser-build"
+    tbb.mkdir(parents=True)
+    (work / "pin.lock").write_text("tor_browser_version=16.0.3\n", encoding="utf-8", newline="\n")
+    os.utime(work / "pin.lock", (1_700_000_000, 1_700_000_000))
+    (tbb / "Makefile").write_text("torbrowser-release-linux-x86_64: submodule-update\n\t$(rbm) build release\n",
+                                  encoding="utf-8", newline="\n")
+    stale = tbb / "torbrowser" / "release" / "old"
+    stale.parent.mkdir(parents=True)
+    stale.write_bytes(b"from an earlier build")
+    os.utime(stale, (1_600_000_000, 1_600_000_000))
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    body = ('mkdir -p "$2/torbrowser/release" && echo "$3" > "$2/torbrowser/release/veil-$3.tar.xz"\n'
+            if produce else "exit 0\n")
+    (bindir / "make").write_text("#!/usr/bin/env bash\n" + body, encoding="utf-8", newline="\n")
+    (bindir / "make").chmod(0o755)
+    env = {"WORK_DIR": tool_path(str(work), "bash"),
+           "PATH": tool_path(str(bindir), "bash") + os.pathsep + os.environ["PATH"]}
+    return work, env
+
+
+def test_build_runs_tor_browser_builds_real_target_and_collects_only_new_files(root, tmp_path):
+    work, env = _fake_tbb(tmp_path)
+    r = run(root / "veil-build" / "build.sh", env, "linux-x86_64")
+    assert r.returncode == 0, r.stderr
+    out = work / "out" / "release" / "linux-x86_64"
+    assert sorted(p.name for p in out.iterdir()) == ["pin.lock", "sha256sums.txt",
+                                                     "veil-torbrowser-release-linux-x86_64.tar.xz"]
+    assert "veil-torbrowser-release-linux-x86_64.tar.xz" in (out / "sha256sums.txt").read_text(encoding="utf-8")
+
+
+def test_build_refuses_a_target_tor_browser_build_does_not_have(root, tmp_path):
+    _, env = _fake_tbb(tmp_path)
+    r = run(root / "veil-build" / "build.sh", env, "linux-riscv64")
+    assert r.returncode == 1 and "no target 'torbrowser-release-linux-riscv64'" in r.stderr
+
+
+def test_build_fails_when_nothing_new_was_built(root, tmp_path):
+    _, env = _fake_tbb(tmp_path, produce=False)
+    r = run(root / "veil-build" / "build.sh", env, "linux-x86_64")
+    assert r.returncode == 1 and "produced no new files" in r.stderr
