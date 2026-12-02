@@ -124,7 +124,9 @@ def check_base_url(url: str) -> str:
 
 def complete_mar(manifest: dict) -> dict:
     mars = [a for a in manifest.get("artifacts", []) if a["name"].endswith(".mar")]
-    complete = [a for a in mars if "partial" not in a["name"]]
+    # tor-browser-build names incremental updates *.incremental.mar; Mozilla says "partial".
+    complete = [a for a in mars
+                if not a["name"].endswith(".incremental.mar") and "partial" not in a["name"].rsplit("/", 1)[-1]]
     if len(complete) != 1:
         raise UpdateXmlError(f"want exactly one complete .mar in the manifest, found {len(complete)}")
     return complete[0]

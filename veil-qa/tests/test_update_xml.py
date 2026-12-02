@@ -236,3 +236,14 @@ def test_committed_channels_name_a_mar_cert_per_channel(root):
     certs = {ch: c["mar_cert"] for ch, c in cfg["channels"].items()}
     assert set(certs) == set(rm.CHANNELS)
     assert len(set(certs.values())) == len(certs)
+
+
+def test_incremental_mars_are_not_the_complete_update(env, mar_keys):
+    tmp, _, art = env
+    (art / "veil-1.0.0-1.1.0-linux-x86_64.incremental.mar").write_bytes(b"inc")
+    (art / "sub").mkdir()
+    (art / "sub" / "veil-partial.mar").write_bytes(b"p")
+    root = ET.fromstring(build(env, signed(env)))
+    (update,) = root
+    (patch,) = update
+    assert patch.get("URL").endswith("/veil-1.1.0-linux-x86_64.mar")
