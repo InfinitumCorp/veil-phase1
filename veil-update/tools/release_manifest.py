@@ -11,8 +11,12 @@ Separate keys per channel mean an alpha key can never sign a release.
     release_manifest.py verify  MANIFEST.json --channels CHANNELS.json [--artifacts DIR] [--installed VERSION]
 
 verify fails on: bad signature, a key from another channel, an artifact whose
-hash or size differs, a missing artifact, or a version not newer than the
-installed one (downgrade or replay).
+hash or size differs, a missing artifact, an artifact name that leaves the
+artifacts folder, or a version not newer than the installed one (downgrade or
+replay).
+
+Artifacts are named by their path inside the folder build.sh writes (it keeps
+tor-browser-build's subfolders); create also checks build.sh's sha256sums.txt.
 """
 from __future__ import annotations
 
@@ -77,6 +81,56 @@ def read_pin(path: Path) -> dict:
     return {k: pin[k] for k in PIN_KEYS}
 
 
+# Written by veil-build/build.sh next to the artifacts; not artifacts themselves.
+BUILD_METADATA = ("sha256sums.txt", "pin.lock")
+
+
+def check_name(name) -> str:
+    """An artifact name is a relative POSIX path inside the artifacts folder."""
+    if not isinstance(name, str) or not name or name.startswith("/") or "\\" in name or ":" in name:
+        raise ManifestError(f"bad artifact name {name!r}")
+    if any(part in ("", ".", "..") for part in name.split("/")):
+        raise ManifestError(f"bad artifact name {name!r}")
+    return name
+
+
+def artifact_names(artifacts: Path) -> list[str]:
+    """Every file under artifacts, by relative POSIX path, as build.sh lays them out.
+
+    build.sh keeps tor-browser-build's subfolders (same-named files in two
+    folders must not overwrite each other), so the manifest records paths.
+    """
+    names = []
+    for p in sorted(artifacts.rglob("*")):
+        if p.is_symlink():
+            raise ManifestError(f"artifact is a symlink: {p.relative_to(artifacts).as_posix()}")
+        if p.is_file():
+            rel = p.relative_to(artifacts).as_posix()
+            if rel not in BUILD_METADATA:
+                names.append(check_name(rel))
+    return sorted(names)
+
+
+def check_sha256sums(artifacts: Path, entries: list[dict]) -> None:
+    """If build.sh's sha256sums.txt is there, it must list exactly these files and hashes."""
+    sums = artifacts / "sha256sums.txt"
+    if not sums.is_file():
+        return
+    listed = {}
+    for line in sums.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        digest, _, name = line.partition("  ")
+        listed[name.lstrip("*")] = digest
+    have = {e["name"]: e["sha256"] for e in entries}
+    if listed != have:
+        extra = sorted(set(listed) - set(have))
+        missing = sorted(set(have) - set(listed))
+        changed = sorted(n for n in set(listed) & set(have) if listed[n] != have[n])
+        raise ManifestError("sha256sums.txt does not match the artifacts: "
+                            f"not on disk {extra}, not listed {missing}, hash differs {changed}")
+
+
 def create(channel: str, version: str, target: str, artifacts: Path, pin: Path) -> dict:
     if channel not in CHANNELS:
         raise ManifestError(f"unknown channel '{channel}'")
@@ -85,18 +139,19 @@ def create(channel: str, version: str, target: str, artifacts: Path, pin: Path) 
         raise ManifestError("release channel versions cannot carry a pre-release suffix")
     if channel != "release" and parsed[3] == 2:
         raise ManifestError(f"{channel} versions need a -{channel}.N suffix")
-    files = sorted(p for p in artifacts.iterdir()
-                   if p.is_file() and p.name not in ("sha256sums.txt", "pin.lock"))
-    if not files:
+    names = artifact_names(artifacts)
+    if not names:
         raise ManifestError(f"no artifacts in {artifacts}")
+    entries = [{"name": n, "sha256": sha256_file(artifacts / n), "size": (artifacts / n).stat().st_size}
+               for n in names]
+    check_sha256sums(artifacts, entries)
     return {
         "schema": 1,
         "channel": channel,
         "version": version,
         "target": target,
         "upstream": read_pin(pin),
-        "artifacts": [{"name": p.name, "sha256": sha256_file(p), "size": p.stat().st_size}
-                      for p in files],
+        "artifacts": entries,
     }
 
 
@@ -157,7 +212,7 @@ def verify(manifest: dict, channels_path: Path, artifacts: Path | None = None,
 
     if artifacts is not None:
         for art in manifest.get("artifacts", []):
-            path = artifacts / art["name"]
+            path = artifacts / check_name(art.get("name"))
             if not path.is_file():
                 raise ManifestError(f"artifact missing: {art['name']}")
             if path.stat().st_size != art["size"]:

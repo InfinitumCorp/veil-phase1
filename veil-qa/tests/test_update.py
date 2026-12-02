@@ -11,6 +11,15 @@ import release_manifest as rm
 PIN = "\n".join(f"{k}=v-{k}" for k in rm.PIN_KEYS) + "\n"
 
 
+def write_sums(art):
+    """sha256sums.txt as veil-build/build.sh writes it: every file by relative path."""
+    import hashlib
+    files = sorted(p for p in art.rglob("*") if p.is_file() and p.name not in ("sha256sums.txt", "pin.lock"))
+    (art / "sha256sums.txt").write_text("".join(
+        f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(art).as_posix()}\n" for p in files),
+        encoding="utf-8", newline="\n")
+
+
 @pytest.fixture
 def env(tmp_path, root):
     keys = {}
@@ -25,7 +34,7 @@ def env(tmp_path, root):
     art.mkdir()
     (art / "veil-1.1.0-linux-x86_64.tar.xz").write_bytes(b"browser bytes" * 100)
     (art / "veil-1.1.0-linux-x86_64.mar").write_bytes(b"mar bytes" * 50)
-    (art / "sha256sums.txt").write_text("ignored", encoding="utf-8", newline="\n")
+    write_sums(art)
     (tmp_path / "pin.lock").write_text(PIN, encoding="utf-8", newline="\n")
     return tmp_path, keys, art
 
@@ -150,3 +159,40 @@ def test_cli_verify_checks_the_pin(env, tmp_path):
     bad = tmp / "bad.lock"
     bad.write_text(PIN.replace("v-tor_browser_version", "v-15.0"), encoding="utf-8", newline="\n")
     assert rm.main(base + ["--pin", str(bad)]) == 1
+
+
+def test_nested_artifacts_are_recorded_by_path(env):
+    tmp, keys, art = env
+    (art / "a").mkdir()
+    (art / "b").mkdir()
+    (art / "a" / "sha256sums-unsigned-build.txt").write_text("a", encoding="utf-8", newline="\n")
+    (art / "b" / "sha256sums-unsigned-build.txt").write_text("b", encoding="utf-8", newline="\n")
+    write_sums(art)
+    m = make(env)
+    names = [a["name"] for a in m["artifacts"]]
+    assert "a/sha256sums-unsigned-build.txt" in names and "b/sha256sums-unsigned-build.txt" in names
+    rm.verify(m, tmp / "channels.json", art)
+    (art / "b" / "sha256sums-unsigned-build.txt").write_text("B", encoding="utf-8", newline="\n")
+    with pytest.raises(rm.ManifestError, match="mismatch: b/"):
+        rm.verify(m, tmp / "channels.json", art)
+
+
+def test_sha256sums_must_match_the_files(env):
+    tmp, keys, art = env
+    (art / "late.txt").write_text("added after the build", encoding="utf-8", newline="\n")
+    with pytest.raises(rm.ManifestError, match="not listed .*late.txt"):
+        make(env)
+    write_sums(art)
+    (art / "late.txt").write_text("changed", encoding="utf-8", newline="\n")
+    with pytest.raises(rm.ManifestError, match="hash differs .*late.txt"):
+        make(env)
+
+
+@pytest.mark.parametrize("name", ["../escape", "/etc/passwd", "a/../../b", "a\\b", "C:x", "", "a//b", None])
+def test_artifact_names_cannot_leave_the_folder(env, name):
+    tmp, keys, art = env
+    m = rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
+    m["artifacts"][0]["name"] = name
+    m = rm.sign(m, keys["release"])
+    with pytest.raises(rm.ManifestError, match="bad artifact name"):
+        rm.verify(m, tmp / "channels.json", art)
