@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Infinitum Corporation <info@theinfinitumcorporation.com>
 Date: Fri, 6 Nov 2026 00:00:00 +0000
-Subject: [PATCH 8/9] Usage for Infinitum HRVST while signed in
+Subject: [PATCH 08/10] Usage for Infinitum HRVST while signed in
 
 Add VeilHRVST, which follows Infinitum HRVST's official collector: with
 the person's Cumulus://ID access token it creates the collection record

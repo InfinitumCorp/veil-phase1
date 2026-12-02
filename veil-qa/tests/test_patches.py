@@ -95,9 +95,9 @@ def test_pending_series_passes_lint_except_reviews(root):
 def test_pending_series_is_the_planned_order(root):
     names = [l for l in (root / "veil-browser/patches/pending/series").read_text(encoding="utf-8").splitlines()
              if l and not l.startswith("#")]
-    assert [n[:4] for n in names] == ["0001", "0002", "0003", "0004", "0006", "0007", "0008", "0009", "0010"]
+    assert [n[:4] for n in names] == ["0001", "0002", "0003", "0004", "0006", "0007", "0008", "0009", "0010", "0011"]
     tags = [veil_patches.parse_patch(root / "veil-browser/patches/pending" / n, pending=True).tag for n in names]
-    assert tags == ["branding", "chrome", "network", "network", "chrome", "network", "chrome", "chrome", "chrome"]
+    assert tags == ["branding", "chrome", "network", "network", "chrome", "network", "chrome", "chrome", "chrome", "chrome"]
     vpn = (root / "veil-browser/patches/pending" / next(n for n in names if n.startswith("0007-"))).read_text(encoding="utf-8")
     assert 'pref("veil.vpn.enabled", false);' in vpn
     assert "VeilVpn.init()" in vpn
@@ -172,8 +172,8 @@ def test_hrvst_is_only_in_0009(root):
         if patch.name.startswith("0009-"):
             assert "browser/components/veil/VeilHRVST.sys.mjs" in text
             assert "hrvst?.forget()" in text
-        elif patch.name.startswith("0010-"):
-            # 0010 only adds VeilSearch lines next to HRVST lines of VeilBrowser (context).
+        elif patch.name.startswith(("0010-", "0011-")):
+            # 0010 and 0011 only touch HRVST lines as context (VeilBrowser, moz.build).
             assert not [l for l in text.splitlines() if l.startswith("+") and "hrvst" in l.lower()]
         else:
             assert "hrvst" not in text.lower(), patch.name
@@ -190,7 +190,27 @@ def test_google_is_the_only_engine_and_only_in_0010(root):
             assert "+    lazy.VeilSearch.init();" in text
             touched = {l[6:] for l in text.splitlines() if l.startswith("+++ b/")}
             assert all(t.startswith("browser/components/veil/") for t in touched), touched
+        elif patch.name.startswith("0011-"):
+            # 0011 lists VeilSearch in moz.build (context) and adds no line that uses it.
+            assert not [l for l in text.splitlines() if l.startswith("+") and "VeilSearch" in l and "moz.build" not in l and '"VeilSearch.sys.mjs"' not in l]
         else:
             assert "VeilSearch" not in text, patch.name
         assert "duckduckgo" not in text.lower(), patch.name
         assert "google.onion" not in text.lower(), patch.name
+
+
+def test_chrome_addresses_are_only_in_0011(root):
+    """Patch 0011 installs VeilChromeAddress and its urlbar provider; no earlier
+    patch refers to them, and 0011 touches only VEIL's own component and the
+    provider list."""
+    pending = root / "veil-browser" / "patches" / "pending"
+    for patch in sorted(pending.glob("*.patch")):
+        text = patch.read_text(encoding="utf-8")
+        if patch.name.startswith("0011-"):
+            assert "+++ b/browser/components/veil/VeilChromeAddress.sys.mjs" in text
+            assert "+++ b/browser/components/veil/VeilChromeUrlbarProvider.sys.mjs" in text
+            touched = {l[6:] for l in text.splitlines() if l.startswith("+++ b/")}
+            assert all(t.startswith("browser/components/veil/") or t == "browser/components/urlbar/UrlbarProvidersManager.sys.mjs"
+                       for t in touched), touched
+        else:
+            assert "VeilChrome" not in text, patch.name

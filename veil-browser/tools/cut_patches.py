@@ -626,6 +626,41 @@ GOOGLE_SEARCH_URL and the start page form change.""",
              "A search engine that is not Google must not be reachable")
 
 
+def p0011_chrome_addresses(t: Tree) -> None:
+    modules = (P0002_MODULES + ["VeilAnonymityGuard.sys.mjs", "VeilAppCommands.sys.mjs",
+                                "VeilUrlbarProvider.sys.mjs"] + VPN_MODULES + GEO_MODULES
+               + ["VeilHRVST.sys.mjs", "VeilSearch.sys.mjs", "VeilChromeAddress.sys.mjs",
+                  "VeilChromeUrlbarProvider.sys.mjs"])
+    for name in ("VeilChromeAddress.sys.mjs", "VeilChromeUrlbarProvider.sys.mjs"):
+        t.write(f"{COMPONENT}/{name}", module_text(name))
+    write_component(t, modules, {**HOME_CONTENT, **ICONS, "geo/geo-lock.json": "content/geo/geo-lock.json"})
+    t.insert_after("browser/components/urlbar/UrlbarProvidersManager.sys.mjs", "var localProviderModules = [\n", """\
+  {
+    // VEIL: chrome://settings, chrome://history, ... open VEIL's own pages.
+    name: "VeilChromeUrlbarProvider",
+    module: "moz-src:///browser/components/veil/VeilChromeUrlbarProvider.sys.mjs",
+    supportedSAPs: ["urlbar"],
+  },
+""")
+    t.commit("chrome", "Chrome's internal addresses open VEIL's pages", """
+Typing chrome://settings, chrome://history, chrome://downloads,
+chrome://bookmarks, chrome://extensions, chrome://flags, chrome://version
+and the other well-known Chrome names opens the page that does the same
+job in VEIL (about:preferences, the Library, about:addons, about:config,
+about:support, ...). Only the names in VeilChromeAddress's allowlist are
+mapped; every other chrome:// address, including the browser's own
+resources, is left alone.
+
+Names VEIL deliberately lacks show a one-line reason and open nothing:
+passwords (a saved login would link visits that New Identity keeps
+apart), sync, profiles and the Chrome Web Store.
+
+While such an address is typed, VeilChromeUrlbarProvider has priority, so
+the text never reaches search suggestions, history matching or a search
+engine, and running it adds no history.""",
+             "Chrome users' addresses must work without leaking what they typed")
+
+
 SERIES = [
     ("0001", p0001_branding),
     ("0002", p0002_chrome),
@@ -638,6 +673,7 @@ SERIES = [
     ("0008", p0008_geodata),
     ("0009", p0009_hrvst),
     ("0010", p0010_google_only),
+    ("0011", p0011_chrome_addresses),
 ]
 
 

@@ -11,7 +11,7 @@ import import_upstream_subset as ius
 def test_reads_the_committed_series(root):
     commit, patches = fus.series_patches(root / "veil-browser/patches/pending")
     assert commit == "a78fdb0765d143721ca0a9587ae738c0f9694df2"
-    assert [p.name[:4] for p in patches] == ["0001", "0002", "0003", "0004", "0006", "0007", "0008", "0009", "0010"]
+    assert [p.name[:4] for p in patches] == ["0001", "0002", "0003", "0004", "0006", "0007", "0008", "0009", "0010", "0011"]
     files = fus.upstream_files(patches)
     paths = [f["path"] for f in files]
     assert "browser/components/BrowserGlue.sys.mjs" in paths

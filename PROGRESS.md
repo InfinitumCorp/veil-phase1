@@ -2,6 +2,27 @@
 
 Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and how it was checked.
 
+## 3 December 2026 (Europe/Moscow), later
+
+### Google-only search and Chrome addresses (patches 0010, 0011)
+
+| Check | Result on DESKTOP-TUMOL3M |
+| --- | --- |
+| `pytest veil-qa/tests` | 267 passed, 3 skipped (the three e2e tests, which pass separately) |
+| `node --test veil-qa/tests/js/` | 237 tests (7 new in `chrome-address.test.mjs`), all pass |
+| `test_bootstrap_e2e.py` (16.0.3 trees, `VEIL_REPLAY_0001`) | 3 passed: all 10 pending patches build, committed series matches a fresh cut |
+| Android gate | No Android target in this repo (no Gradle project): nothing to build. `veil-ads` is checked by `test_android_ads.py`. `adb` is on the PATH; no device was needed. |
+
+1. **Patch 0010 committed: Google is the only search engine** (`VeilSearch`). Tor mode uses
+   Google's clearnet search over Tor: no official Google onion search service exists (checked
+   2026-12-02), so no onion host is used or guessed.
+2. **Patch 0011: Chrome's internal addresses** (`VeilChromeAddress`, `VeilChromeUrlbarProvider`).
+   `chrome://settings`, `history`, `downloads`, `bookmarks`, `extensions`, `flags`, `version`,
+   `inspect` and the rest of an allowlist open the matching VEIL page; passwords, sync, profiles
+   and the Web Store show a reason and open nothing. Other `chrome://` addresses are untouched.
+3. **`veil-browser/CHROME-PARITY.md`**: staple-by-staple table of what the base already gives,
+   what 0011 adds, and what is deliberately not copied for anonymity.
+
 ## 3 December 2026 (Europe/Moscow)
 
 ### Android AdMob layer (TEST IDs)

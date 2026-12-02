@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Infinitum Corporation <info@theinfinitumcorporation.com>
 Date: Fri, 6 Nov 2026 00:00:00 +0000
-Subject: [PATCH 9/9] Google is the only search engine
+Subject: [PATCH 09/10] Google is the only search engine
 
 Add VeilSearch. VEIL has no search-engine picker: Google is made the
 default engine (and the default for private windows) and every other

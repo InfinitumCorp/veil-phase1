@@ -1,0 +1,310 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Infinitum Corporation <info@theinfinitumcorporation.com>
+Date: Fri, 6 Nov 2026 00:00:00 +0000
+Subject: [PATCH 10/10] Chrome's internal addresses open VEIL's pages
+
+Typing chrome://settings, chrome://history, chrome://downloads,
+chrome://bookmarks, chrome://extensions, chrome://flags, chrome://version
+and the other well-known Chrome names opens the page that does the same
+job in VEIL (about:preferences, the Library, about:addons, about:config,
+about:support, ...). Only the names in VeilChromeAddress's allowlist are
+mapped; every other chrome:// address, including the browser's own
+resources, is left alone.
+
+Names VEIL deliberately lacks show a one-line reason and open nothing:
+passwords (a saved login would link visits that New Identity keeps
+apart), sync, profiles and the Chrome Web Store.
+
+While such an address is typed, VeilChromeUrlbarProvider has priority, so
+the text never reaches search suggestions, history matching or a search
+engine, and running it adds no history.
+
+VEIL-Tag: chrome
+VEIL-Reason: Chrome users' addresses must work without leaking what they typed
+---
+ .../urlbar/UrlbarProvidersManager.sys.mjs     |   6 +
+ .../components/veil/VeilChromeAddress.sys.mjs | 141 ++++++++++++++++++
+ .../veil/VeilChromeUrlbarProvider.sys.mjs     |  95 ++++++++++++
+ browser/components/veil/moz.build             |   2 +
+ 4 files changed, 244 insertions(+)
+ create mode 100644 browser/components/veil/VeilChromeAddress.sys.mjs
+ create mode 100644 browser/components/veil/VeilChromeUrlbarProvider.sys.mjs
+
+diff --git a/browser/components/urlbar/UrlbarProvidersManager.sys.mjs b/browser/components/urlbar/UrlbarProvidersManager.sys.mjs
+index e3159adab576864558a946fb055b46ec129122d5..70c220b845b6545c070fadddbceb246e5a1e76ea 100644
+--- a/browser/components/urlbar/UrlbarProvidersManager.sys.mjs
++++ b/browser/components/urlbar/UrlbarProvidersManager.sys.mjs
+@@ -39,6 +39,12 @@ ChromeUtils.defineLazyGetter(lazy, "logger", () =>
+ // will track different queries internally by queryContext.
+ // When adding new providers please remember to update the list in metrics.yaml.
+ var localProviderModules = [
++  {
++    // VEIL: chrome://settings, chrome://history, ... open VEIL's own pages.
++    name: "VeilChromeUrlbarProvider",
++    module: "moz-src:///browser/components/veil/VeilChromeUrlbarProvider.sys.mjs",
++    supportedSAPs: ["urlbar"],
++  },
+   {
+     // VEIL: @scalvs / @cndctr commands open the app in the side panel.
+     name: "VeilUrlbarProvider",
+diff --git a/browser/components/veil/VeilChromeAddress.sys.mjs b/browser/components/veil/VeilChromeAddress.sys.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..148aaafcf032c13b4c11df5da2665e3d7b8189ec
+--- /dev/null
++++ b/browser/components/veil/VeilChromeAddress.sys.mjs
+@@ -0,0 +1,141 @@
++/* Chrome's internal addresses in VEIL's address bar (patch 0011).
++ *
++ * People coming from Chrome type chrome://settings, chrome://history and so
++ * on. In this browser chrome:// is the address of the browser's own files and
++ * those names do not exist, so the page would fail. This module maps the
++ * well-known Chrome names to the page that does the same job here.
++ *
++ * Rules:
++ *  - Only the exact names below are mapped (an allowlist). Every other
++ *    chrome:// address, including all of the browser's own resources
++ *    (chrome://browser/..., chrome://global/...), is left alone.
++ *  - Chrome pages with no honest counterpart are not faked. "passwords" is
++ *    mapped to nothing on purpose: VEIL does not save logins, because a
++ *    stored login would link browsing sessions that New Identity must keep
++ *    apart. Typing chrome://password-manager shows VEIL's explanation, not a
++ *    password list. Sync, profiles and the Web Store are the same case.
++ *  - Mapping is done in the browser. The typed text is never sent to the
++ *    search engine and is not added to history.
++ *
++ * Plain JavaScript, run by `node --test`. VeilChromeUrlbarProvider (glue)
++ * calls resolve() while typing and run() on Enter.
++ */
++
++/**
++ * Chrome name -> VEIL address. "library:<pane>" opens the Library window on
++ * that pane (Firefox has no history or bookmarks page). null means "explain,
++ * don't open".
++ */
++export const PAGES = Object.freeze({
++  settings: "about:preferences",
++  "settings/privacy": "about:preferences#privacy",
++  "settings/security": "about:preferences#privacy",
++  "settings/search": "about:preferences#search",
++  "settings/searchengines": "about:preferences#search",
++  "settings/content": "about:preferences#privacy",
++  "settings/cookies": "about:preferences#privacy",
++  "settings/clearbrowserdata": "about:preferences#privacy",
++  "settings/downloads": "about:preferences#general",
++  "settings/languages": "about:preferences#general",
++  "settings/appearance": "about:preferences#general",
++  "settings/onstartup": "about:preferences#home",
++  "settings/help": "about:preferences#general",
++  history: "library:History",
++  downloads: "about:downloads",
++  bookmarks: "library:UnsortedBookmarks",
++  extensions: "about:addons",
++  "extensions/shortcuts": "about:addons",
++  flags: "about:config",
++  version: "about:support",
++  "management": "about:policies",
++  inspect: "about:debugging",
++  newtab: "about:newtab",
++  "new-tab-page": "about:newtab",
++  "tab-search": "about:newtab",
++  "process-internals": "about:processes",
++  memory: "about:memory",
++  "memory-internals": "about:memory",
++  "net-export": "about:networking",
++  "net-internals": "about:networking",
++  "dns": "about:networking#dns",
++  "serviceworker-internals": "about:serviceworkers",
++  "sync-internals": null,
++  "password-manager": null,
++  passwords: null,
++  "settings/passwords": null,
++  "settings/syncSetup": null,
++  "settings/people": null,
++  "settings/manageprofile": null,
++  "profile-picker": null,
++  "webstore": null,
++});
++
++/** What each unmapped name says; kept short and true. */
++export const EXPLAIN = Object.freeze({
++  passwords: "VEIL does not save logins. A saved login would link visits that New Identity keeps apart.",
++  sync: "VEIL has no browser sync. Your account is Cumulus://ID; nothing about your browsing is synced.",
++  profiles: "VEIL has one profile. New Identity gives you a clean one at any time.",
++  webstore: "Extensions come from VEIL's own list (about:addons), not the Chrome Web Store.",
++});
++
++const GROUP = {
++  "sync-internals": "sync",
++  "settings/syncsetup": "sync",
++  "settings/people": "sync",
++  "settings/manageprofile": "profiles",
++  "profile-picker": "profiles",
++  webstore: "webstore",
++  "password-manager": "passwords",
++  passwords: "passwords",
++  "settings/passwords": "passwords",
++};
++
++const KEYS = new Map(Object.entries(PAGES).map(([k, v]) => [k.toLowerCase(), v]));
++
++/**
++ * Normalise what was typed to a Chrome page name, or null.
++ * Accepts chrome://name[/sub], chrome:name, case-insensitive, one optional
++ * trailing slash, and ignores a query or fragment. Anything else is null.
++ */
++export function chromeName(input) {
++  if (typeof input !== "string") return null;
++  const m = /^\s*chrome:(?:\/\/)?([A-Za-z0-9][A-Za-z0-9\-/]{0,60}?)\/?\s*(?:[?#][^\s]*)?\s*$/i.exec(input);
++  if (!m) return null;
++  return m[1].toLowerCase();
++}
++
++/**
++ * Resolve typed text. Returns
++ *   { name, url }              open `url` in the current tab
++ *   { name, url: null, library } open the Library window on that pane
++ *   { name, url: null, note }  explain `note`, open nothing
++ * or null when the text is not a mapped Chrome address.
++ */
++export function resolve(input) {
++  const name = chromeName(input);
++  if (!name || !KEYS.has(name)) return null;
++  const url = KEYS.get(name);
++  if (url?.startsWith("library:")) return { name, url: null, library: url.slice(8) };
++  if (url) return { name, url };
++  const group = GROUP[name];
++  return { name, url: null, note: EXPLAIN[group] };
++}
++
++/** The address-bar row for the text, or null. */
++export function suggestion(input) {
++  const r = resolve(input);
++  if (!r) return null;
++  const label = r.url ? `Open ${r.url}` : r.library ? `Open ${r.library === "History" ? "History" : "Bookmarks"}` : r.note;
++  return { ...r, label, recordInHistory: false, sendToSearchEngine: false };
++}
++
++/**
++ * Run it. `open(url)` opens a page in the current tab, `showLibrary(pane)`
++ * opens the Library. Returns the result or null.
++ */
++export function run(input, open, showLibrary) {
++  const r = resolve(input);
++  if (r?.url) open(r.url);
++  else if (r?.library) showLibrary?.(r.library);
++  return r;
++}
+diff --git a/browser/components/veil/VeilChromeUrlbarProvider.sys.mjs b/browser/components/veil/VeilChromeUrlbarProvider.sys.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..17e500c618b3883135f9ac33cf2e9ad49cd291d3
+--- /dev/null
++++ b/browser/components/veil/VeilChromeUrlbarProvider.sys.mjs
+@@ -0,0 +1,95 @@
++/* Chrome's internal addresses in Firefox's urlbar (patch 0011).
++ *
++ * chrome://settings, chrome://history, chrome://extensions and the other
++ * well-known Chrome names open the matching VEIL page (VeilChromeAddress has
++ * the list). Names VEIL deliberately lacks (passwords, sync, profiles, the Web
++ * Store) show a one-line reason and open nothing.
++ *
++ * Privacy: while such an address is typed this provider has the highest
++ * priority, so nothing typed reaches search suggestions, history matching or
++ * the search engine, and nothing is added to history.
++ *
++ * Same provider API as VeilUrlbarProvider (Firefox ESR 153).
++ */
++import {
++  UrlbarProvider,
++  UrlbarUtils,
++} from "moz-src:///browser/components/urlbar/UrlbarUtils.sys.mjs";
++import * as VeilChromeAddress from "moz-src:///browser/components/veil/VeilChromeAddress.sys.mjs";
++
++const lazy = {};
++ChromeUtils.defineESModuleGetters(lazy, {
++  UrlbarResult: "chrome://browser/content/urlbar/UrlbarResult.mjs",
++});
++
++const DYNAMIC_TYPE = "veilChromeAddress";
++const PRIORITY = 99; // just under the app commands (100), above everything else
++
++const VIEW_TEMPLATE = {
++  attributes: { selectable: true },
++  children: [
++    { name: "label", tag: "span", attributes: { class: "urlbarView-title" } },
++  ],
++};
++
++export class VeilChromeUrlbarProvider extends UrlbarProvider {
++  get name() {
++    return "VeilChromeAddress";
++  }
++
++  get type() {
++    return UrlbarUtils.PROVIDER_TYPE.HEURISTIC;
++  }
++
++  #suggestion(queryContext) {
++    if (queryContext.sapName && queryContext.sapName != "urlbar") {
++      return null;
++    }
++    return VeilChromeAddress.suggestion(queryContext.searchString);
++  }
++
++  async isActive(queryContext) {
++    return !!this.#suggestion(queryContext);
++  }
++
++  getPriority(queryContext) {
++    return this.#suggestion(queryContext) ? PRIORITY : 0;
++  }
++
++  async startQuery(queryContext, addCallback) {
++    const s = this.#suggestion(queryContext);
++    if (!s) {
++      return;
++    }
++    addCallback(this, new lazy.UrlbarResult({
++      type: UrlbarUtils.RESULT_TYPE.DYNAMIC,
++      source: UrlbarUtils.RESULT_SOURCE.OTHER_LOCAL,
++      heuristic: true,
++      suggestedIndex: 0,
++      payload: { dynamicType: DYNAMIC_TYPE, label: s.label, input: queryContext.searchString },
++    }));
++  }
++
++  getViewTemplate(_result) {
++    return VIEW_TEMPLATE;
++  }
++
++  getViewUpdate(result) {
++    return { label: { textContent: result.payload.label } };
++  }
++
++  onEngagement(queryContext, controller, details) {
++    const { result } = details;
++    if (result?.providerName != this.name) {
++      return;
++    }
++    const win = controller.browserWindow;
++    VeilChromeAddress.run(
++      result.payload.input,
++      url => { win.gBrowser.selectedBrowser.loadURI(Services.io.newURI(url), { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() }); },
++      pane => win.PlacesCommandHook.showPlacesOrganizer(pane)
++    );
++    controller.view.close();
++    controller.input.handleRevert();
++  }
++}
+diff --git a/browser/components/veil/moz.build b/browser/components/veil/moz.build
+index 7e16f9f5658223460afef62535da1539bc5370dc..b1cf11a92603a3f0c95326128875f9bdb1f9cefa 100644
+--- a/browser/components/veil/moz.build
++++ b/browser/components/veil/moz.build
+@@ -14,6 +14,8 @@ MOZ_SRC_FILES += [
+     "VeilAppCommands.sys.mjs",
+     "VeilAppPanel.sys.mjs",
+     "VeilBrowser.sys.mjs",
++    "VeilChromeAddress.sys.mjs",
++    "VeilChromeUrlbarProvider.sys.mjs",
+     "VeilCumulusID.sys.mjs",
+     "VeilGeoBlock.sys.mjs",
+     "VeilGeoData.sys.mjs",

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Infinitum Corporation <info@theinfinitumcorporation.com>
 Date: Fri, 6 Nov 2026 00:00:00 +0000
-Subject: [PATCH 6/9] Optional VEIL VPN in front of Tor, off by default
+Subject: [PATCH 06/10] Optional VEIL VPN in front of Tor, off by default
 
 Add VeilVpn and keep it idle unless veil.vpn.enabled is exactly true.
 When that preference is on, Tor's upstream proxy becomes a loopback
