@@ -57,3 +57,66 @@ test("only a strict true counts as signed in, and long names are cut", () => {
   assert.equal(VeilSignIn.account().name.length, 64);
   VeilSignIn.onNewIdentity();
 });
+
+// A stand-in for VeilCumulusID with a clock the test controls.
+function fakeCid(clock, expiresAt) {
+  return {
+    enabled: true,
+    now: () => clock.t,
+    session: null,
+    async handleRedirect() {
+      this.session = { expiresAt };
+      return { signedIn: true, name: "Ada" };
+    },
+    signedIn() { return this.session !== null && this.session.expiresAt > clock.t; },
+    forget() { this.session = null; },
+  };
+}
+
+test("the start page stops saying Signed in when the ID token expires", async () => {
+  const clock = { t: 1000 };
+  const cid = fakeCid(clock, 61_000);
+  const timers = [];
+  const seen = [];
+  const off = VeilSignIn.subscribe(a => seen.push(a.signedIn));
+  await VeilSignIn.finish({ cumulusId: cid, address: "x", setTimer: (fn, ms) => timers.push([fn, ms]) });
+  assert.deepEqual(VeilSignIn.account(), { signedIn: true, name: "Ada" });
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0][1], 61_000);          // 60 s left, plus a second of slack
+  clock.t = 62_000;
+  timers[0][0]();
+  assert.deepEqual(VeilSignIn.account(), { signedIn: false, name: "" });
+  assert.deepEqual(seen, [true, false]);
+  off();
+});
+
+test("an expired session reads as signed out even without the timer", async () => {
+  const clock = { t: 0 };
+  const cid = fakeCid(clock, 10_000);
+  await VeilSignIn.finish({ cumulusId: cid, address: "x", setTimer: null });
+  assert.equal(VeilSignIn.account().signedIn, true);
+  clock.t = 10_001;
+  assert.equal(VeilSignIn.account().signedIn, false);
+});
+
+test("New Identity cancels the expiry timer's effect", async () => {
+  const clock = { t: 0 };
+  const cid = fakeCid(clock, 10_000);
+  const timers = [];
+  await VeilSignIn.finish({ cumulusId: cid, address: "x", setTimer: (fn, ms) => timers.push(fn) });
+  VeilSignIn.onNewIdentity(cid);
+  assert.equal(cid.session, null);
+  assert.equal(VeilSignIn.account().signedIn, false);
+});
+
+test("a timer from an earlier sign-in does not sign out a newer one", async () => {
+  const clock = { t: 0 };
+  const timers = [];
+  const setTimer = fn => timers.push(fn);
+  await VeilSignIn.finish({ cumulusId: fakeCid(clock, 10_000), address: "x", setTimer });
+  await VeilSignIn.finish({ cumulusId: fakeCid(clock, 99_000), address: "x", setTimer });
+  clock.t = 20_000;
+  timers[0]();
+  assert.equal(VeilSignIn.account().signedIn, true);
+  VeilSignIn.onNewIdentity();
+});

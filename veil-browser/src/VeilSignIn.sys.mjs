@@ -25,7 +25,7 @@
  *   case "VEIL:GetAccount": reply("VEIL:Account", VeilSignIn.account()); break;
  * and in a navigation listener on every tab:
  *   if (cumulusId.isRedirect(url)) { cancel(); closeTab();
- *     await VeilSignIn.finish({ cumulusId, address: url }); }
+ *     await VeilSignIn.finish({ cumulusId, address: url, setTimer: setTimeout }); }
  */
 
 export class SignInError extends Error {}
@@ -50,6 +50,16 @@ export function signInUrl(registry) {
 /** Account state shown on the start page. */
 const state = { signedIn: false, name: "" };
 const listeners = new Set();
+// The Cumulus://ID session behind "Signed in", so the start page stops
+// saying "Signed in" once its ID token expires; and the expiry timer.
+let session = null;
+// A timer that fires after sign-out or a newer sign-in finds its token stale
+// and does nothing, so no clearTimeout is needed.
+let expiryToken = null;
+
+function clearExpiry() {
+  expiryToken = null;
+}
 
 export const VeilSignIn = {
   /**
@@ -64,10 +74,12 @@ export const VeilSignIn = {
   },
 
   /** The Cumulus://ID redirect arrived: finish sign-in and update the page. */
-  async finish({ cumulusId, address }) {
+  async finish({ cumulusId, address, setTimer = null }) {
     try {
       const account = await cumulusId.handleRedirect(address);
       this.setAccount(account);
+      session = cumulusId;
+      this.scheduleExpiry(setTimer);
       return account;
     } catch (err) {
       this.setAccount({ signedIn: false });
@@ -77,12 +89,35 @@ export const VeilSignIn = {
 
   /** Current account state, as sent to the start page. */
   account() {
+    if (state.signedIn && session && !session.signedIn()) {
+      this.setAccount({ signedIn: false });   // the ID token expired
+    }
     return { signedIn: state.signedIn, name: state.signedIn ? state.name : "" };
+  },
+
+  /** Flip the start page to "Sign In" when the session's ID token expires. */
+  scheduleExpiry(setTimer) {
+    clearExpiry();
+    const expiresAt = session && session.session && session.session.expiresAt;
+    if (typeof setTimer !== "function" || typeof expiresAt !== "number") return;
+    // Timers cap at 2^31-1 ms (about 24.8 days); a later expiry is caught by account().
+    const delay = Math.min(Math.max(0, expiresAt - session.now()) + 1000, 2 ** 31 - 1);
+    const token = {};
+    expiryToken = token;
+    setTimer(() => {
+      if (expiryToken !== token) return;
+      expiryToken = null;
+      this.account();
+    }, delay);
   },
 
   /** Called when Cumulus://ID sign-in finishes or the user signs out. */
   setAccount({ signedIn, name = "" }) {
     state.signedIn = signedIn === true;
+    if (!state.signedIn) {
+      session = null;
+      clearExpiry();
+    }
     state.name = state.signedIn && typeof name === "string" ? name.slice(0, 64) : "";
     for (const fn of listeners) fn(this.account());
   },

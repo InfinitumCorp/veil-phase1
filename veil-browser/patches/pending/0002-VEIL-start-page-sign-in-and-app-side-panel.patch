@@ -43,10 +43,10 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  .../veil/AboutVeilHomeChild.sys.mjs           |   9 +
  .../veil/AboutVeilHomeParent.sys.mjs          |  85 +++++
  browser/components/veil/VeilAppPanel.sys.mjs  | 120 +++++++
- browser/components/veil/VeilBrowser.sys.mjs   | 118 +++++++
+ browser/components/veil/VeilBrowser.sys.mjs   | 119 +++++++
  browser/components/veil/VeilCumulusID.sys.mjs | 224 +++++++++++++
  browser/components/veil/VeilSidePanel.sys.mjs |  64 ++++
- browser/components/veil/VeilSignIn.sys.mjs    | 101 ++++++
+ browser/components/veil/VeilSignIn.sys.mjs    | 136 ++++++++
  .../veil/content/generated/.gitignore         |   3 +
  .../components/veil/content/home/home.html    |  60 ++++
  browser/components/veil/content/home/home.js  | 178 ++++++++++
@@ -60,7 +60,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/jar.mn                |  16 +
  browser/components/veil/moz.build             |  18 +
  .../modules/RemotePageAccessManager.sys.mjs   |  16 +
- 35 files changed, 1708 insertions(+), 7 deletions(-)
+ 35 files changed, 1744 insertions(+), 7 deletions(-)
  create mode 100644 browser/components/veil/AboutVeilHomeChild.sys.mjs
  create mode 100644 browser/components/veil/AboutVeilHomeParent.sys.mjs
  create mode 100644 browser/components/veil/VeilAppPanel.sys.mjs
@@ -560,10 +560,10 @@ index 0000000000000000000000000000000000000000..fb86d57bfdbfc45199d01e80f0a7e3c9
 +}
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..fb9e19b308cc2415b81a6809358af808da10a28d
+index 0000000000000000000000000000000000000000..09e0f054ed4b0ea71598b888e8b36d8b9bd5a259
 --- /dev/null
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,119 @@
 +/* VEIL browser hub: wires VEIL's modules into Tor Browser (patches 0002-0006).
 + *
 + * Called from Tor Browser (patch 0002):
@@ -587,6 +587,7 @@ index 0000000000000000000000000000000000000000..fb9e19b308cc2415b81a6809358af808
 +  CumulusID: "moz-src:///browser/components/veil/VeilCumulusID.sys.mjs",
 +  VeilSignIn: "moz-src:///browser/components/veil/VeilSignIn.sys.mjs",
 +  createSidePanel: "moz-src:///browser/components/veil/VeilSidePanel.sys.mjs",
++  setTimeout: "resource://gre/modules/Timer.sys.mjs",
 +});
 +
 +// Verified and written into the tree at build time by registry_tool.py build.
@@ -618,7 +619,7 @@ index 0000000000000000000000000000000000000000..fb9e19b308cc2415b81a6809358af808
 +    const win = browser?.ownerGlobal;
 +    const tab = win?.gBrowser?.getTabForBrowser(browser);
 +    if (tab) win.gBrowser.removeTab(tab);
-+    lazy.VeilSignIn.finish({ cumulusId, address: url }).catch(err => {
++    lazy.VeilSignIn.finish({ cumulusId, address: url, setTimer: lazy.setTimeout }).catch(err => {
 +      Services.obs.notifyObservers(null, "veil-sign-in-failed", err.message);
 +    });
 +  },
@@ -984,10 +985,10 @@ index 0000000000000000000000000000000000000000..6db8aa067141ca9a28387050a1d8eb1e
 +}
 diff --git a/browser/components/veil/VeilSignIn.sys.mjs b/browser/components/veil/VeilSignIn.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ce9b0531a15aa67a21689dff456c4b3f48314f82
+index 0000000000000000000000000000000000000000..0c19f828a911168819a33912ab6f316baa5bdc67
 --- /dev/null
 +++ b/browser/components/veil/VeilSignIn.sys.mjs
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,136 @@
 +/* VEIL Sign In: the browser side of the "Sign In" link on the start page.
 + *
 + * VEIL stays anonymous at the network level whether or not the user signs
@@ -1015,7 +1016,7 @@ index 0000000000000000000000000000000000000000..ce9b0531a15aa67a21689dff456c4b3f
 + *   case "VEIL:GetAccount": reply("VEIL:Account", VeilSignIn.account()); break;
 + * and in a navigation listener on every tab:
 + *   if (cumulusId.isRedirect(url)) { cancel(); closeTab();
-+ *     await VeilSignIn.finish({ cumulusId, address: url }); }
++ *     await VeilSignIn.finish({ cumulusId, address: url, setTimer: setTimeout }); }
 + */
 +
 +export class SignInError extends Error {}
@@ -1040,6 +1041,16 @@ index 0000000000000000000000000000000000000000..ce9b0531a15aa67a21689dff456c4b3f
 +/** Account state shown on the start page. */
 +const state = { signedIn: false, name: "" };
 +const listeners = new Set();
++// The Cumulus://ID session behind "Signed in", so the start page stops
++// saying "Signed in" once its ID token expires; and the expiry timer.
++let session = null;
++// A timer that fires after sign-out or a newer sign-in finds its token stale
++// and does nothing, so no clearTimeout is needed.
++let expiryToken = null;
++
++function clearExpiry() {
++  expiryToken = null;
++}
 +
 +export const VeilSignIn = {
 +  /**
@@ -1054,10 +1065,12 @@ index 0000000000000000000000000000000000000000..ce9b0531a15aa67a21689dff456c4b3f
 +  },
 +
 +  /** The Cumulus://ID redirect arrived: finish sign-in and update the page. */
-+  async finish({ cumulusId, address }) {
++  async finish({ cumulusId, address, setTimer = null }) {
 +    try {
 +      const account = await cumulusId.handleRedirect(address);
 +      this.setAccount(account);
++      session = cumulusId;
++      this.scheduleExpiry(setTimer);
 +      return account;
 +    } catch (err) {
 +      this.setAccount({ signedIn: false });
@@ -1067,12 +1080,35 @@ index 0000000000000000000000000000000000000000..ce9b0531a15aa67a21689dff456c4b3f
 +
 +  /** Current account state, as sent to the start page. */
 +  account() {
++    if (state.signedIn && session && !session.signedIn()) {
++      this.setAccount({ signedIn: false });   // the ID token expired
++    }
 +    return { signedIn: state.signedIn, name: state.signedIn ? state.name : "" };
++  },
++
++  /** Flip the start page to "Sign In" when the session's ID token expires. */
++  scheduleExpiry(setTimer) {
++    clearExpiry();
++    const expiresAt = session && session.session && session.session.expiresAt;
++    if (typeof setTimer !== "function" || typeof expiresAt !== "number") return;
++    // Timers cap at 2^31-1 ms (about 24.8 days); a later expiry is caught by account().
++    const delay = Math.min(Math.max(0, expiresAt - session.now()) + 1000, 2 ** 31 - 1);
++    const token = {};
++    expiryToken = token;
++    setTimer(() => {
++      if (expiryToken !== token) return;
++      expiryToken = null;
++      this.account();
++    }, delay);
 +  },
 +
 +  /** Called when Cumulus://ID sign-in finishes or the user signs out. */
 +  setAccount({ signedIn, name = "" }) {
 +    state.signedIn = signedIn === true;
++    if (!state.signedIn) {
++      session = null;
++      clearExpiry();
++    }
 +    state.name = state.signedIn && typeof name === "string" ? name.slice(0, 64) : "";
 +    for (const fn of listeners) fn(this.account());
 +  },

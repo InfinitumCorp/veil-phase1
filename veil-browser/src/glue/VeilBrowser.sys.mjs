@@ -26,6 +26,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
   CumulusID: "moz-src:///browser/components/veil/VeilCumulusID.sys.mjs",
   VeilSignIn: "moz-src:///browser/components/veil/VeilSignIn.sys.mjs",
   createSidePanel: "moz-src:///browser/components/veil/VeilSidePanel.sys.mjs",
+  setTimeout: "resource://gre/modules/Timer.sys.mjs",
 });
 
 // Verified and written into the tree at build time by registry_tool.py build.
@@ -57,7 +58,7 @@ const redirectObserver = {
     const win = browser?.ownerGlobal;
     const tab = win?.gBrowser?.getTabForBrowser(browser);
     if (tab) win.gBrowser.removeTab(tab);
-    lazy.VeilSignIn.finish({ cumulusId, address: url }).catch(err => {
+    lazy.VeilSignIn.finish({ cumulusId, address: url, setTimer: lazy.setTimeout }).catch(err => {
       Services.obs.notifyObservers(null, "veil-sign-in-failed", err.message);
     });
   },

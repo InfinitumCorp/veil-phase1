@@ -27,6 +27,7 @@ export function localFile(url) {
   const fixed = {
     "moz-src:///browser/components/urlbar/UrlbarUtils.sys.mjs": "UrlbarUtils.mjs",
     "resource://gre/actors/RemotePageChild.sys.mjs": "RemotePageChild.mjs",
+    "resource://gre/modules/Timer.sys.mjs": "Timer.mjs",
   }[url];
   return fixed ? path.join(STUBS, fixed) : null;
 }
