@@ -2,6 +2,18 @@
 
 Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and how it was checked.
 
+## 3 December 2026 (Europe/Moscow), QA test repairs after the androidTest commit
+
+| Check | Result on DESKTOP-TUMOL3M |
+| --- | --- |
+| `apps/android: ./gradlew assembleDebug testDebugUnitTest lintDebug` | BUILD SUCCESSFUL |
+| `node --test veil-qa/tests/js/` | 237 passed, 1 skipped |
+| `pytest veil-qa/tests` | all passed (3 skipped) |
+| Device (`adb devices`) | TECNO KM4 attached; libraries only, still no APK to launch |
+
+`test_android_ads.py`: the plain-`javac` policy test no longer compiles `androidTest` sources (they need the Android SDK),
+and the "no keystore/APK" scan ignores gitignored `build/` outputs (the androidTest APK Gradle builds is not committed).
+
 ## 3 December 2026 (Europe/Moscow), Android libraries tested on the connected device
 
 | Check | Result on DESKTOP-TUMOL3M |
