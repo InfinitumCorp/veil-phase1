@@ -494,6 +494,8 @@ function xpcomConnection(transport) {
   let buf = new Uint8Array(0);
   let eof = false;
   const waiters = [];
+  let markClosed;
+  const closed = new Promise(resolve => { markClosed = resolve; });
   const pump = {
     onInputStreamReady(stream) {
       try {
@@ -511,11 +513,41 @@ function xpcomConnection(transport) {
           return;
         }
         eof = true;
+        markClosed();
         wake();
       }
     },
   };
   input.asyncWait(pump, 0, 0, Services.tm.currentThread);
+  // Writes are queued so they reach the socket in order, and each one waits
+  // for the socket when it is full. The streams are non-blocking: a full
+  // send buffer (or a TLS handshake still in progress) answers WOULD_BLOCK
+  // or takes only part of the bytes, which is not an error.
+  let writing = Promise.resolve();
+  const writeAll = bytes => new Promise((resolve, reject) => {
+    let data = binaryString(bytes);
+    const step = () => {
+      try {
+        while (data.length) {
+          const n = output.write(data, data.length);
+          if (n <= 0) break;
+          data = data.slice(n);
+        }
+        if (!data.length) {
+          resolve();
+          return;
+        }
+        output.asyncWait({ onOutputStreamReady: step }, 0, 0, Services.tm.currentThread);
+      } catch (err) {
+        if (err?.result === Cr.NS_BASE_STREAM_WOULD_BLOCK) {
+          output.asyncWait({ onOutputStreamReady: step }, 0, 0, Services.tm.currentThread);
+          return;
+        }
+        reject(new VpnError("tunnel-down"));
+      }
+    };
+    step();
+  });
   function wake() {
     while (waiters.length && (buf.length || eof)) waiters.shift()();
   }
@@ -538,15 +570,25 @@ function xpcomConnection(transport) {
       });
     },
     write(bytes) {
-      const raw = Cc["@mozilla.org/binaryoutputstream;1"].createInstance(Ci.nsIBinaryOutputStream);
-      raw.setOutputStream(output);
-      raw.writeByteArray([...bytes], bytes.length);
-      return Promise.resolve();
+      const done = writing.then(() => writeAll(bytes));
+      writing = done.catch(() => { /* reported to this write's caller */ });
+      return done;
     },
+    /** Settles when the socket reports end of stream or an error. */
+    closed,
     close() {
       try { transport.close(Cr.NS_OK); } catch { /* already closed */ }
     },
   };
+}
+
+/** Bytes as the one-byte-per-char string nsIOutputStream.write takes. */
+export function binaryString(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x2000) {
+    s += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + 0x2000, bytes.length)));
+  }
+  return s;
 }
 
 async function firefoxConnect({ host, port, tls, servername }) {
@@ -562,6 +604,9 @@ async function firefoxConnect({ host, port, tls, servername }) {
   }
   try {
     const transport = sts.createTransport(tls ? ["ssl"] : [], tls ? servername : host, port, null, null);
+    // Reading starts before the dial settles, so a refused or reset
+    // connection ends it at once instead of after the 15-second timer.
+    const conn = xpcomConnection(transport);
     // The timer is held until the dial settles: an nsITimer nothing refers
     // to can be collected before it fires, which would let a dead node hang
     // the dial forever instead of reporting tunnel-down.
@@ -577,11 +622,15 @@ async function firefoxConnect({ host, port, tls, servername }) {
           try { transport.close(globalThis.Cr.NS_ERROR_NET_TIMEOUT); } catch { /* already closed */ }
           reject(new VpnError("tunnel-down"));
         }, 15000, Ci.nsITimer.TYPE_ONE_SHOT);
+        conn.closed.then(() => {
+          try { transport.close(globalThis.Cr.NS_ERROR_CONNECTION_REFUSED); } catch { /* already closed */ }
+          reject(new VpnError("tunnel-down"));
+        });
       });
     } finally {
       timer.cancel();
     }
-    return xpcomConnection(transport);
+    return conn;
   } finally {
     if (pinned) {
       try {

@@ -766,3 +766,175 @@ test("a node that answers cancels the dial timer", async () => {
     restore();
   }
 });
+
+// ------------------------------------------------- relay edge cases (in memory)
+
+function memConn(chunks, { hang = false } = {}) {
+  const queue = [...chunks];
+  const writes = [];
+  let closed = false;
+  const waiters = [];
+  const wake = () => { while (waiters.length) waiters.shift()(); };
+  return {
+    writes,
+    get closed() { return closed; },
+    async readSome() {
+      if (queue.length) return queue.shift();
+      if (closed || !hang) return null;
+      await new Promise(resolve => { waiters.push(resolve); });
+      return queue.length ? queue.shift() : null;
+    },
+    async write(bytes) { writes.push(bytes); },
+    close() {
+      closed = true;
+      wake();
+    },
+  };
+}
+
+async function bridgeWith(node, upstream) {
+  let onConnection;
+  await startBridge({
+    node,
+    listen: async spec => { onConnection = spec.onConnection; return { port: 1234, close() {} }; },
+    connect: async () => upstream,
+  });
+  return conn => onConnection(conn);
+}
+
+const socksConnect = name => {
+  const host = text.encode(name);
+  return Uint8Array.of(5, 1, 0, 5, 1, 0, 3, host.length, ...host, 1, 187);
+};
+
+const settle = () => new Promise(resolve => setTimeout(resolve, 50));
+
+test("a Tor burst larger than one Shadowsocks 2022 chunk is split, not dropped", async () => {
+  const key = crypto.getRandomValues(new Uint8Array(32));
+  const upstream = memConn([], { hang: true });
+  const accept = await bridgeWith({ transport: "shadowsocks-2022", host: "192.0.2.9", port: 16080, key }, upstream);
+  const burst = new Uint8Array(70000);
+  for (let i = 0; i < burst.length; i++) burst[i] = i % 251;
+  const client = memConn([socksConnect("guard.example"), burst], { hang: true });
+  accept(client);
+  await settle();
+  assert.equal(upstream.closed, false, "the connection stays up");
+  const wire = memConn([tunnel.concat(...upstream.writes)]);
+  const reader = buffered(wire);
+  const request = await readClientHandshake(reader, key);
+  assert.equal(request.host, "guard.example");
+  const got = [request.early];
+  while (got.reduce((n, c) => n + c.length, 0) < burst.length) got.push(await readChunk(reader, request.session));
+  assert.deepEqual(tunnel.concat(...got), burst);
+  assert.ok(got.slice(1).every(c => c.length <= tunnel.MAX_CHUNK));
+  client.close();
+  upstream.close();
+});
+
+test("when the node hangs up, Tor's side of the relay is closed too", async () => {
+  const upstream = memConn([text.encode("HTTP/1.1 200 OK\r\n\r\nbye")]);
+  const accept = await bridgeWith({ transport: "http-connect", host: "192.0.2.9", port: 443, username: "u", password: "p" }, upstream);
+  const client = memConn([socksConnect("guard.example")], { hang: true });
+  accept(client);
+  await settle();
+  assert.equal(client.closed, true, "Tor sees the channel end");
+  assert.equal(upstream.closed, true);
+});
+
+test("when Tor hangs up, the node connection is closed too", async () => {
+  const upstream = memConn([text.encode("HTTP/1.1 200 OK\r\n\r\n")], { hang: true });
+  const accept = await bridgeWith({ transport: "http-connect", host: "192.0.2.9", port: 443, username: "u", password: "p" }, upstream);
+  const client = memConn([socksConnect("guard.example")]);
+  accept(client);
+  await settle();
+  assert.equal(upstream.closed, true);
+  assert.equal(client.closed, true);
+});
+
+test("a CONNECT reply whose header ends exactly at the size limit is accepted, one byte more is not", async () => {
+  const reply = size => {
+    const head = "HTTP/1.1 200 OK\r\nX: ";
+    return text.encode(head + "a".repeat(size - head.length - 4) + "\r\n\r\n");
+  };
+  assert.equal(reply(tunnel.MAX_CONNECT_REPLY).length, tunnel.MAX_CONNECT_REPLY);
+  await tunnel.readHttpConnect(buffered(memConn([reply(tunnel.MAX_CONNECT_REPLY)])));
+  await assert.rejects(tunnel.readHttpConnect(buffered(memConn([reply(tunnel.MAX_CONNECT_REPLY + 1)]))),
+    err => err.code === "proxy-rejected");
+});
+
+// ------------------------------------------------- Firefox socket writes
+
+function fakeSocket({ refuse = false, accept = [] } = {}) {
+  const WOULD_BLOCK = 0x80470007;
+  const written = [];
+  const plan = [...accept];               // per write call: a byte count, or "block"
+  const closes = [];
+  const input = {
+    QueryInterface() { return this; },
+    asyncWait(cb) { if (refuse) queueMicrotask(() => cb.onInputStreamReady(this)); },
+    available() { throw Object.assign(new Error("refused"), { result: 0x804b000d }); },
+  };
+  const output = {
+    QueryInterface() { return this; },
+    write(data, count) {
+      const step = plan.length ? plan.shift() : count;
+      if (step === "block") throw Object.assign(new Error("would block"), { result: WOULD_BLOCK });
+      const n = Math.min(step, count);
+      written.push(data.slice(0, n));
+      return n;
+    },
+    asyncWait(cb) { queueMicrotask(() => cb.onOutputStreamReady(this)); },
+  };
+  const transport = {
+    setEventSink(sink) { if (!refuse) queueMicrotask(() => sink.onTransportStatus(this, 0x804b0004)); },
+    close(code) { closes.push(code); },
+    openInputStream: () => input,
+    openOutputStream: () => output,
+  };
+  const timers = [];
+  const Cc = new Proxy({}, { get: (_, id) => ({
+    getService: () => ({ createTransport: () => transport, addIPOverride() {}, clearHostOverride() {} }),
+    createInstance: () => id === "@mozilla.org/timer;1"
+      ? (timers.push({ initWithCallback() {}, cancel() { this.cancelled = true; } }), timers.at(-1))
+      : { setInputStream() {}, readByteArray: () => [] },
+  }) });
+  const Ci = new Proxy({ nsISocketTransport: { STATUS_CONNECTED_TO: 0x804b0004 }, nsITimer: { TYPE_ONE_SHOT: 0 } },
+    { get: (target, k) => target[k] ?? {} });
+  const saved = { Cc: globalThis.Cc, Ci: globalThis.Ci, Cr: globalThis.Cr, Services: globalThis.Services };
+  Object.assign(globalThis, { Cc, Ci, Services: { tm: { currentThread: {} } },
+    Cr: { NS_OK: 0, NS_BASE_STREAM_WOULD_BLOCK: WOULD_BLOCK, NS_ERROR_NET_TIMEOUT: 0x804b000e, NS_ERROR_CONNECTION_REFUSED: 0x804b000d } });
+  return { written, closes, timers, restore: () => Object.assign(globalThis, saved) };
+}
+
+test("a full socket delays a write instead of losing bytes, and writes keep their order", async () => {
+  const sock = fakeSocket({ accept: ["block", 3, 0, "block", 100] });
+  try {
+    const conn = await vpn._firefoxConnectForTest({ host: "192.0.2.7", port: 16080, tls: false });
+    const first = Uint8Array.from({ length: 10 }, (_, i) => i);
+    const second = Uint8Array.of(200, 201, 255, 0);
+    await Promise.all([conn.write(first), conn.write(second)]);
+    const all = sock.written.join("");
+    assert.deepEqual(Array.from(all, c => c.charCodeAt(0)), [...first, ...second]);
+  } finally {
+    sock.restore();
+  }
+});
+
+test("a refused node ends the dial at once, not after the 15-second timer", async () => {
+  const sock = fakeSocket({ refuse: true });
+  try {
+    await assert.rejects(vpn._firefoxConnectForTest({ host: "192.0.2.7", port: 16080, tls: false }),
+      err => err.code === "tunnel-down");
+    assert.equal(sock.timers[0].cancelled, true);
+    assert.ok(sock.closes.length >= 1, "the socket is closed");
+  } finally {
+    sock.restore();
+  }
+});
+
+test("binaryString keeps every byte value, also past the argument-count limit", () => {
+  const bytes = Uint8Array.from({ length: 200000 }, (_, i) => i & 255);
+  const s = vpn.binaryString(bytes);
+  assert.equal(s.length, bytes.length);
+  assert.ok(Array.from(s.slice(0, 512), c => c.charCodeAt(0)).every((v, i) => v === (i & 255)));
+});

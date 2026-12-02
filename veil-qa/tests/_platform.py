@@ -12,13 +12,52 @@ from pathlib import PureWindowsPath
 
 WINDOWS = sys.platform == "win32"
 
-# The bash on PATH, not the System32 WSL launcher.
-BASH = (shutil.which("bash") or "bash") if WINDOWS else "bash"
+# shutil.which("bash") finds WSL's System32/WindowsApps shim first. Prefer
+# Git for Windows' MSYS bash, which is what tool_path() and the scripts need.
+# Git\bin\bash.exe is the wrapper that puts /usr/bin on PATH even without
+# -l. usr\bin\bash.exe is the raw MSYS binary and misses dirname unless it
+# is a login shell, so it comes after the wrapper.
+_GIT_BASH = (
+    r"C:\Program Files\Git\bin\bash.exe",
+    r"C:\Program Files\Git\usr\bin\bash.exe",
+    r"C:\Program Files (x86)\Git\bin\bash.exe",
+    r"C:\Program Files (x86)\Git\usr\bin\bash.exe",
+)
+_WSL_DIR_MARKERS = frozenset({"system32", "sysnative", "windowsapps"})
+
+
+def _is_wsl_shim(path: str) -> bool:
+    parts = {p.lower() for p in PureWindowsPath(path).parts}
+    return bool(parts & _WSL_DIR_MARKERS)
+
+
+def _find_bash() -> str:
+    candidates = []
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        candidate = os.path.join(folder, "bash.exe")
+        if os.path.isfile(candidate):
+            candidates.append(candidate)
+    for candidate in _GIT_BASH:
+        if os.path.isfile(candidate):
+            candidates.append(candidate)
+    for candidate in candidates:
+        if not _is_wsl_shim(candidate):
+            return candidate
+    return shutil.which("bash") or "bash"
+
+
+BASH = _find_bash() if WINDOWS else "bash"
 PYTHON = sys.executable
 
 
+def _tool_binary(tool: str):
+    if tool == "bash" and WINDOWS and os.path.isfile(BASH):
+        return BASH
+    return shutil.which(tool)
+
+
 def _is_msys(tool: str) -> bool:
-    found = shutil.which(tool)
+    found = _tool_binary(tool)
     if not found:
         return False
     parts = [p.lower() for p in PureWindowsPath(found).parts]

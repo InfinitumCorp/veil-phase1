@@ -16,11 +16,11 @@ VEIL-Reason: VEIL VPN must be optional, Tor must stay in front of every site, an
 ---
  browser/app/profile/000-tor-browser.js        |   4 +
  browser/components/veil/VeilBrowser.sys.mjs   |   4 +
- browser/components/veil/VeilVpn.sys.mjs       | 680 ++++++++++++++++++
+ browser/components/veil/VeilVpn.sys.mjs       | 729 ++++++++++++++++++
  browser/components/veil/VeilVpnBlake3.sys.mjs | 153 ++++
- browser/components/veil/VeilVpnTunnel.sys.mjs | 451 ++++++++++++
+ browser/components/veil/VeilVpnTunnel.sys.mjs | 478 ++++++++++++
  browser/components/veil/moz.build             |   3 +
- 6 files changed, 1295 insertions(+)
+ 6 files changed, 1371 insertions(+)
  create mode 100644 browser/components/veil/VeilVpn.sys.mjs
  create mode 100644 browser/components/veil/VeilVpnBlake3.sys.mjs
  create mode 100644 browser/components/veil/VeilVpnTunnel.sys.mjs
@@ -77,10 +77,10 @@ index 8a0ae5f24c4f89578cbddf0e0978877a40f3472e..57f5055bfb37acad82d7ad470777376f
  };
 diff --git a/browser/components/veil/VeilVpn.sys.mjs b/browser/components/veil/VeilVpn.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..bca594817e30ff7d70e36b7b3f7120c5c1399054
+index 0000000000000000000000000000000000000000..022f9243c31b011de9a2ea3e7a368dcdf8e8b5f8
 --- /dev/null
 +++ b/browser/components/veil/VeilVpn.sys.mjs
-@@ -0,0 +1,680 @@
+@@ -0,0 +1,729 @@
 +/* Optional VEIL VPN in front of Tor. Off unless veil.vpn.enabled is exactly
 + * true. While it is off this module does not open a socket, fetch a directory,
 + * or change Tor. While it is on, Tor's own upstream proxy is the loopback
@@ -577,6 +577,8 @@ index 0000000000000000000000000000000000000000..bca594817e30ff7d70e36b7b3f7120c5
 +  let buf = new Uint8Array(0);
 +  let eof = false;
 +  const waiters = [];
++  let markClosed;
++  const closed = new Promise(resolve => { markClosed = resolve; });
 +  const pump = {
 +    onInputStreamReady(stream) {
 +      try {
@@ -594,11 +596,41 @@ index 0000000000000000000000000000000000000000..bca594817e30ff7d70e36b7b3f7120c5
 +          return;
 +        }
 +        eof = true;
++        markClosed();
 +        wake();
 +      }
 +    },
 +  };
 +  input.asyncWait(pump, 0, 0, Services.tm.currentThread);
++  // Writes are queued so they reach the socket in order, and each one waits
++  // for the socket when it is full. The streams are non-blocking: a full
++  // send buffer (or a TLS handshake still in progress) answers WOULD_BLOCK
++  // or takes only part of the bytes, which is not an error.
++  let writing = Promise.resolve();
++  const writeAll = bytes => new Promise((resolve, reject) => {
++    let data = binaryString(bytes);
++    const step = () => {
++      try {
++        while (data.length) {
++          const n = output.write(data, data.length);
++          if (n <= 0) break;
++          data = data.slice(n);
++        }
++        if (!data.length) {
++          resolve();
++          return;
++        }
++        output.asyncWait({ onOutputStreamReady: step }, 0, 0, Services.tm.currentThread);
++      } catch (err) {
++        if (err?.result === Cr.NS_BASE_STREAM_WOULD_BLOCK) {
++          output.asyncWait({ onOutputStreamReady: step }, 0, 0, Services.tm.currentThread);
++          return;
++        }
++        reject(new VpnError("tunnel-down"));
++      }
++    };
++    step();
++  });
 +  function wake() {
 +    while (waiters.length && (buf.length || eof)) waiters.shift()();
 +  }
@@ -621,15 +653,25 @@ index 0000000000000000000000000000000000000000..bca594817e30ff7d70e36b7b3f7120c5
 +      });
 +    },
 +    write(bytes) {
-+      const raw = Cc["@mozilla.org/binaryoutputstream;1"].createInstance(Ci.nsIBinaryOutputStream);
-+      raw.setOutputStream(output);
-+      raw.writeByteArray([...bytes], bytes.length);
-+      return Promise.resolve();
++      const done = writing.then(() => writeAll(bytes));
++      writing = done.catch(() => { /* reported to this write's caller */ });
++      return done;
 +    },
++    /** Settles when the socket reports end of stream or an error. */
++    closed,
 +    close() {
 +      try { transport.close(Cr.NS_OK); } catch { /* already closed */ }
 +    },
 +  };
++}
++
++/** Bytes as the one-byte-per-char string nsIOutputStream.write takes. */
++export function binaryString(bytes) {
++  let s = "";
++  for (let i = 0; i < bytes.length; i += 0x2000) {
++    s += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + 0x2000, bytes.length)));
++  }
++  return s;
 +}
 +
 +async function firefoxConnect({ host, port, tls, servername }) {
@@ -645,6 +687,9 @@ index 0000000000000000000000000000000000000000..bca594817e30ff7d70e36b7b3f7120c5
 +  }
 +  try {
 +    const transport = sts.createTransport(tls ? ["ssl"] : [], tls ? servername : host, port, null, null);
++    // Reading starts before the dial settles, so a refused or reset
++    // connection ends it at once instead of after the 15-second timer.
++    const conn = xpcomConnection(transport);
 +    // The timer is held until the dial settles: an nsITimer nothing refers
 +    // to can be collected before it fires, which would let a dead node hang
 +    // the dial forever instead of reporting tunnel-down.
@@ -660,11 +705,15 @@ index 0000000000000000000000000000000000000000..bca594817e30ff7d70e36b7b3f7120c5
 +          try { transport.close(globalThis.Cr.NS_ERROR_NET_TIMEOUT); } catch { /* already closed */ }
 +          reject(new VpnError("tunnel-down"));
 +        }, 15000, Ci.nsITimer.TYPE_ONE_SHOT);
++        conn.closed.then(() => {
++          try { transport.close(globalThis.Cr.NS_ERROR_CONNECTION_REFUSED); } catch { /* already closed */ }
++          reject(new VpnError("tunnel-down"));
++        });
 +      });
 +    } finally {
 +      timer.cancel();
 +    }
-+    return xpcomConnection(transport);
++    return conn;
 +  } finally {
 +    if (pinned) {
 +      try {
@@ -922,10 +971,10 @@ index 0000000000000000000000000000000000000000..fb1d1d54636592dcf7c74465ce4495cf
 +}
 diff --git a/browser/components/veil/VeilVpnTunnel.sys.mjs b/browser/components/veil/VeilVpnTunnel.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b57dfdbd8f82474ec35f28697e7bd6dbb0d95b63
+index 0000000000000000000000000000000000000000..f4c1989b4962342e0d9aae9c2f5c20a10c4dd34f
 --- /dev/null
 +++ b/browser/components/veil/VeilVpnTunnel.sys.mjs
-@@ -0,0 +1,451 @@
+@@ -0,0 +1,478 @@
 +/* Local VEIL tunnel. The browser (and Tor in front of it) speaks SOCKS5 to a
 + * loopback listener. Each CONNECT is carried to one VEIL node and nowhere
 + * else: Shadowsocks 2022 (Xray-core 26.11.9, single pre-shared key) or HTTP
@@ -1152,7 +1201,7 @@ index 0000000000000000000000000000000000000000..b57dfdbd8f82474ec35f28697e7bd6db
 +}
 +
 +export async function encodeChunk(session, payload) {
-+  if (payload.length < 1 || payload.length > 65535) throw new VpnError("bad-chunk");
++  if (payload.length < 1 || payload.length > MAX_CHUNK) throw new VpnError("bad-chunk");
 +  const len = new Uint8Array(2);
 +  view(len).setUint16(0, payload.length);
 +  return concat(await seal(session, len), await seal(session, payload));
@@ -1217,22 +1266,49 @@ index 0000000000000000000000000000000000000000..b57dfdbd8f82474ec35f28697e7bd6db
 +  await node.write(req);
 +}
 +
++/** The longest CONNECT reply header accepted, including its blank line. */
++export const MAX_CONNECT_REPLY = 8192;
++
 +export async function readHttpConnect(reader) {
 +  const chunks = [];
 +  let got = 0;
-+  while (got < 8192) {
++  let ended = false;
++  while (!ended && got < MAX_CONNECT_REPLY) {
 +    const byte = await reader.exact(1);
 +    chunks.push(byte);
 +    got += 1;
 +    if (got >= 4) {
 +      const tail = chunks.slice(-4).map(b => b[0]);
-+      if (tail[0] === 13 && tail[1] === 10 && tail[2] === 13 && tail[3] === 10) break;
++      ended = tail[0] === 13 && tail[1] === 10 && tail[2] === 13 && tail[3] === 10;
 +    }
 +  }
-+  if (got >= 8192) throw new VpnError("proxy-rejected");
++  if (!ended) throw new VpnError("proxy-rejected");
 +  const header = utf8.decode(concat(...chunks));
 +  const status = /^HTTP\/1\.[01] (\d+)/.exec(header);
 +  if (!status || status[1] !== "200") throw new VpnError("proxy-rejected");
++}
++
++/** The largest payload one Shadowsocks 2022 chunk can carry. */
++export const MAX_CHUNK = 65535;
++
++/** Split a payload into pieces a single Shadowsocks 2022 chunk can carry. */
++export function* chunksOf(payload, size = MAX_CHUNK) {
++  for (let i = 0; i < payload.length; i += size) yield payload.subarray(i, Math.min(i + size, payload.length));
++}
++
++/**
++ * Run both directions of a relay and settle as soon as either one ends or
++ * fails, so a node that hangs up (or a Tor that hangs up) closes the other
++ * side instead of leaving a half-open channel nobody reads.
++ */
++export async function relay(directions, shutdown) {
++  const running = directions.map(fn => Promise.resolve().then(fn));
++  for (const p of running) p.catch(() => { /* settled after the shutdown below */ });
++  try {
++    await Promise.race(running);
++  } finally {
++    shutdown();
++  }
 +}
 +
 +async function pump(read, write) {
@@ -1292,10 +1368,10 @@ index 0000000000000000000000000000000000000000..b57dfdbd8f82474ec35f28697e7bd6db
 +      await readHttpConnect(upstreamReader);
 +      replied = true;
 +      await client.write(socksReply(0x00));
-+      await Promise.all([
-+        pump(() => readPayload(reader), data => upstream.write(data)),
-+        pump(() => readPayload(upstreamReader), data => client.write(data)),
-+      ]);
++      await relay([
++        () => pump(() => readPayload(reader), data => upstream.write(data)),
++        () => pump(() => readPayload(upstreamReader), data => client.write(data)),
++      ], shutdown);
 +    } else if (node.transport === "shadowsocks-2022") {
 +      const salt = randomBytes(node.key.length);
 +      const handshake = await encodeClientHandshake({
@@ -1307,11 +1383,11 @@ index 0000000000000000000000000000000000000000..b57dfdbd8f82474ec35f28697e7bd6db
 +      const response = readServerHandshake(upstreamReader, node.key, salt, now);
 +      let serverSession = null;
 +      let initial = null;
-+      await Promise.all([
-+        pump(() => readPayload(reader), async data => {
-+          await upstream.write(await encodeChunk(handshake.session, data));
++      await relay([
++        () => pump(() => readPayload(reader), async data => {
++          for (const piece of chunksOf(data)) await upstream.write(await encodeChunk(handshake.session, piece));
 +        }),
-+        (async () => {
++        async () => {
 +          const opened = await response;
 +          serverSession = opened.session;
 +          initial = opened.initial;
@@ -1320,8 +1396,8 @@ index 0000000000000000000000000000000000000000..b57dfdbd8f82474ec35f28697e7bd6db
 +            try { return await readChunk(upstreamReader, serverSession); }
 +            catch (err) { if (err?.code === "eof") return null; throw err; }
 +          }, data => client.write(data));
-+        })(),
-+      ]);
++        },
++      ], shutdown);
 +    } else {
 +      throw new VpnError("no-supported-transport");
 +    }

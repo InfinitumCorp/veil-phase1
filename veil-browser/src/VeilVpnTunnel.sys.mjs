@@ -224,7 +224,7 @@ export async function readServerHandshake(reader, key, clientSalt, now = () => D
 }
 
 export async function encodeChunk(session, payload) {
-  if (payload.length < 1 || payload.length > 65535) throw new VpnError("bad-chunk");
+  if (payload.length < 1 || payload.length > MAX_CHUNK) throw new VpnError("bad-chunk");
   const len = new Uint8Array(2);
   view(len).setUint16(0, payload.length);
   return concat(await seal(session, len), await seal(session, payload));
@@ -289,22 +289,49 @@ export async function writeHttpConnect(node, { host, port, username, password })
   await node.write(req);
 }
 
+/** The longest CONNECT reply header accepted, including its blank line. */
+export const MAX_CONNECT_REPLY = 8192;
+
 export async function readHttpConnect(reader) {
   const chunks = [];
   let got = 0;
-  while (got < 8192) {
+  let ended = false;
+  while (!ended && got < MAX_CONNECT_REPLY) {
     const byte = await reader.exact(1);
     chunks.push(byte);
     got += 1;
     if (got >= 4) {
       const tail = chunks.slice(-4).map(b => b[0]);
-      if (tail[0] === 13 && tail[1] === 10 && tail[2] === 13 && tail[3] === 10) break;
+      ended = tail[0] === 13 && tail[1] === 10 && tail[2] === 13 && tail[3] === 10;
     }
   }
-  if (got >= 8192) throw new VpnError("proxy-rejected");
+  if (!ended) throw new VpnError("proxy-rejected");
   const header = utf8.decode(concat(...chunks));
   const status = /^HTTP\/1\.[01] (\d+)/.exec(header);
   if (!status || status[1] !== "200") throw new VpnError("proxy-rejected");
+}
+
+/** The largest payload one Shadowsocks 2022 chunk can carry. */
+export const MAX_CHUNK = 65535;
+
+/** Split a payload into pieces a single Shadowsocks 2022 chunk can carry. */
+export function* chunksOf(payload, size = MAX_CHUNK) {
+  for (let i = 0; i < payload.length; i += size) yield payload.subarray(i, Math.min(i + size, payload.length));
+}
+
+/**
+ * Run both directions of a relay and settle as soon as either one ends or
+ * fails, so a node that hangs up (or a Tor that hangs up) closes the other
+ * side instead of leaving a half-open channel nobody reads.
+ */
+export async function relay(directions, shutdown) {
+  const running = directions.map(fn => Promise.resolve().then(fn));
+  for (const p of running) p.catch(() => { /* settled after the shutdown below */ });
+  try {
+    await Promise.race(running);
+  } finally {
+    shutdown();
+  }
 }
 
 async function pump(read, write) {
@@ -364,10 +391,10 @@ async function handleClient(client, node, now) {
       await readHttpConnect(upstreamReader);
       replied = true;
       await client.write(socksReply(0x00));
-      await Promise.all([
-        pump(() => readPayload(reader), data => upstream.write(data)),
-        pump(() => readPayload(upstreamReader), data => client.write(data)),
-      ]);
+      await relay([
+        () => pump(() => readPayload(reader), data => upstream.write(data)),
+        () => pump(() => readPayload(upstreamReader), data => client.write(data)),
+      ], shutdown);
     } else if (node.transport === "shadowsocks-2022") {
       const salt = randomBytes(node.key.length);
       const handshake = await encodeClientHandshake({
@@ -379,11 +406,11 @@ async function handleClient(client, node, now) {
       const response = readServerHandshake(upstreamReader, node.key, salt, now);
       let serverSession = null;
       let initial = null;
-      await Promise.all([
-        pump(() => readPayload(reader), async data => {
-          await upstream.write(await encodeChunk(handshake.session, data));
+      await relay([
+        () => pump(() => readPayload(reader), async data => {
+          for (const piece of chunksOf(data)) await upstream.write(await encodeChunk(handshake.session, piece));
         }),
-        (async () => {
+        async () => {
           const opened = await response;
           serverSession = opened.session;
           initial = opened.initial;
@@ -392,8 +419,8 @@ async function handleClient(client, node, now) {
             try { return await readChunk(upstreamReader, serverSession); }
             catch (err) { if (err?.code === "eof") return null; throw err; }
           }, data => client.write(data));
-        })(),
-      ]);
+        },
+      ], shutdown);
     } else {
       throw new VpnError("no-supported-transport");
     }

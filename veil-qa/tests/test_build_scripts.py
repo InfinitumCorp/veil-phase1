@@ -8,12 +8,22 @@ from _platform import BASH, PYTHON, tool_path
 
 def run(script, env_extra=None, *args):
     env = {**os.environ, **(env_extra or {})}
-    return subprocess.run([BASH, str(script), *args], capture_output=True, text=True, env=env)
+    if "WORK_DIR" in env:
+        env["WORK_DIR"] = tool_path(env["WORK_DIR"], "bash")
+    return subprocess.run([BASH, tool_path(script), *args], capture_output=True, text=True, env=env)
+
+
+def test_bash_is_not_the_wsl_shim():
+    if os.name != "nt":
+        return
+    parts = {p.lower() for p in __import__("pathlib").PureWindowsPath(BASH).parts}
+    assert not parts & {"system32", "sysnative", "windowsapps"}, BASH
+    assert os.path.isfile(BASH)
 
 
 def test_scripts_parse(root):
     for script in ("bootstrap.sh", "build.sh"):
-        assert subprocess.run([BASH, "-n", str(root / "veil-build" / script)]).returncode == 0
+        assert subprocess.run([BASH, "-n", tool_path(root / "veil-build" / script)]).returncode == 0
 
 
 def _copy_with_conf(root, tmp_path, **values):
