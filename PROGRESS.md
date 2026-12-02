@@ -4,6 +4,44 @@ Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and 
 
 ## 2 December 2026 (Europe/Moscow)
 
+### Evening session: Gate 4 update signing, patch 0005 tooling
+
+| Check | Result on DESKTOP-TUMOL3M |
+| --- | --- |
+| `pytest veil-qa/tests` | 237 passed, 3 skipped (the e2e tests, which skip without the upstream trees) |
+| `test_bootstrap_e2e.py` with the 16.0.3 trees (`VEIL_REPLAY_0001` set) | 3 passed: committed series still matches a fresh cut |
+| Patch lint, pending (browser) | 7 patches, 0 failures |
+
+1. **MAR signatures are checked before an update is published.** New
+   `veil-update/tools/mar.py` parses libmar's format (header, signature
+   block, product info block, index; refuses unsafe index paths and
+   truncation) and verifies the single RSA-PKCS1-SHA384 signature against
+   the channel certificate, the MAR channel id `veil-infinitum-<channel>`
+   and the product version. `update_xml.py build` refuses a MAR signed by
+   another channel's key, for another channel id or version, unsigned, or
+   when the channel certificate is missing. 9 + 5 tests, with MARs laid
+   out as libmar writes them (`veil-qa/tests/_mar.py`).
+2. **Patch 0005 [update] can be cut as soon as the key ceremony runs.**
+   `cut_patches.py` inserts it when all six public certificates (primary
+   and secondary per channel, named in `channels.json`) are in
+   `veil-update/certs`: release and nightly replace Tor's certificates in
+   `toolkit/mozapps/update/updater`, and alpha gets its own pair in the
+   updater's `moz.build` (upstream shares release's). A partial set, PEM,
+   private key, RSA key under 4096 bits or a key used twice stops the cut;
+   with no certificates the series is unchanged. The upstream subset now
+   carries the five files 0005 touches (blob ids at the 16.0.3 pin; the
+   `moz.build` anchor was checked against upstream). No certificate is
+   invented. 9 tests.
+3. **Release manifests include nested build output.** `build.sh` keeps
+   tor-browser-build's subfolders, but `release_manifest.py create` listed
+   only top-level files. It now records every file by relative path, checks
+   `build.sh`'s `sha256sums.txt` lists exactly those files and hashes, and
+   `verify` refuses artifact names that could leave the folder.
+4. **`update_xml.py`** no longer counts tor-browser-build's
+   `*.incremental.mar` as a second complete update.
+5. **`test_bootstrap_e2e.py`** cut from `upstream` in a clone, where only
+   `origin/upstream` exists; it now uses that.
+
 ### Later session: 16.0.3, Gate 2 tooling, sign-in fixes
 
 | Check | Result on DESKTOP-TUMOL3M |
@@ -159,8 +197,9 @@ python -m pytest -q veil-qa/tests
 - **`test_bootstrap_e2e.py`** skips unless `VEIL_UPSTREAM_SUBSET` and
   `VEIL_UPSTREAM_TBB` point at the 16.0.3 trees. With them set, the two
   main tests pass on this PC too (2 Dec 2026).
-- **0005 [update]**: VEIL's MAR certificates replace Tor's. Needs the key
-  ceremony; no certificate is invented here.
+- **0005 [update]**: VEIL's MAR certificates replace Tor's. The cutter is
+  ready (evening session); it needs the six certificates from the key
+  ceremony in `veil-update/certs`. No certificate is invented here.
 - **Reviews**: every pending patch needs its `Reviewed-by:` trailers
   (two for `network`) before it moves to the reviewed series.
 - **Reproducible build** (`veil-build/build.sh`, `compare_builds.py`) runs on
