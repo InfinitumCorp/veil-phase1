@@ -47,10 +47,14 @@ def read_conf(path: Path) -> dict[str, str]:
 
 
 def tag_patterns(version: str, esr: str) -> dict[str, re.Pattern]:
-    v, e = re.escape(version), re.escape(esr)
+    # tor-browser tags name the release series (browser_series in
+    # tor-browser-build's projects/firefox/config), not the point release:
+    # Tor Browser 16.0.3 builds tor-browser-153.8.0esr-16.0-1-build2.
+    series = ".".join(version.split(".")[:2])
+    v, e, s = re.escape(version), re.escape(esr), re.escape(series)
     return {
         "TOR_BROWSER_BUILD_TAG": re.compile(rf"^tbb-{v}-build(\d+)$"),
-        "TOR_BROWSER_TAG": re.compile(rf"^tor-browser-{e}-{v}-1-build(\d+)$"),
+        "TOR_BROWSER_TAG": re.compile(rf"^tor-browser-{e}-{s}-1-build(\d+)$"),
     }
 
 

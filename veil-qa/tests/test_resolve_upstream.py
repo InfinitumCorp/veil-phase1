@@ -71,6 +71,14 @@ def test_patterns_keep_only_the_final_release():
         "tor-browser-153.6.0esr-16.0-1-build1", "tor-browser-153.6.0esr-16.0-1-build3"]
 
 
+def test_point_release_tor_browser_tag_names_the_series():
+    pats = ru.tag_patterns("16.0.3", "153.8.0esr")
+    tags = ["tbb-16.0.3-build1", "tbb-16.0-build1", "tor-browser-153.8.0esr-16.0-1-build2",
+            "tor-browser-153.8.0esr-16.0.3-1-build1", "tor-browser-153.6.0esr-16.0-1-build3"]
+    assert [t for t in tags if pats["TOR_BROWSER_BUILD_TAG"].match(t)] == ["tbb-16.0.3-build1"]
+    assert [t for t in tags if pats["TOR_BROWSER_TAG"].match(t)] == ["tor-browser-153.8.0esr-16.0-1-build2"]
+
+
 def test_newest_compares_build_numbers_as_numbers():
     pat = ru.tag_patterns("16.0", "153.6.0esr")["TOR_BROWSER_BUILD_TAG"]
     assert ru.newest({"tbb-16.0-build2": "a", "tbb-16.0-build10": "b"}, pat).name == "tbb-16.0-build10"
