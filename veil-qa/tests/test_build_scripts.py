@@ -133,3 +133,24 @@ def test_build_fails_when_nothing_new_was_built(root, tmp_path):
     _, env = _fake_tbb(tmp_path, produce=False)
     r = run(root / "veil-build" / "build.sh", env, "linux-x86_64")
     assert r.returncode == 1 and "produced no new files" in r.stderr
+
+
+def test_bootstrap_keeps_rbm_caches_but_cleans_the_rest(root, tmp_path):
+    script = (root / "veil-build" / "bootstrap.sh").read_text(encoding="utf-8")
+    assert "TBB_CACHES=(/out /git_clones /hg_clones /gclient)" in script
+    assert '"$VEIL_BUILD_BRANCH" "${TBB_CACHES[@]}"' in script
+    # The same clean bootstrap runs, on a tree shaped like tor-browser-build.
+    repo = tmp_path / "tbb"
+    g = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgSign=false"]
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / ".gitignore").write_text("/out\n/tmp\n/torbrowser\n", encoding="utf-8", newline="\n")
+    subprocess.run(g + ["add", "-A"], check=True)
+    subprocess.run(g + ["commit", "-q", "-m", "base"], check=True)
+    for rel in ("out/gcc/gcc-abc.tar.zst", "tmp/x", "torbrowser/release/old.tar.xz", "stray.txt"):
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_bytes(b"x")
+    keep = ["/out", "/git_clones", "/hg_clones", "/gclient"]
+    excludes = [a for k in keep for a in ("-e", k)]
+    subprocess.run(["git", "-C", str(repo), "clean", "--quiet", "-fdx", *excludes], check=True)
+    assert (repo / "out/gcc/gcc-abc.tar.zst").exists()
+    assert not (repo / "tmp").exists() and not (repo / "torbrowser").exists() and not (repo / "stray.txt").exists()

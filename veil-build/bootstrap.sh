@@ -66,6 +66,8 @@ fi
 
 clone_pinned() {
   local url="$1" tag="$2" dir="$3" branch="$4"
+  shift 4
+  local keep=("$@")   # ignored paths that survive the clean (build caches)
   if [[ ! -d "$dir/.git" ]]; then
     echo "==> cloning $url"
     git clone --no-checkout "$url" "$dir"
@@ -91,11 +93,20 @@ clone_pinned() {
   # Always start the VEIL branch from the verified tag, so re-running
   # bootstrap gives the same result instead of applying patches twice.
   git -C "$dir" checkout --quiet --force -B "$branch" "refs/tags/$tag"
-  git -C "$dir" clean --quiet -fdx
+  local excludes=() k
+  for k in ${keep[@]+"${keep[@]}"}; do excludes+=(-e "$k"); done
+  git -C "$dir" clean --quiet -fdx ${excludes[@]+"${excludes[@]}"}
 }
 
+# rbm's caches in tor-browser-build: out/ holds every built toolchain and
+# component under a name derived from all of its inputs, and the *_clones
+# directories hold upstream sources. Reusing them cannot change a build's
+# output, and wiping them would cost a full toolchain rebuild on every
+# bootstrap. Everything else (old artifacts, tmp/, rbm.local.conf) is cleaned.
+TBB_CACHES=(/out /git_clones /hg_clones /gclient)
+
 clone_pinned "$TOR_BROWSER_BUILD_URL" "$TOR_BROWSER_BUILD_TAG" \
-  "$WORK_DIR/tor-browser-build" "$VEIL_BUILD_BRANCH"
+  "$WORK_DIR/tor-browser-build" "$VEIL_BUILD_BRANCH" "${TBB_CACHES[@]}"
 clone_pinned "$TOR_BROWSER_URL" "$TOR_BROWSER_TAG" \
   "$WORK_DIR/tor-browser" "$VEIL_BROWSER_BRANCH"
 
