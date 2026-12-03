@@ -942,3 +942,21 @@ Checked against the round brief, no product code changed:
 - **Not buildable on this Windows host:** the Swift/Xcode build, the Linux reproducible build, the Android app shell (so no in-app account deletion on Android), and the Cumulus ID `provider=` hint (infinitum-nexus repo, plus an ID server redeploy that needs William's OK).
 
 Consent-gate note for store review (store rules §5): every build that carries HRVST always-on collection (the VEIL browser, `veil-hrvst` on Android, and the Apple `HRVSTUsage.swift`) would need a consent gate before App Store or Play review. Code is unchanged until William decides.
+
+## 3 December 2026 (Europe/Moscow), 12-hour round: full gate re-run and open-item check
+
+| Check | Result |
+| --- | --- |
+| `python -m pytest -q veil-qa/tests` | 278 passed, 3 skipped (end-to-end tests need the 16.0.3 trees) |
+| `node --test veil-qa/tests/js` | 238 passed, 1 skipped, 0 failed |
+| `apps/android: ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug` | BUILD SUCCESSFUL (exit 0), online Maven resolution works on this PC now |
+| Device install and launch | Not applicable: `veil-ads` and `veil-hrvst` are AAR libraries with no APK |
+| Shipped-path scan (`veil-browser/src`, `veil-chrome`, Android `src`) | No TODO, FIXME or placeholder; no DuckDuckGo, Bing or Yahoo engine; AdMob IDs are Google TEST IDs only |
+
+Checked against the round brief. No product code changed in this pass:
+
+- **Cognito (store rules §0):** no code path. Only the guard test, RELEASE-NOTES.md and this log mention it.
+- **Google-only search:** `VeilSearch.sys.mjs` routes all searches to Google. Tor mode uses the clearnet Google Search URL, with no `.onion` host (see the code comment dated 2026-12-02).
+- **HRVST:** the browser collector stays idle until a signed `https` endpoint exists. Store rules §5 says not to add new no-consent collection, so no always-on switch was turned on for store builds. William's decision is queued.
+- **Chrome parity:** profiles and the password-manager surface stay "Not copied" in `veil-browser/CHROME-PARITY.md`, because they would link sessions that New Identity keeps apart. This differs from the brief's literal list. Queued for William.
+- **Still open, outside this worktree or needing William:** the Cumulus ID `provider=google|apple` hint and an ID server redeploy (infinitum-nexus, needs his OK); an Android app shell with Tor (queued); Swift/Xcode builds (need a Mac); production AdMob IDs; the HRVST consent gate.
