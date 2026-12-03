@@ -2,6 +2,36 @@
 
 Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and how it was checked.
 
+## 3 December 2026 (Europe/Moscow), 12-hour round, gate re-run after the store-rules and HRVST briefs (04:59 MSK)
+
+| Check | Result on DESKTOP-TUMOL3M |
+| --- | --- |
+| `apps/android: ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug` | BUILD SUCCESSFUL (1m 08s); both libraries (`veil-ads`, `veil-hrvst`) |
+| `node --test veil-qa/tests/js/` | 239 tests: 238 pass, 0 fail, 1 skipped |
+| `pytest veil-qa/tests` | 278 passed, 3 skipped (e2e need the 16.0.3 trees) |
+| `veil_patches.py lint veil-browser/patches` and `bash -n` on the bootstrap and build scripts | 0 failures |
+| `apps/apple/scripts/test_logic.sh` | Not runnable on this Windows box: the script downloads the Linux Swift 6 toolchain (`download.swift.org/.../ubuntu24.04`) and the download failed (curl exit 56, TLS close). It is a Linux CI check. Re-run on the Linux runner. |
+| `make` | Not installed on this machine; its steps were run one by one, as above. |
+| Device (`adb devices`) | TECNO KM4 attached; the Android modules are libraries with no APK, so nothing to install or launch and no FATAL EXCEPTION check applies |
+
+Audit against the store launch rules and the HRVST brief (no product code changed this round):
+
+- **Cognito (§0):** no tracked source file mentions Cognito except `veil-qa/tests/test_store_launch.py` (the guard) and this log.
+- **HRVST:** the Android `HrvstUsage` posts `/consents { app }` on sign-in and `/events` in batches with the Cumulus ID bearer
+  token; the Apple `HRVSTUsage` and the desktop `VeilHRVST` do the same. Endpoints come from config and stay unset, so
+  collection stays idle. The consent gate is still open (store rules §5); no collection was added or weakened.
+- **AdMob:** Google TEST IDs only; UMP runs before the first ad request (`VeilConsent`, `VeilAds`). No production unit IDs.
+- **Privacy manifest (§3):** `PrivacyInfo.xcprivacy` declares the collected data types and the UserDefaults reason CA92.1.
+  A search of the Swift sources found no other required-reason API (file timestamps, boot time, disk space) in use.
+- **Android SDK level:** the two libraries have `compileSdk 35`, `minSdk 24`. No app shell exists, so `targetSdk` is not set anywhere yet.
+
+Still blocked, not changed here (same as the previous entries):
+
+- **Cumulus ID `provider=google|apple`** is in infinitum-nexus `packages/cid`, outside this repo.
+- **VEIL Android app shell (GeckoView)** is not in this repo, so there is no APK to install, launch or give a `targetSdk`.
+- **HRVST consent gate** (store rules §5) is William's decision.
+- **Production AdMob IDs**, the Google Play Console account, the Apple `.p8` deploy step, and `ITSAppUsesNonExemptEncryption` are William's to supply.
+
 ## 3 December 2026 (Europe/Moscow), 12-hour round, gate re-run and audit against the round brief (04:30 MSK)
 
 | Check | Result on DESKTOP-TUMOL3M |
