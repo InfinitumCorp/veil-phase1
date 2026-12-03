@@ -41,6 +41,18 @@ Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and 
 - [ ] Direct "Continue with Google" and "Sign in with Apple" buttons wait for the Cumulus ID provider hint. Until then, the sign-in screens must name Google and Apple (store rules §1). The Apple app's Settings currently shows only "Sign in with Cumulus ID" and "Create a Cumulus ID", so this is still open. Show a provider only when `GET <issuer>/api/auth/providers` returns it.
 - [ ] Account deletion in the Android app waits for the app shell.
 
+## 3 December 2026 (Europe/Moscow), 12-hour round: fresh gate run (start of round)
+
+| Check | Result |
+| --- | --- |
+| `python -m pytest veil-qa/tests -q` | 278 passed, 3 skipped (e2e need the 16.0.3 upstream trees) |
+| `node --test veil-qa/tests/js/` | 239 tests: 238 pass, 0 fail, 1 skipped |
+| `apps/android: ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug` | BUILD SUCCESSFUL (29s) |
+| Cognito scan (`git grep -i cognito`) | Only the guard test in `veil-qa/tests/test_store_launch.py` and the logs |
+| Device install and launch | No Android APK module exists (`veil-ads` and `veil-hrvst` are libraries), so no install or FATAL EXCEPTION check applies |
+
+No product code changed in this entry. Still open, as in the ship checklist above: HRVST consent gate decision, production AdMob IDs, the Cumulus ID provider hint, and merges and deploys (William).
+
 ## 3 December 2026 (Europe/Moscow), 8-hour session, clean-build gate and store-rules audit (04:03 MSK)
 
 | Check | Result on DESKTOP-TUMOL3M |
