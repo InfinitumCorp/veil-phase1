@@ -2,6 +2,41 @@
 
 Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and how it was checked.
 
+## 3 December 2026 (Europe/Moscow), 8-hour session, clean-build gate and store-rules audit (04:03 MSK)
+
+| Check | Result on DESKTOP-TUMOL3M |
+| --- | --- |
+| `apps/android: ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug` | BUILD SUCCESSFUL (26s; 2 tasks executed, 80 up to date) |
+| `pytest veil-qa/tests` | 278 passed, 3 skipped (e2e need the 16.0.3 trees) |
+| `node --test veil-qa/tests/js/` | 239 tests: 238 pass, 0 fail, 1 skipped |
+| Device (`adb devices`) | TECNO KM4 attached (14840705AJ005129); the Android modules are libraries with no APK, so no install, launch or FATAL EXCEPTION check applies |
+
+Audit against the round brief and STORE-LAUNCH-RULES.md (no product code changed this session; each item was already in the tree):
+
+- **Cognito (§0):** no tracked sign-in path, provider entry, COGNITO_* setting or dependency remains. The only tracked
+  mentions are the guard in `veil-qa/tests/test_store_launch.py` and this log.
+- **Search (HAS_GOOGLE_ONLY=1):** no DuckDuckGo, Bing or Yahoo search URL is left in `veil-browser`, `veil-chrome` or the
+  Apple and Android app sources. Tor-mode search still uses the clearnet Google Search URL over Tor, because no official
+  Google onion search service could be verified. No `.onion` host is hard-coded.
+- **Sign-in (§1):** the apps offer Sign in with Cumulus ID and Create a Cumulus ID, and name Google and Apple in the copy.
+  They add no app-local Google or Apple SDK. The direct Google and Apple buttons and the `/api/auth/providers` check still
+  wait on the Cumulus ID `provider=` hint in infinitum-nexus `packages/cid`, which is outside this repo. Live server
+  gap, unchanged: id.cumuluscloud.app still runs an older build and Apple is off until its credentials are set.
+- **Account deletion (§2):** the Apple Settings and Android docs carry Delete account, and `veil-chrome/site/account/delete`
+  is the public deletion page.
+- **Privacy (§3):** `PrivacyInfo.xcprivacy` declares the collected types and reason CA92.1. ATT is not requested, and ads
+  use non-personalized mode until consent. `docs/play-data-safety.md` exists. `ITSAppUsesNonExemptEncryption` is true in
+  `apps/apple/Veil/Info.plist`, because the Tor binary carries TLS.
+- **AdMob:** Google TEST IDs only (app `ca-app-pub-3940256099942544~3347511713`, banner `/6300978111`, interstitial
+  `/1033173712`), each marked TEST in code and docs. UMP runs before the first ad request. No production unit was reused.
+- **HRVST:** the official collector is unchanged in `infinitum-common/static/hrvst-usage.js`. Endpoints stay unset, so
+  collection is idle. The always-on collection has no consent gate yet. Store rules §5 is William's decision, so nothing was
+  removed or added.
+
+Still open, not changed here: the Cumulus ID `provider=` hint and the ID server redeploy (needs William's OK); the VEIL
+Android app shell (GeckoView) is not in this repo, so there is no APK and no `targetSdk` to set; production AdMob IDs; the
+Google Play Console account; the Apple `.p8` deploy step; and William's HRVST consent-gate decision.
+
 ## 3 December 2026 (Europe/Moscow), 12-hour round, Android test gate and audit of the round brief
 
 | Check | Result on DESKTOP-TUMOL3M |
