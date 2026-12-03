@@ -2,6 +2,45 @@
 
 Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and how it was checked.
 
+## 3 December 2026 (Europe/Moscow), 12-hour round, gate re-run and audit against the round brief (04:30 MSK)
+
+| Check | Result on DESKTOP-TUMOL3M |
+| --- | --- |
+| `apps/android: ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug` | BUILD SUCCESSFUL |
+| `node --test veil-qa/tests/js/` | 239 tests: 238 pass, 0 fail, 1 skipped |
+| `pytest veil-qa/tests` | 278 passed, 3 skipped (e2e need the 16.0.3 trees) |
+| Device (`adb devices`) | TECNO KM4 attached; the Android modules are libraries with no APK, so nothing to install or launch and no FATAL EXCEPTION check applies |
+
+Audit of the round brief against the tree (no product code changed; each item was already in place and was re-checked):
+
+- **Cognito:** no tracked source path outside `PROGRESS.md` and the `test_store_launch.py` guard mentions it.
+- **HRVST:** `infinitum-common/static/hrvst-usage.js` is byte-identical (CRLF ignored) to the official collector. VEIL
+  Browser uses app id `veil-browser`, and `VeilHRVST.sys.mjs` takes its endpoint from config. No endpoint is set, so
+  collection stays idle; no production host or secret was added. `track()` hooks cover launch, sign-in, tabs, bookmarks,
+  history clear, app panel and new circuit (desktop glue, Android `VeilUsage`, Apple `BrowserModel`).
+- **AdMob:** only Google TEST IDs (App `ca-app-pub-3940256099942544~3347511713`, banner `…/6300978111`, interstitial
+  `…/1033173712`) in the Android and Apple sources. `AdPolicy` and `VeilAds` refuse TEST IDs in a release build. No
+  production unit IDs and no sister-product units were added.
+- **Google-only search:** patch 0010 and `VeilSearch.sys.mjs` use only `https://www.google.com/search`. Tor mode uses the
+  same clearnet Google address over Tor. A web check on 3 Dec 2026 found no official Google onion search service, so no
+  `.onion` host is hard-coded.
+- **Store rules §0 (Cognito):** removed; the guard test stays.
+- **Store rules §2 (account deletion):** iOS Settings > Account has Delete account; `veil-chrome/site/account/delete` is the public URL.
+- **Store rules §3 (privacy):** `apps/apple/Veil/PrivacyInfo.xcprivacy` is present; `ITSAppUsesNonExemptEncryption` is `true`
+  in `apps/apple/Veil/Info.plist`. The export-compliance answer for VEIL's encryption is William's call and is not changed here.
+- **Store rules §1 (Google and Apple):** the apps show the text "Use your Cumulus ID, Google or Apple account" and no
+  direct Google or Apple button. The `provider=` hint on Cumulus ID authorize is not in this repo (see below), so no
+  direct button was added.
+
+Still blocked, not changed here:
+
+- **Cumulus ID `provider=google|apple`** belongs in infinitum-nexus `packages/cid`, which is outside this worktree.
+  `cumulus-id/server.mjs` here is a local OIDC prototype with no social login, so it was not changed.
+- **HRVST consent gate** (store rules §5) is William's decision. Builds that would need one: the Android `veil-hrvst`
+  library (`VeilUsage`), the iOS `HRVSTUsage` sender, and the VEIL desktop browser side panel.
+- **VEIL Android app shell** (GeckoView) is not in this repo, so there is no APK to install or launch.
+- **Production AdMob IDs**, the Google Play Console account, and the Apple `.p8` deploy step are William's to supply.
+
 ## 3 December 2026 (Europe/Moscow), 12-hour round gate, HRVST collector check
 
 | Check | Result on DESKTOP-TUMOL3M |
