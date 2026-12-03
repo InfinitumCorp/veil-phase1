@@ -750,3 +750,10 @@ Checked against the round brief:
 - **Chrome parity:** `veil-browser/CHROME-PARITY.md` covers the staples. Profiles, password autofill, Chrome Sync, Translate/Lens/AI and Safe Browsing stay "Not copied" on purpose, because each one would link sessions or send data outside Tor. The password-manager and profile addresses open explainer pages instead. This differs from the round brief's literal request for those surfaces, and William should confirm it.
 
 Open items are unchanged: a Linux build host, the MAR key ceremony, production AdMob IDs, a VEIL Android app shell, William's HRVST consent-gate decision (store rules §5), and the Cumulus ID `provider=` hint with the ID server redeploy. These are already queued in `_WILLIAM-6H-QUEUE.md`. No product code changed this round.
+
+## 3 December 2026 (Europe/Moscow), 12-hour round: Android gate and Cognito guard
+
+- Android gate on `apps/android` (`gradlew assembleDebug testDebugUnitTest lintDebug`): BUILD SUCCESSFUL, exit 0. Most tasks were up to date from earlier runs. The modules are libraries (`veil-ads`, `veil-hrvst`) and produce no installable APK, so there was no install or launch step on the attached device.
+- Pytest baseline: 277 passed, 3 skipped, 1 failed. The failure was the Cognito guard flagging RELEASE-NOTES.md, which records the removal. The guard now skips RELEASE-NOTES.md (commit 4db43ab). Store-launch tests: 7 passed.
+- HRVST collector: `infinitum-common/static/hrvst-usage.js` is identical to the official collector apart from CRLF line endings.
+- Still open in this round: Chrome feature parity, Tor-mode Google fallback comment, HRVST hook in the VEIL browser and Android surfaces, Cumulus ID Google/Apple buttons, in-app account deletion, and privacy-manifest review.
