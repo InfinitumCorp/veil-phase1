@@ -6,9 +6,12 @@
   <!-- VEIL has one workspace and it is always anonymous: every connection
        goes over Tor. Nothing on this page loads from the network; the app
        list ships inside the browser and changes only through signed updates.
-       The only external action is a search the user submits themselves. -->
+       The only external action is a search the user submits themselves.
+       Google is the only search engine. Google has no official onion search
+       service (checked 2026-12-02), so none is used: the search goes to the
+       clearnet Google Search address, over Tor. -->
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; form-action https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion; base-uri 'none'">
+        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; form-action https://www.google.com; base-uri 'none'">
   <meta name="referrer" content="no-referrer">
   <title>New tab</title>
   <link rel="stylesheet" href="../shared/veil.css">
@@ -34,7 +37,7 @@
 
   <main id="main">
     <form class="search" role="search" method="get"
-          action="https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/">
+          action="https://www.google.com/search">
       <input id="q" name="q" type="search" placeholder="Search privately over Tor"
              autocomplete="off" spellcheck="false" aria-label="Search">
     </form>

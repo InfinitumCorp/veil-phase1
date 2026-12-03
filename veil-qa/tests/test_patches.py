@@ -95,11 +95,42 @@ def test_pending_series_passes_lint_except_reviews(root):
 def test_pending_series_is_the_planned_order(root):
     names = [l for l in (root / "veil-browser/patches/pending/series").read_text().splitlines()
              if l and not l.startswith("#")]
-    assert [n[:4] for n in names] == ["0001", "0002", "0003", "0004", "0006", "0007"]
+    assert [n[:4] for n in names] == ["0001", "0002", "0003", "0004", "0006", "0007", "0010"]
     tags = [veil_patches.parse_patch(root / "veil-browser/patches/pending" / n, pending=True).tag for n in names]
-    assert tags == ["branding", "chrome", "network", "network", "chrome", "network"]
-    vpn = (root / "veil-browser/patches/pending" / names[-1]).read_text()
+    assert tags == ["branding", "chrome", "network", "network", "chrome", "network", "chrome"]
+    vpn = (root / "veil-browser/patches/pending" / next(n for n in names if n.startswith("0007-"))).read_text()
     assert 'pref("veil.vpn.enabled", false);' in vpn
     assert "VeilVpn.init()" in vpn
     for ui in (".xhtml", ".css", "home.html", "navigator-toolbox"):
         assert ui not in vpn, ui
+
+
+def test_google_is_the_only_engine_and_only_in_0010(root):
+    """Patch 0010 installs VeilSearch; earlier patches never refer to it, and no
+    patch names another engine or guesses an onion host for Google."""
+    pending = root / "veil-browser" / "patches" / "pending"
+    for patch in sorted(pending.glob("*.patch")):
+        text = patch.read_text(encoding="utf-8")
+        if patch.name.startswith("0010-"):
+            assert "+++ b/browser/components/veil/VeilSearch.sys.mjs" in text
+            assert "+    lazy.VeilSearch.init();" in text
+            touched = {l[6:] for l in text.splitlines() if l.startswith("+++ b/")}
+            assert all(t.startswith("browser/components/veil/") for t in touched), touched
+        else:
+            assert "VeilSearch" not in text, patch.name
+        assert "duckduckgo" not in text.lower(), patch.name
+        assert "google.onion" not in text.lower(), patch.name
+
+
+def test_patch_0010_installs_the_source_module(root):
+    """The VeilSearch the browser build installs is veil-browser/src/VeilSearch.sys.mjs."""
+    patch = (root / "veil-browser/patches/pending/0010-Google-is-the-only-search-engine.patch").read_text(encoding="utf-8")
+    lines = patch.splitlines()
+    start = lines.index("+++ b/browser/components/veil/VeilSearch.sys.mjs") + 2  # skip the @@ line
+    body = []
+    for line in lines[start:]:
+        if line.startswith("diff --git "):
+            break
+        body.append(line[1:])
+    src = (root / "veil-browser/src/VeilSearch.sys.mjs").read_text(encoding="utf-8").splitlines()
+    assert body == src

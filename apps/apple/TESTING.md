@@ -56,7 +56,7 @@ bash apps/apple/scripts/test_logic.sh
 
 `VeilTests` is XCTest, hosted in the app:
 
-- Address handling: `@scalvs` / `@cndctr` commands, the fragment prompt, search on the DuckDuckGo onion, HTTPS upgrades, refused `javascript:`, `data:`, and `file:` URLs, and local-network addresses.
+- Address handling: `@scalvs` / `@cndctr` commands, the fragment prompt, search on Google over Tor, HTTPS upgrades, refused `javascript:`, `data:`, and `file:` URLs, and local-network addresses.
 - The start-page words and colors against `veil-chrome` and the prototype shell.
 - The bundled app list against `veil-chrome/registry/registry.json`.
 - Content-rule JSON, tracker matches, and the referrer script.

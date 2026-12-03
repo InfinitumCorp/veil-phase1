@@ -38,7 +38,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/VeilSidePanel.sys.mjs |  62 ++++
  browser/components/veil/VeilSignIn.sys.mjs    | 101 ++++++
  .../veil/content/generated/.gitignore         |   3 +
- .../components/veil/content/home/home.html    |  60 ++++
+ .../components/veil/content/home/home.html    |  63 ++++
  browser/components/veil/content/home/home.js  | 178 ++++++++++
  .../components/veil/content/i18n/catalogs.js  |  35 ++
  browser/components/veil/content/i18n/i18n.css |  24 ++
@@ -50,7 +50,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/jar.mn                |  16 +
  browser/components/veil/moz.build             |  18 +
  .../modules/RemotePageAccessManager.sys.mjs   |  16 +
- 29 files changed, 1684 insertions(+), 2 deletions(-)
+ 29 files changed, 1687 insertions(+), 2 deletions(-)
  create mode 100644 browser/components/veil/AboutVeilHomeChild.sys.mjs
  create mode 100644 browser/components/veil/AboutVeilHomeParent.sys.mjs
  create mode 100644 browser/components/veil/VeilAppPanel.sys.mjs
@@ -981,10 +981,10 @@ index 0000000000000000000000000000000000000000..04b2a2519340537aaa35e9248c30ac0a
 +!.gitignore
 diff --git a/browser/components/veil/content/home/home.html b/browser/components/veil/content/home/home.html
 new file mode 100644
-index 0000000000000000000000000000000000000000..1b8df9147466a6f30984240c567af5a13a541ae3
+index 0000000000000000000000000000000000000000..a32da6212a51bac2062bae2c4e4e7462f74604c8
 --- /dev/null
 +++ b/browser/components/veil/content/home/home.html
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,63 @@
 +<!doctype html>
 +<html lang="en">
 +<head>
@@ -993,9 +993,12 @@ index 0000000000000000000000000000000000000000..1b8df9147466a6f30984240c567af5a1
 +  <!-- VEIL has one workspace and it is always anonymous: every connection
 +       goes over Tor. Nothing on this page loads from the network; the app
 +       list ships inside the browser and changes only through signed updates.
-+       The only external action is a search the user submits themselves. -->
++       The only external action is a search the user submits themselves.
++       Google is the only search engine. Google has no official onion search
++       service (checked 2026-12-02), so none is used: the search goes to the
++       clearnet Google Search address, over Tor. -->
 +  <meta http-equiv="Content-Security-Policy"
-+        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; form-action https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion; base-uri 'none'">
++        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; form-action https://www.google.com; base-uri 'none'">
 +  <meta name="referrer" content="no-referrer">
 +  <title>New tab</title>
 +  <link rel="stylesheet" href="../shared/veil.css">
@@ -1021,7 +1024,7 @@ index 0000000000000000000000000000000000000000..1b8df9147466a6f30984240c567af5a1
 +
 +  <main id="main">
 +    <form class="search" role="search" method="get"
-+          action="https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/">
++          action="https://www.google.com/search">
 +      <input id="q" name="q" type="search" placeholder="Search privately over Tor"
 +             autocomplete="off" spellcheck="false" aria-label="Search">
 +    </form>
