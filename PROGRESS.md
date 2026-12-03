@@ -41,6 +41,15 @@ Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and 
 - [ ] Direct "Continue with Google" and "Sign in with Apple" buttons wait for the Cumulus ID provider hint. Until then, the sign-in screens must name Google and Apple (store rules §1). The Apple app's Settings currently shows only "Sign in with Cumulus ID" and "Create a Cumulus ID", so this is still open. Show a provider only when `GET <issuer>/api/auth/providers` returns it.
 - [ ] Account deletion in the Android app waits for the app shell.
 
+## 3 December 2026 (Europe/Moscow), 12-hour round: gate re-run (Haiku session, _wt-veil-browser-12h, second pass)
+
+| Check | Result |
+| --- | --- |
+| `python -m pytest -q veil-qa/tests` | 278 passed, 3 skipped (e2e need the 16.0.3 upstream trees) |
+| `node --test veil-qa/tests/js` | 239 tests: 238 pass, 0 fail, 1 skipped |
+
+Checked this pass: Cognito has no code path (guard test in `veil-qa/tests/test_store_launch.py`); AdMob uses only Google TEST IDs; HRVST browser collector stays idle without a signed endpoint. No product code changed. Open items are unchanged and need William, another repo, or a Mac: the Cumulus ID `provider=` hint (infinitum-nexus, plus an ID server redeploy that needs his OK), the Android app shell, Swift/Xcode builds, production AdMob IDs, the HRVST consent-gate decision, and merges or deploys.
+
 ## 3 December 2026 (Europe/Moscow), 12-hour round: gate re-run (Haiku session, worktree _wt-veil-browser-12h)
 
 | Check | Result |
