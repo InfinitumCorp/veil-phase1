@@ -793,3 +793,21 @@ Open items are unchanged: a Linux build host, the MAR key ceremony, production A
 Audit of the store-launch rules against the tree: Cognito has no code path (only docs and the guard test); AdMob uses only Google TEST IDs; iOS deliberately has no App Tracking Transparency prompt (ads are non-personalized, nothing tracks across apps); the HRVST browser collector stays idle until a signed endpoint exists.
 
 Still open, needing William or another repo: Google and Apple buttons on the Cumulus ID sign-in screen (needs the `provider=` hint in infinitum-nexus and an ID server redeploy); Chrome parity items marked "Not copied" in `veil-browser/CHROME-PARITY.md` (confirm with William); Swift and Xcode builds (no Swift toolchain on this Windows host).
+
+## 3 December 2026 (Europe/Moscow), 12-hour round: gate re-run and store-rule audit
+
+| Check | Result |
+| --- | --- |
+| `python -m pytest -q veil-qa/tests` | 278 passed, 3 skipped (end-to-end tests need the 16.0.3 trees) |
+| `node --test veil-qa/tests/js` | 238 passed, 1 skipped, 0 failed |
+
+Audit against STORE-LAUNCH-RULES.md (no code change needed this pass):
+
+- **Cognito (§0):** no code path. Only RELEASE-NOTES.md, PROGRESS.md and the guard test mention it.
+- **Sign-in (§1):** Apple copy names Google and Apple (`VeilCopy.signInProviders`). The direct Google/Apple buttons still wait on the `provider=` hint in infinitum-nexus and an ID server redeploy (needs William's OK).
+- **Account deletion (§2):** Apple Settings > Account > Delete account exists (`LibraryViews.swift`, `BrowserModel.deleteAccount`). Web page `veil-chrome/site/account/delete/index.html` exists. Deletion URL domain `infinitumveil.app` is consistent across Swift and the Play doc.
+- **Privacy (§3):** `apps/apple/Veil/PrivacyInfo.xcprivacy` exists. `apps/android/docs/play-data-safety.md` exists. The Android side has no app shell yet, so its in-app deletion path is not built.
+- **Platform (§4):** `compileSdk` 35 in both Android libraries. `ITSAppUsesNonExemptEncryption` is set in Info.plist. No Swift toolchain on this host, so Xcode builds were not run.
+- **HRVST (§5):** unchanged. The consent-gate decision is still open with William.
+
+Still open: Cumulus ID `provider=` hint and redeploy, Swift/Xcode build on a Mac, Android app shell, production AdMob IDs, and William's HRVST consent decision.
