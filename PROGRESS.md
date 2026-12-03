@@ -2,6 +2,31 @@
 
 Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and how it was checked.
 
+## 3 December 2026 (Europe/Moscow), 12-hour round, Android test gate and audit of the round brief
+
+| Check | Result on DESKTOP-TUMOL3M |
+| --- | --- |
+| `apps/android: ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug` | BUILD SUCCESSFUL (26s; 2 tasks executed, 80 up to date) |
+| `pytest veil-qa/tests` | 278 passed, 3 skipped (e2e need the 16.0.3 trees) |
+| `node --test veil-qa/tests/js/` | 239 tests: 238 pass, 0 fail, 1 skipped |
+| Device (`adb devices`) | TECNO KM4 attached (14840705AJ005129); the Android modules are libraries with no APK, so no install, launch or FATAL EXCEPTION check applies |
+
+Audit against the round brief (no product code changed this round; each item was already in the tree):
+
+- **Cognito (store rules §0):** the only tracked references are this log and the `veil-qa/tests/test_store_launch.py` guard.
+- **HRVST:** the official collector is in `infinitum-common/static/hrvst-usage.js`; VEIL uses app id `veil-browser`; the
+  endpoint comes from config and stays unset, so collection is idle. No production host or secret was added. The
+  always-on collection still has no consent gate (store rules §5, William's decision).
+- **AdMob:** Google TEST IDs only, marked TEST; UMP runs before the first ad request.
+- **Google-only search (HAS_GOOGLE_ONLY=1):** Tor-mode search uses `https://www.google.com/search` over Tor. No official
+  Google onion search has been verified, so no `.onion` host is hard-coded. This fallback is a clearnet Google address
+  reached over Tor, not an onion service.
+- **Chrome parity (HAS_CHROME_CLONE=1):** the parity table from the earlier entries still applies; no new Chrome surface was added this round.
+
+Still open, not changed here: a Linux build host and the MAR key ceremony; the VEIL Android app shell (GeckoView) is not in
+this repo, so there is no APK to launch; production AdMob IDs; the Cumulus ID `provider=` hint (infinitum-nexus); and
+William's HRVST consent-gate decision.
+
 ## 3 December 2026 (Europe/Moscow), 12-hour round, gate re-run after the store-rules and HRVST briefs (04:59 MSK)
 
 | Check | Result on DESKTOP-TUMOL3M |
