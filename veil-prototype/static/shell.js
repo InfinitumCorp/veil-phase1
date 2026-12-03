@@ -274,7 +274,7 @@ function buildRows(value) {
       const url = toUrl(v);
       if (url) out.push({ icon: "↗", html: url, hint: "Open", run: () => go(url) });
     }
-    out.push({ icon: "⌕", html: `Search for “${v}”`, hint: "DuckDuckGo", run: () => go(`https://duckduckgo.com/?q=${encodeURIComponent(v)}`) });
+    out.push({ icon: "⌕", html: `Search for “${v}”`, hint: "Google", run: () => go(`https://www.google.com/search?q=${encodeURIComponent(v)}`) });
   }
   return out;
 }

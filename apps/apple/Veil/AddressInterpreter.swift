@@ -185,17 +185,28 @@ enum HostPolicy {
 }
 
 enum VeilSearch {
-    static let duckDuckGoOnion: URL = {
-        guard let url = URL(string: "https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/") else {
-            preconditionFailure("DuckDuckGo onion address is not a URL")
+    /// Google is the only search engine in VEIL (there is no engine picker).
+    /// Searches go over Tor like every other request.
+    ///
+    /// Tor mode: Google has no official onion search service. Checked
+    /// 2026-12-02: no Google documentation, no `Onion-Location` header on
+    /// google.com, and no authoritative Tor listing names one. So no `.onion`
+    /// host is used or guessed; the official clearnet Google Search URL is
+    /// used, over Tor. If Google ever publishes an official onion service,
+    /// change `google` here and nothing else.
+    static let google: URL = {
+        guard let url = URL(string: "https://www.google.com/search") else {
+            preconditionFailure("Google search address is not a URL")
         }
         return url
     }()
 
+    static let engineName = "Google"
+
     static func query(_ text: String) -> URL {
-        var components = URLComponents(url: duckDuckGoOnion, resolvingAgainstBaseURL: false)
+        var components = URLComponents(url: google, resolvingAgainstBaseURL: false)
         components?.queryItems = [URLQueryItem(name: "q", value: text)]
-        return components?.url ?? duckDuckGoOnion
+        return components?.url ?? google
     }
 }
 
@@ -299,7 +310,7 @@ enum AddressSuggestions {
                 rows.append(AddressSuggestion(icon: "↗", title: url.absoluteString, hint: "Open", kind: .open(url), isCommand: false))
                 rows.append(searchRow(text))
             case .search(let url):
-                rows.append(AddressSuggestion(icon: "⌕", title: "Search for “\(text)”", hint: "DuckDuckGo", kind: .search(url), isCommand: false))
+                rows.append(AddressSuggestion(icon: "⌕", title: "Search for “\(text)”", hint: VeilSearch.engineName, kind: .search(url), isCommand: false))
             case .blocked(let reason):
                 rows.append(AddressSuggestion(icon: "·", title: reason, hint: "Blocked", kind: .blocked(reason), isCommand: false))
             case .empty, .command:
@@ -313,7 +324,7 @@ enum AddressSuggestions {
         AddressSuggestion(
             icon: "⌕",
             title: "Search for “\(text)”",
-            hint: "DuckDuckGo",
+            hint: VeilSearch.engineName,
             kind: .search(VeilSearch.query(text)),
             isCommand: false
         )

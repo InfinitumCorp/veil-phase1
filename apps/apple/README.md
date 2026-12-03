@@ -8,7 +8,7 @@ The app list is `Veil/Resources/registry.json`, a copy of `veil-chrome/registry/
 
 - Tabs, the address bar, and the start page, including Mail, Apps, Sign In, bookmarks, `/CNDCTR/` and SCALVS.ai in the bottom row, and FABRIC in the footer.
 - Address-bar commands `@scalvs`, `@scalus`, `@cndctr`, and `@conductor`. A command opens that app in the side panel. The prompt is placed in the URL fragment, so it is not sent to a server, a search engine, or history.
-- Search uses the same DuckDuckGo onion address as the start page.
+- Search is Google only (no engine picker), over Tor, on the clearnet Google Search URL; Google has no official onion search service (checked 2026-12-02), so none is used.
 - `WKWebView` with a non-persistent data store. Bookmarks and history are kept in memory and discarded when VEIL closes, unless Wipe on close is turned off in Settings.
 - Tracker and ad blocking through `WKContentRuleList`, third-party cookie blocking, and HTTPS-only. Onion addresses may stay on HTTP, because the onion address is the encryption. Local and private addresses are refused.
 - WebKit privacy settings that do not pretend this is desktop Tor Browser: no custom user agent, no automatic popups, no camera or microphone, no autoplay, quirks mode off.
