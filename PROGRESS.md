@@ -860,3 +860,23 @@ Audit against STORE-LAUNCH-RULES.md (no code change needed this pass):
 - **HRVST (§5):** unchanged. The consent-gate decision is still open with William.
 
 Still open: Cumulus ID `provider=` hint and redeploy, Swift/Xcode build on a Mac, Android app shell, production AdMob IDs, and William's HRVST consent decision.
+
+## 3 December 2026 (Europe/Moscow), 12-hour round: gate re-run, scope check, open decisions
+
+| Check | Result |
+| --- | --- |
+| `python -m pytest -q veil-qa/tests` | 278 passed, 3 skipped |
+| `node --test veil-qa/tests/js` | 238 passed, 1 skipped, 0 failed |
+| `apps/android: ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug` | BUILD SUCCESSFUL (exit 0) |
+| Device 14840705AJ005129 logcat | 0 `FATAL EXCEPTION` lines. No APK to install: `veil-ads` and `veil-hrvst` are AAR libraries |
+
+Checked against the round brief, no product code changed:
+
+- **Cognito:** no code path. Only the guard test, this log and RELEASE-NOTES.md mention it.
+- **AdMob:** TEST IDs only, labelled TEST. No production or sister-product unit IDs.
+- **HRVST:** collector wired in the VEIL browser (`veil-browser/src/VeilHRVST.sys.mjs`, app `veil-browser`), Apple (`HRVSTUsage.swift`) and Android (`veil-hrvst`). All stay idle until a real `/v1/usage` endpoint is configured. No host is invented.
+- **Google-only search:** `VeilSearch.sys.mjs` removes every other engine. No `.onion` host. The Tor-mode fallback is commented in code. Grep finds no DuckDuckGo, Bing, Yahoo or other engine in shipped VEIL source.
+- **Chrome parity:** the rows marked "Not copied" in `veil-browser/CHROME-PARITY.md` are deliberate. The round brief asks for profiles and a password-manager surface. Both would let sites link sessions, which breaks VEIL's one-workspace, New Identity rule. **William must decide** whether to override this. The current build keeps the explainer pages.
+- **Store rules §5:** HRVST always-on collection still needs William's consent-gate decision before store review. Code is unchanged, as the rules require.
+
+Still open, and not buildable on this Windows host: an Android app shell (so in-app account deletion on Android is not built), the Swift/Xcode build, the Linux reproducible build, the MAR key ceremony, production AdMob IDs, and the Cumulus ID `provider=` hint with its server redeploy (infinitum-nexus repo, needs William's OK).
