@@ -2,6 +2,19 @@
 
 Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and how it was checked.
 
+## 3 December 2026 (Europe/Moscow), gate re-run, 12-hour round
+
+| Check | Result on DESKTOP-TUMOL3M |
+| --- | --- |
+| `apps/android: ./gradlew assembleDebug testDebugUnitTest lintDebug` | BUILD SUCCESSFUL |
+| `node --test veil-qa/tests/js/` | 238 passed, 1 skipped |
+| `pytest veil-qa/tests` | 277 passed, 3 skipped (e2e need the 16.0.3 trees) |
+| Device | TECNO KM4 attached; Android modules are libraries with no APK, so nothing to install or launch |
+
+No code change. AdMob (TEST IDs, UMP), HRVST (`veil-browser`), Google-only search (Tor mode uses clearnet Google over Tor; no
+official onion exists) and the Chrome parity table are all in place. No TODO/FIXME left in the tree, no Cognito path.
+Open items are unchanged and need a Linux build host, the MAR key ceremony, or a GeckoView app this repo does not contain.
+
 ## 3 December 2026 (Europe/Moscow), store launch rules (consent, deletion, privacy)
 
 | Check | Result on DESKTOP-TUMOL3M |
