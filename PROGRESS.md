@@ -648,3 +648,11 @@ python -m pytest -q veil-qa/tests
   VEIL's Linux build hardware, not on this Windows PC.
 - On a running build, check the side panel next to Firefox's sidebar when that
   is moved to the right.
+
+## Android gate, 3 Dec 2026 (this session)
+
+- `./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug` in `apps/android`: BUILD SUCCESSFUL (exit 0). Most tasks were up-to-date from cache; only lint on `veil-ads` and `veil-hrvst` re-ran.
+- Device install and launch: not applicable. `veil-ads` and `veil-hrvst` are library modules (AAR), and the repo has no Android app module, so no APK exists to install. One device (14840705AJ005129) was attached; logcat showed no FATAL EXCEPTION.
+- HRVST collector parity: `infinitum-common/static/hrvst-usage.js` matches the official `_wt-hrvst-claude-8h/src/collector/hrvst-usage.js` byte-for-byte except CRLF line endings. No change needed.
+- Cognito: no sign-in path references it in code; `veil-qa/tests/test_store_launch.py` proves it is not offered.
+- Still open this round: Chrome-parity feature list (not started), Tor-mode Google fallback comment check, and the consent-gate note for HRVST store review.
