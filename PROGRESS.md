@@ -2,6 +2,18 @@
 
 Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and how it was checked.
 
+## 3 December 2026 (Europe/Moscow), gate re-run at session start
+
+| Check | Result on DESKTOP-TUMOL3M |
+| --- | --- |
+| `apps/android: ./gradlew assembleDebug testDebugUnitTest lintDebug` | BUILD SUCCESSFUL |
+| `node --test veil-qa/tests/js/` | 238 passed, 1 skipped |
+| `pytest veil-qa/tests` | 268 passed, 3 skipped (the e2e tests need the 16.0.3 trees) |
+| Device | TECNO KM4 attached; Android modules are libraries with no APK, so nothing to install or launch |
+
+No code change. Branch was in sync with origin. Open items are unchanged (see "Still open" below): they need a Linux build host,
+the MAR key ceremony, or a Fenix/GeckoView app that this repo does not contain.
+
 ## 3 December 2026 (Europe/Moscow), more Chrome names (patch 0011 recut)
 
 | Check | Result on DESKTOP-TUMOL3M |
