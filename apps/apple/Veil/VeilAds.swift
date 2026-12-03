@@ -5,6 +5,9 @@ import VeilLogic
 import GoogleMobileAds
 import UIKit
 #endif
+#if os(iOS) && canImport(UserMessagingPlatform)
+import UserMessagingPlatform
+#endif
 
 /// Google AdMob on iOS: one standard banner on the start page and a paced
 /// interstitial when a new tab opens. macOS has no Google Mobile Ads SDK, so
@@ -13,19 +16,30 @@ import UIKit
 /// IDs: `AdPolicy` reads them from Info.plist. The repository carries only
 /// Google's TEST IDs (see `generate_project.py`); a Release build refuses them.
 ///
+/// Google's User Messaging Platform (UMP) consent form runs before any ad
+/// request (required in the EEA and UK). Until `canRequestAds` is true, or when
+/// the UMP module is missing from the build, no ad is requested and the start
+/// page keeps its ad slot empty.
+///
 /// Requests ask for non-personalized ads (`npa=1`). VEIL never shows the App
-/// Tracking Transparency prompt, so the SDK gets no advertising identifier.
+/// Tracking Transparency prompt (it does not track across other companies' apps
+/// or sites), so the SDK gets no advertising identifier.
 /// The SDK's own connections do not go through VEIL's Tor proxy: only the
 /// browsing web view is proxied (see README, "Ads").
 @MainActor
-final class VeilAds {
+final class VeilAds: ObservableObject {
     static let shared = VeilAds()
 
     let decision: AdPolicy.Decision
+    /// True once the UMP form has run and Google allows ad requests.
+    @Published private(set) var consented = false
+    /// True when Settings must offer a way to reopen the consent choices.
+    @Published private(set) var privacyOptionsRequired = false
     private var pacer = InterstitialPacer()
 
     #if os(iOS) && canImport(GoogleMobileAds)
     private var started = false
+    private var gathering = false
     private var interstitial: InterstitialAd?
     private var loadingInterstitial = false
     private let presentation = InterstitialPresentation()
@@ -46,10 +60,48 @@ final class VeilAds {
         decision = AdPolicy.decide(info: info, debugBuild: debug, platformSupportsAds: supported)
     }
 
-    var bannerUnitID: String? { decision.ids?.banner }
+    var bannerUnitID: String? { consented ? decision.ids?.banner : nil }
 
-    /// Starts the SDK once and preloads the first interstitial.
+    /// Runs the UMP consent flow, then starts the SDK once and preloads the first interstitial.
     func start() {
+        #if os(iOS) && canImport(GoogleMobileAds) && canImport(UserMessagingPlatform)
+        guard decision.isOn, !started, !gathering else { return }
+        gathering = true
+        ConsentInformation.shared.requestConsentInfoUpdate(with: RequestParameters()) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let root = VeilAds.topViewController() else {
+                    self?.gathering = false
+                    return
+                }
+                ConsentForm.loadAndPresentIfRequired(from: root) { [weak self] _ in
+                    Task { @MainActor in self?.consentFinished() }
+                }
+            }
+        }
+        #endif
+    }
+
+    /// Settings, Privacy: reopen the consent choices (shown when `privacyOptionsRequired`).
+    func showPrivacyOptions() {
+        #if os(iOS) && canImport(GoogleMobileAds) && canImport(UserMessagingPlatform)
+        guard let root = VeilAds.topViewController() else { return }
+        ConsentForm.presentPrivacyOptionsForm(from: root) { [weak self] _ in
+            Task { @MainActor in self?.consentFinished() }
+        }
+        #endif
+    }
+
+    #if os(iOS) && canImport(GoogleMobileAds) && canImport(UserMessagingPlatform)
+    private func consentFinished() {
+        gathering = false
+        privacyOptionsRequired = ConsentInformation.shared.privacyOptionsRequirementStatus == .required
+        guard ConsentInformation.shared.canRequestAds else { return }
+        consented = true
+        startSDK()
+    }
+    #endif
+
+    private func startSDK() {
         #if os(iOS) && canImport(GoogleMobileAds)
         guard decision.isOn, !started else { return }
         started = true
@@ -65,7 +117,7 @@ final class VeilAds {
 
     /// The browser opened a new tab: show an interstitial when one is due and ready.
     func noteNewTab(now: Date = Date()) {
-        guard decision.isOn else { return }
+        guard decision.isOn, consented else { return }
         guard pacer.noteNewTab(now: now) else { return }
         #if os(iOS) && canImport(GoogleMobileAds)
         guard let ad = interstitial, let root = VeilAds.topViewController() else {
@@ -156,10 +208,12 @@ private struct BannerAdRepresentable: UIViewRepresentable {
 /// (macOS, unit tests, or a Release build without production IDs).
 @MainActor
 struct VeilAdBanner: View {
+    @ObservedObject private var ads = VeilAds.shared
+
     @ViewBuilder
     var body: some View {
         #if os(iOS) && canImport(GoogleMobileAds)
-        if let unit = VeilAds.shared.bannerUnitID {
+        if let unit = ads.bannerUnitID {
             BannerAdRepresentable(unitID: unit)
                 .frame(width: 320, height: 50)
                 .frame(maxWidth: .infinity)

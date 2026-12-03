@@ -32,6 +32,9 @@ struct CumulusConfig: Equatable {
     var tokenURL: URL
     var clientID: String
     var redirectURI: URL
+    /// Where Cumulus://ID deletes an account, from `cid.delete_account_url` when the
+    /// registry names one. Nil means the app uses the product's own deletion page.
+    var deleteAccountURL: URL? = nil
 }
 
 enum CumulusSignInError: Error, Equatable {
@@ -62,13 +65,22 @@ enum CumulusConfigReader {
             try validate(url, field: field, allowLoopbackHTTP: allowLoopbackHTTP)
             return url
         }
+        var deleteURL: URL?
+        if let text = cid["delete_account_url"] as? String, !text.isEmpty {
+            guard let parsed = URL(string: text) else {
+                throw CumulusSignInError.message("cid.delete_account_url must be a plain https:// address")
+            }
+            try validate(parsed, field: "delete_account_url", allowLoopbackHTTP: allowLoopbackHTTP)
+            deleteURL = parsed
+        }
         return CumulusConfig(
             issuer: try url("issuer"),
             issuerString: values["issuer"] ?? "",
             authorizeURL: try url("authorize_url"),
             tokenURL: try url("token_url"),
             clientID: values["client_id"] ?? "",
-            redirectURI: try url("redirect_uri")
+            redirectURI: try url("redirect_uri"),
+            deleteAccountURL: deleteURL
         )
     }
 
@@ -214,7 +226,9 @@ final class CumulusSession {
 
     var enabled: Bool { config != nil }
 
-    func authorizeURL() throws -> URL {
+    /// `create` asks the issuer to open its "Create a Cumulus ID" step; the person
+    /// then comes back to the same redirect already signed in.
+    func authorizeURL(create: Bool = false) throws -> URL {
         guard let config else { throw CumulusSignInError.message("Cumulus://ID is not configured in this build") }
         let verifier = random()
         let state = random()
@@ -231,6 +245,7 @@ final class CumulusSession {
             URLQueryItem(name: "code_challenge", value: PKCE.challenge(for: verifier)),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
         ]
+        if create { components?.queryItems?.append(URLQueryItem(name: "prompt", value: "create")) }
         guard let url = components?.url else {
             throw CumulusSignInError.message("Cumulus://ID is not configured in this build")
         }

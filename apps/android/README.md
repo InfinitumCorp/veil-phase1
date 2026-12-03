@@ -16,6 +16,8 @@ build (wrapper, AGP 8.7.3, compileSdk 35) with one library, `veil-ads/`, the AdM
 release build refuses TEST IDs and shows none until Infinitum's production IDs replace them in
 the build. No production ID is in this repository, and the test fails if one is committed.
 
+**Consent:** `VeilAds.start(activity)` runs Google's UMP form (`VeilConsent`, user-messaging-platform 3.1.0) first; no ad request is made until Google says `canRequestAds`. Settings must show "Privacy options" when `consent().privacyOptionsRequired()`. Play data safety answers: `docs/play-data-safety.md`.
+
 **Tor:** the AdMob SDK connects on its own, outside VEIL's Tor proxy, so the ad server sees the
 device's IP. Decide that before shipping production IDs (same note as iOS).
 

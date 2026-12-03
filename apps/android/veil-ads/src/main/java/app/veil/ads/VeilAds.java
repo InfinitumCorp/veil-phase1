@@ -40,6 +40,8 @@ public final class VeilAds {
     private final Context app;
     private final AdPolicy.Decision decision;
     private final InterstitialPacer pacer = new InterstitialPacer();
+    private VeilConsent consent;
+    private boolean consented;
     private boolean started;
     private boolean loading;
     private InterstitialAd interstitial;
@@ -55,9 +57,24 @@ public final class VeilAds {
 
     public boolean isOn() { return decision.isOn(); }
 
-    /** Starts the SDK once and preloads the first interstitial. */
-    public void start() {
+    /**
+     * Runs Google's UMP consent form first (STORE-LAUNCH-RULES, section 3), then starts the SDK
+     * once and preloads the first interstitial. No ad request is made before consent allows it.
+     */
+    public void start(Activity activity) {
         if (!decision.isOn() || started) return;
+        if (consent == null) consent = new VeilConsent(activity);
+        consent.gather(activity, allowed -> {
+            consented = allowed;
+            if (allowed) startSdk();
+        });
+    }
+
+    /** The consent helper, for the Settings "Privacy options" entry; null before {@link #start}. */
+    public VeilConsent consent() { return consent; }
+
+    private void startSdk() {
+        if (!decision.isOn() || started || !consented) return;
         started = true;
         MobileAds.setRequestConfiguration(new RequestConfiguration.Builder().build());
         MobileAds.setAppMuted(true);
@@ -67,7 +84,7 @@ public final class VeilAds {
 
     /** The standard 320x50 banner, or null when ads are off. Add it to the start page's ad slot. */
     public AdView newBanner(Activity activity) {
-        if (!decision.isOn()) return null;
+        if (!decision.isOn() || !consented) return null;
         AdView view = new AdView(activity);
         view.setAdSize(AdSize.BANNER);
         view.setAdUnitId(decision.ids.banner);
@@ -80,7 +97,7 @@ public final class VeilAds {
 
     /** The browser opened a new tab: show an interstitial when one is due and ready. */
     public void noteNewTab(Activity activity) {
-        if (!decision.isOn() || !pacer.noteNewTab(System.currentTimeMillis())) return;
+        if (!decision.isOn() || !consented || !pacer.noteNewTab(System.currentTimeMillis())) return;
         InterstitialAd ad = interstitial;
         if (ad == null) {
             loadInterstitial();
@@ -101,6 +118,7 @@ public final class VeilAds {
     public void resetForNewIdentity() {
         pacer.reset();
         interstitial = null;
+        if (!consented) return;
         loadInterstitial();
     }
 
@@ -111,7 +129,7 @@ public final class VeilAds {
     }
 
     private void loadInterstitial() {
-        if (!started || interstitial != null || loading || !decision.isOn()) return;
+        if (!started || !consented || interstitial != null || loading || !decision.isOn()) return;
         loading = true;
         InterstitialAd.load(app, decision.ids.interstitial, request(), new InterstitialAdLoadCallback() {
             @Override public void onAdLoaded(InterstitialAd ad) { loading = false; interstitial = ad; }

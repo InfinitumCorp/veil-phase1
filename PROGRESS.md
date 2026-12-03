@@ -2,6 +2,26 @@
 
 Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and how it was checked.
 
+## 3 December 2026 (Europe/Moscow), store launch rules (consent, deletion, privacy)
+
+| Check | Result on DESKTOP-TUMOL3M |
+| --- | --- |
+| `apps/android: ./gradlew assembleDebug testDebugUnitTest lintDebug` | BUILD SUCCESSFUL |
+| `pytest veil-qa/tests` | 277 passed, 3 skipped (e2e need the 16.0.3 trees) |
+| Device | TECNO KM4 attached; Android modules are libraries with no APK, nothing to install or launch |
+
+- Android: `VeilConsent` (Google UMP 3.1.0) runs before any ad request; `VeilAds.start(activity)` waits for `canRequestAds`.
+  `apps/android/docs/play-data-safety.md` records data types, permissions, deletion and the target-API/bundle rules.
+- iOS: `PrivacyInfo.xcprivacy` declares account, usage, ad data and required-reason APIs; UMP before the ad SDK; no ATT
+  prompt (non-personalized ads only); Settings > Account has Delete account and a privacy link; sign-in stays Cumulus ID
+  (`prompt=create` for Create a Cumulus ID) and names Google and Apple; no app-local Google/Apple SDK login.
+- Web: `veil-chrome/site/account/delete/index.html` is the public deletion URL Play needs.
+- **Store review gap (William's decision pending):** HRVST always-on collection (`veil-hrvst` on Android, the HRVST
+  client in the iOS app and the browser side panel) has no consent gate. App Store 5.1.1/5.1.2 and Play's User Data policy
+  would need one in front of `VeilUsage` / the iOS usage sender. Code left unchanged; no new collection added.
+- Google and Apple direct buttons stay hidden until Cumulus ID accepts `provider=` on authorize and
+  `/api/auth/providers` lists them. No client IDs or keys were invented.
+
 ## 3 December 2026 (Europe/Moscow), stale comment in VeilAds
 
 | Check | Result on DESKTOP-TUMOL3M |

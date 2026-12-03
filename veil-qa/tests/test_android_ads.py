@@ -35,7 +35,7 @@ def test_manifest_uses_test_ids_marked_test():
 
 @pytest.mark.skipif(not (shutil.which("javac") and shutil.which("java")), reason="no JDK")
 def test_java_policy_and_pacer():
-    sources = [str(p) for p in MOD.rglob("*.java") if "androidTest" not in p.parts and p.name not in ("VeilAds.java", "AdsJUnitTest.java")]
+    sources = [str(p) for p in MOD.rglob("*.java") if "androidTest" not in p.parts and p.name not in ("VeilAds.java", "VeilConsent.java", "AdsJUnitTest.java")]
     with tempfile.TemporaryDirectory() as out:
         subprocess.run(["javac", "-encoding", "UTF-8", "-d", out, *sources], check=True)
         r = subprocess.run(["java", "-cp", out, "app.veil.ads.AdsTest"], capture_output=True, text=True)
@@ -52,3 +52,30 @@ def test_gradle_project_pins_sdk_and_has_no_secrets():
             continue  # gitignored build outputs; the rule is about what is committed
         assert p.suffix not in {".jks", ".keystore", ".apk", ".aab"}, p
     assert (root / "gradlew").is_file() and (root / "gradle/wrapper/gradle-wrapper.properties").is_file()
+
+
+def test_ump_consent_runs_before_ads():
+    ads = (MOD / "src/main/java/app/veil/ads/VeilAds.java").read_text(encoding="utf-8")
+    consent = (MOD / "src/main/java/app/veil/ads/VeilConsent.java").read_text(encoding="utf-8")
+    gradle = (MOD / "build.gradle.kts").read_text(encoding="utf-8")
+    assert "user-messaging-platform:3.1.0" in gradle
+    assert "loadAndShowConsentFormIfRequired" in consent and "requestConsentInfoUpdate" in consent
+    # the SDK starts and ads load only after consent allows it
+    assert ads.index("consent.gather") < ads.index("MobileAds.initialize")
+    assert "!consented" in ads and "public void start(Activity" in ads
+
+
+def test_play_data_safety_matches_the_code():
+    doc = (MOD.parent / "docs" / "play-data-safety.md").read_text(encoding="utf-8")
+    manifests = "".join(p.read_text(encoding="utf-8") for p in MOD.parent.glob("*/src/main/AndroidManifest.xml"))
+    perms = set(re.findall(r'uses-permission android:name="([^"]+)"', manifests))
+    assert perms == {"android.permission.INTERNET"}, perms
+    assert "`INTERNET`" in doc and "AD_ID" in doc
+    for needed in ("User Messaging Platform", "targetSdk", "bundleRelease", "account/delete", "consent gate"):
+        assert needed in doc, needed
+
+
+def test_deletion_page_exists_for_play_and_app_store():
+    page = (ROOT / "veil-chrome/site/account/delete/index.html").read_text(encoding="utf-8")
+    assert "Delete your Cumulus ID account" in page and "id.cumuluscloud.app" in page
+    assert "<form" not in page and "password" not in page.lower()  # never collects credentials

@@ -452,11 +452,26 @@ final class BrowserModel: ObservableObject {
         usage.track("history_clear")
     }
 
-    func signIn() {
+    var isSignedIn: Bool { accountName != nil }
+
+    /// Cumulus://ID's deletion page: the issuer's own when the registry names one, else the product's.
+    var deleteAccountURL: URL? {
+        cumulus.config?.deleteAccountURL ?? URL(string: "https://\(VeilCopy.productDomain)\(VeilCopy.deleteAccountPath)")
+    }
+
+    var privacyPolicyURL: URL? { URL(string: "https://\(VeilCopy.productDomain)\(VeilCopy.privacyPolicyPath)") }
+
+    func deleteAccount() {
+        guard let url = deleteAccountURL else { return }
+        menuOpen = false
+        openURL(url, newTab: true)
+    }
+
+    func signIn(create: Bool = false) {
         appsMenuOpen = false
         if cumulus.enabled {
             do {
-                openURL(try cumulus.authorizeURL(), newTab: true)
+                openURL(try cumulus.authorizeURL(create: create), newTab: true)
             } catch {
                 toast = "Cumulus://ID is not available."
             }

@@ -203,6 +203,7 @@ def main() -> None:
         "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
         "CODE_SIGN_IDENTITY": "",
         "CODE_SIGN_STYLE": "Manual",
+        "DEVELOPMENT_TEAM": "WBD4HHG5RP",  # Infinitum Corporation Apple Developer Team ID (public, not a secret)
         "CODE_SIGNING_ALLOWED": "NO",
         "CODE_SIGNING_REQUIRED": "NO",
         "CURRENT_PROJECT_VERSION": "1",
@@ -230,6 +231,7 @@ def main() -> None:
     test_common = {
         "CODE_SIGN_IDENTITY": "",
         "CODE_SIGN_STYLE": "Manual",
+        "DEVELOPMENT_TEAM": "WBD4HHG5RP",  # Infinitum Corporation Apple Developer Team ID (public, not a secret)
         "CODE_SIGNING_ALLOWED": "NO",
         "CODE_SIGNING_REQUIRED": "NO",
         "CURRENT_PROJECT_VERSION": "1",

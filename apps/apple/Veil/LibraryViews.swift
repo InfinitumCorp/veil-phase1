@@ -4,11 +4,34 @@ struct SettingsView: View {
     @ObservedObject var model: BrowserModel
     @Environment(\.dismiss) private var dismiss
     @State private var bridges = ""
+    @State private var confirmingDelete = false
+    @ObservedObject private var ads = VeilAds.shared
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 header("Settings")
+                section(VeilCopy.accountSection)
+                Text(model.isSignedIn ? (model.accountName ?? VeilCopy.chipSignedIn) : VeilCopy.signInProviders)
+                    .font(VeilFont.text(12))
+                    .foregroundStyle(VeilColor.inkQuiet)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 8)
+                if !model.isSignedIn {
+                    accountButton("Sign in with Cumulus ID", id: "settings.signin") { model.signIn() }
+                    accountButton(VeilCopy.createAccount, id: "settings.create") { model.signIn(create: true) }
+                } else {
+                    accountButton(VeilCopy.deleteAccount, id: "settings.delete") { confirmingDelete = true }
+                }
+                if model.privacyPolicyURL != nil {
+                    accountButton(VeilCopy.privacyPolicy, id: "settings.privacy") {
+                        if let url = model.privacyPolicyURL { model.openURL(url, newTab: true) }
+                        dismiss()
+                    }
+                }
+                if ads.privacyOptionsRequired {
+                    accountButton("Privacy options", id: "settings.adchoices") { ads.showPrivacyOptions() }
+                }
                 section("Privacy")
                 row("Wipe on close") {
                     Toggle("", isOn: wipeBinding)
@@ -85,6 +108,25 @@ struct SettingsView: View {
         .onAppear {
             bridges = model.settings.tor.bridgeLines.joined(separator: "\n")
         }
+        .confirmationDialog(VeilCopy.deleteAccountConfirm, isPresented: $confirmingDelete, titleVisibility: .visible) {
+            Button(VeilCopy.deleteAccount, role: .destructive) {
+                model.deleteAccount()
+                dismiss()
+            }
+            Button("Cancel", role: .cancel) { }
+        }
+    }
+
+    private func accountButton(_ title: String, id: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(.plain)
+            .font(VeilFont.text(12))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .overlay(RoundedRectangle(cornerRadius: 2).stroke(VeilColor.ink, lineWidth: 1))
+            .padding(.horizontal, 14)
+            .padding(.bottom, 8)
+            .accessibilityIdentifier(id)
     }
 
     private var wipeBinding: Binding<Bool> {
