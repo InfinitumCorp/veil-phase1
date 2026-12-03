@@ -2,6 +2,15 @@
 
 Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and how it was checked.
 
+## 3 December 2026 (Europe/Moscow), stale comment in VeilAds
+
+| Check | Result on DESKTOP-TUMOL3M |
+| --- | --- |
+| `apps/android: ./gradlew assembleDebug testDebugUnitTest lintDebug` | BUILD SUCCESSFUL |
+| `pytest veil-qa/tests/test_android_ads.py` | 4 passed |
+
+`VeilAds.java` header no longer says nothing was compiled or run; it now matches the README. Comment only.
+
 ## 3 December 2026 (Europe/Moscow), gate re-run at session start
 
 | Check | Result on DESKTOP-TUMOL3M |

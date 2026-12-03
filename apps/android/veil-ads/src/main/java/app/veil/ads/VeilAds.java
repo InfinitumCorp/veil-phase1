@@ -23,10 +23,11 @@ import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback;
  * Google AdMob on Android: one standard banner on the start page and a paced interstitial
  * when a new tab opens. Mirrors apps/apple/Veil/VeilAds.swift. Main thread only.
  *
- * NOTE: this file needs the Google Mobile Ads SDK (com.google.android.gms:play-services-ads)
- * and is compiled only by the Android app build; the policy and pacing logic beside it are
- * plain Java and tested by veil-qa/tests/test_android_ads.py. No Android target exists in
- * this repository yet, so nothing here has been run on a device.
+ * NOTE: compiled against the Google Mobile Ads SDK (com.google.android.gms:play-services-ads)
+ * by the Gradle build in apps/android; the policy and pacing logic beside it are plain Java,
+ * also tested by veil-qa/tests/test_android_ads.py. There is no VEIL Android app in this
+ * repository yet, so the adapter has been built and the manifest tested on a device, but not
+ * run inside a browser.
  *
  * Requests are non-personalized (npa=1) and ad audio is muted. The SDK's own connections do
  * not go through VEIL's Tor proxy (see README, "Ads").
