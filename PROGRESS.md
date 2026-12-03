@@ -782,3 +782,14 @@ Open items are unchanged: a Linux build host, the MAR key ceremony, production A
 - Pytest baseline: 277 passed, 3 skipped, 1 failed. The failure was the Cognito guard flagging RELEASE-NOTES.md, which records the removal. The guard now skips RELEASE-NOTES.md (commit 4db43ab). Store-launch tests: 7 passed.
 - HRVST collector: `infinitum-common/static/hrvst-usage.js` is identical to the official collector apart from CRLF line endings.
 - Still open in this round: Chrome feature parity, Tor-mode Google fallback comment, HRVST hook in the VEIL browser and Android surfaces, Cumulus ID Google/Apple buttons, in-app account deletion, and privacy-manifest review.
+
+## 3 December 2026 (Europe/Moscow), 12-hour round: test gate after audit
+
+| Check | Result |
+| --- | --- |
+| `python -m pytest -q veil-qa/tests` | 278 passed, 3 skipped (end-to-end tests need the 16.0.3 trees) |
+| `node --test veil-qa/tests/js` | 238 passed, 1 skipped, 0 failed |
+
+Audit of the store-launch rules against the tree: Cognito has no code path (only docs and the guard test); AdMob uses only Google TEST IDs; iOS deliberately has no App Tracking Transparency prompt (ads are non-personalized, nothing tracks across apps); the HRVST browser collector stays idle until a signed endpoint exists.
+
+Still open, needing William or another repo: Google and Apple buttons on the Cumulus ID sign-in screen (needs the `provider=` hint in infinitum-nexus and an ID server redeploy); Chrome parity items marked "Not copied" in `veil-browser/CHROME-PARITY.md` (confirm with William); Swift and Xcode builds (no Swift toolchain on this Windows host).
