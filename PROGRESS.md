@@ -2,6 +2,26 @@
 
 Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and how it was checked.
 
+## 3 December 2026 (Europe/Moscow), 12-hour round gate, HRVST collector check
+
+| Check | Result on DESKTOP-TUMOL3M |
+| --- | --- |
+| `apps/android: ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug` | BUILD SUCCESSFUL (1m 51s) |
+| `pytest veil-qa/tests` | 278 passed, 3 skipped (e2e need the 16.0.3 trees) |
+| `node --test veil-qa/tests/js/` | 239 tests: 238 pass, 0 fail, 1 skipped |
+| Device (`adb devices`) | TECNO KM4 attached; Android modules are libraries with no APK, so nothing to install or launch and no FATAL EXCEPTION check applies |
+
+- HRVST: `infinitum-common/static/hrvst-usage.js` is byte-identical to the official collector
+  (`_wt-hrvst-claude-8h/src/collector/hrvst-usage.js`) once CRLF line endings are ignored. No endpoint is set, so
+  collection stays idle; no production host or secret was added.
+- Cognito: no tracked source path contains `cognito` outside `PROGRESS.md` and the `test_store_launch.py` guard.
+- AdMob: only Google TEST IDs in the Android and Apple sources; no production unit IDs.
+- Search and Chrome parity: unchanged from the earlier entries (patches 0010 and 0011).
+
+No product code changed this round; this entry records the gate re-run only. Open items are unchanged: a Linux build
+host, the MAR key ceremony, production AdMob IDs, a VEIL Android app, William's HRVST consent-gate decision (see
+"Store review gap" above), and the Cumulus ID `provider=` authorize hint in infinitum-nexus.
+
 ## 3 December 2026 (Europe/Moscow), Cognito-absent regression test
 
 | Check | Result on DESKTOP-TUMOL3M |
