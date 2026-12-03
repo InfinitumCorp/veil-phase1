@@ -2,6 +2,18 @@
 
 Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and how it was checked.
 
+## 3 December 2026 (Europe/Moscow), Cognito-absent regression test
+
+| Check | Result on DESKTOP-TUMOL3M |
+| --- | --- |
+| `apps/android: ./gradlew assembleDebug testDebugUnitTest lintDebug` | BUILD SUCCESSFUL |
+| `node --test veil-qa/tests/js/` | passed (no failures) |
+| `pytest veil-qa/tests` | 278 passed, 3 skipped (e2e need the 16.0.3 trees) |
+| Device | TECNO KM4 attached; Android modules are libraries with no APK, nothing to install or launch |
+
+Store rules section 0: the repo has no Cognito/Amplify sign-in path, setting or dependency. `test_store_launch.py` now fails if
+`cognito`, `aws-amplify` or `COGNITO_` appears in any tracked source file (outside `work/` scratch and this log).
+
 ## 3 December 2026 (Europe/Moscow), gate re-run, 12-hour round
 
 | Check | Result on DESKTOP-TUMOL3M |

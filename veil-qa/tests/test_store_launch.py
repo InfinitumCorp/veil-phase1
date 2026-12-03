@@ -64,3 +64,22 @@ def test_create_account_uses_prompt_create_and_keeps_pkce():
 def test_apple_team_id_is_set_when_a_team_is_configured():
     gen = _src("apps/apple/scripts/generate_project.py")
     assert not re.search(r"DEVELOPMENT_TEAM = [A-Z0-9]{10}", gen) or "WBD4HHG5RP" in gen
+
+
+def test_cognito_is_not_offered_anywhere():
+    """Store rules section 0: no Amazon Cognito / Amplify sign-in path, setting or dependency in shipped source."""
+    import subprocess
+    files = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.splitlines()
+    pat = re.compile(r"cognito|aws-amplify|amazon-cognito|COGNITO_", re.I)
+    hits = []
+    for f in files:
+        p = ROOT / f
+        if f.startswith("work/") or f == "PROGRESS.md" or f.endswith("test_store_launch.py") or not p.is_file():
+            continue
+        try:
+            text = p.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        if pat.search(text):
+            hits.append(f)
+    assert hits == []
