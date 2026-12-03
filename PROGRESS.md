@@ -38,8 +38,29 @@ Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and 
 
 **Sign-in and store gaps still open:**
 
-- [ ] Direct "Continue with Google" and "Sign in with Apple" buttons wait for the Cumulus ID provider hint. Until then, the sign-in screens must name Google and Apple (store rules §1). The Apple app's Settings currently shows only "Sign in with Cumulus ID" and "Create a Cumulus ID", so this is still open. Show a provider only when `GET <issuer>/api/auth/providers` returns it.
+- [ ] Direct "Continue with Google" and "Sign in with Apple" buttons wait for the Cumulus ID provider hint. Until then, the sign-in screens must name Google and Apple (store rules §1). The Apple app's Settings already names them (`VeilCopy.signInProviders`, "Use your Cumulus ID, Google or Apple account", shown when signed out, `apps/apple/Veil/LibraryViews.swift`). Show a provider only when `GET <issuer>/api/auth/providers` returns it.
 - [ ] Account deletion in the Android app waits for the app shell.
+
+## 3 December 2026 (Europe/Moscow), 12-hour round: fourth gate pass (Haiku session, store-rules audit)
+
+Gate run from this worktree before this entry was committed:
+
+| Check | Result |
+| --- | --- |
+| `python -m pytest -q veil-qa/tests` | 278 passed, 3 skipped (end-to-end tests need the 16.0.3 trees) |
+| `node --test veil-qa/tests/js` | 239 tests: 238 pass, 0 fail, 1 skipped |
+| `apps/android`: `./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug` | BUILD SUCCESSFUL |
+| Android device install and launch (`adb devices`: one device attached) | Not run: `veil-ads` and `veil-hrvst` are AAR libraries with no app module, so there is no APK to install or launch. Logcat FATAL check not applicable. |
+
+Store-rules audit against `STORE-LAUNCH-RULES.md`:
+
+- **§0 Cognito:** no sign-in path, provider entry, `COGNITO_*` setting or Amplify/Cognito dependency left. The only mentions are the guard test, RELEASE-NOTES.md and this log.
+- **§1 Sign-in:** Settings names Google and Apple (see the corrected note above). No app-local Google or Apple SDK.
+- **§3 iOS privacy:** one app target (`app.infinitumveil.browser`), and its `PrivacyInfo.xcprivacy` is in the Resources build phase.
+- **Android app shell (§4):** still missing. No `targetSdk` 35 app module and no `bundleRelease` exist. Creating the module is a product decision and stays open.
+- **§5 HRVST consent:** no change. HRVST code is unchanged and the consent decision is still with William (queued).
+
+No product code changed in this pass. The round brief's items were already done in earlier passes (Cognito removal, AdMob TEST IDs, HRVST collector and idle sender, Google-only search with the clearnet Tor fallback, and the Chrome parity table).
 
 ## 3 December 2026 (Europe/Moscow), 12-hour round: third gate pass and open-item triage (Haiku session, 09:50 MSK)
 
