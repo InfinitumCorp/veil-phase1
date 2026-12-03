@@ -74,7 +74,8 @@ def test_cognito_is_not_offered_anywhere():
     hits = []
     for f in files:
         p = ROOT / f
-        if f.startswith("work/") or f == "PROGRESS.md" or f.endswith("test_store_launch.py") or not p.is_file():
+        # The logs and release notes record the removal itself; they do not offer the sign-in.
+        if f.startswith("work/") or f in ("PROGRESS.md", "RELEASE-NOTES.md") or f.endswith("test_store_launch.py") or not p.is_file():
             continue
         try:
             text = p.read_text(encoding="utf-8")
