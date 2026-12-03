@@ -41,6 +41,34 @@ Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and 
 - [ ] Direct "Continue with Google" and "Sign in with Apple" buttons wait for the Cumulus ID provider hint. Until then, the sign-in screens must name Google and Apple (store rules §1). The Apple app's Settings already names them (`VeilCopy.signInProviders`, "Use your Cumulus ID, Google or Apple account", shown when signed out, `apps/apple/Veil/LibraryViews.swift`). Show a provider only when `GET <issuer>/api/auth/providers` returns it.
 - [ ] Account deletion in the Android app waits for the app shell.
 
+## 3 December 2026 (Europe/Moscow), 12-hour build window: gate pass, secret scan and open decisions (Haiku session, DESKTOP-TUMOL3M)
+
+Gates run from `_wt-veil-browser-12h` on `build/veil-browser-12h` before this entry was committed:
+
+| Check | Result |
+| --- | --- |
+| `python -m pytest -q veil-qa/tests` | 278 passed, 3 skipped (end-to-end tests need the 16.0.3 trees) |
+| `node --test veil-qa/tests/js` | 239 tests: 238 pass, 0 fail, 1 skipped |
+| `veil_patches.py lint veil-browser/patches` | 0 patches, 0 failures |
+| `apps/android`: `./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug` | BUILD SUCCESSFUL (exit 0) |
+| Device install and launch (`adb devices`: TECNO KM4 14840705AJ005129 attached) | Not applicable: no Android app module exists, only the AAR libraries `veil-ads` and `veil-hrvst`, so there is no APK to install. |
+| Last CI run on the branch (`VEIL checks`, 08:09 UTC) | success |
+
+Scans, no code change needed:
+
+- **Secrets:** `git grep` for AWS keys, private-key blocks, `sk-`, `xox`, `ghp_` and Google `AIza` keys found nothing in tracked files. The `XXX` hits are base85 noise inside the pending patch files.
+- **Stubs:** no TODO, FIXME or placeholder screen in tracked source outside the logs.
+- **Cognito:** still only in the guard test, RELEASE-NOTES.md and this log (store rules §0).
+
+Decisions that stay open, not changed in code this pass:
+
+- **HRVST always-on collection conflicts with the store rules.** The 3 Dec round brief asks for always-on, no-opt-in HRVST collection in every product. `STORE-LAUNCH-RULES.md` §5 says not to add new no-consent collection until William decides. The collector and hook stay as they are: they remain idle because no signed `/v1/usage` endpoint is configured. Queued in `_WILLIAM-6H-QUEUE.md`.
+- **Chrome parity exclusions** (profiles, password-manager sync, Chrome Sync) remain "Not copied" in `veil-browser/CHROME-PARITY.md`, as the 3 Dec entries above record.
+- **Android app shell** (targetSdk 35, `bundleRelease`) is still not built. It needs William's decision on how Android gets Tor first (queued).
+- **Cumulus ID `provider=google|apple` hint** lives in infinitum-nexus, not this repo. Not changed here.
+
+No product code changed in this pass.
+
 ## 3 December 2026 (Europe/Moscow), 12-hour round: fifth gate pass, fresh-clone check and Android shell blocker (Haiku session, 11:05 MSK)
 
 Fresh clone of `build/veil-browser-12h` at e44f1eb into a scratch directory (no untracked files needed):
