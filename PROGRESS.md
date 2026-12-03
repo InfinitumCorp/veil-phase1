@@ -960,3 +960,22 @@ Checked against the round brief. No product code changed in this pass:
 - **HRVST:** the browser collector stays idle until a signed `https` endpoint exists. Store rules §5 says not to add new no-consent collection, so no always-on switch was turned on for store builds. William's decision is queued.
 - **Chrome parity:** profiles and the password-manager surface stay "Not copied" in `veil-browser/CHROME-PARITY.md`, because they would link sessions that New Identity keeps apart. This differs from the brief's literal list. Queued for William.
 - **Still open, outside this worktree or needing William:** the Cumulus ID `provider=google|apple` hint and an ID server redeploy (infinitum-nexus, needs his OK); an Android app shell with Tor (queued); Swift/Xcode builds (need a Mac); production AdMob IDs; the HRVST consent gate.
+
+## 3 December 2026 (Europe/Moscow), 12-hour build window: clean gate re-run, no product defects found
+
+| Check | Result |
+| --- | --- |
+| `python -m pytest -q veil-qa/tests` | 278 passed, 3 skipped (end-to-end tests need the 16.0.3 trees) |
+| `node --test veil-qa/tests/js` | 238 passed, 1 skipped, 0 failed |
+| `apps/android: ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug` | BUILD SUCCESSFUL (exit 0), online Maven resolution works |
+| Device 14840705AJ005129 (`adb devices`) | Attached. No APK to install: `veil-ads` and `veil-hrvst` are AAR libraries, so there is no launch step |
+
+Checked against the round brief:
+
+- **Cognito (store rules §0):** no tracked source path mentions it except the guard test `test_cognito_is_not_offered_anywhere` and the logs.
+- **AdMob:** Google TEST IDs only, labelled TEST. No production or sister-product units.
+- **HRVST collector:** `infinitum-common/static/hrvst-usage.js` is byte-identical (CRLF-normalised) to the official `_wt-hrvst-claude-8h/src/collector/hrvst-usage.js`. The VEIL browser module `VeilHRVST.sys.mjs` follows it and stays idle until the signed registry carries an `https` endpoint. No host is invented.
+- **Google-only search:** unchanged; Tor-mode fallback is the clearnet Google Search URL, see the 2026-12-02 note in `VeilSearch.sys.mjs`.
+- **Chrome parity:** the profile, password-manager, sync and Safe Browsing rows stay "Not copied" in `veil-browser/CHROME-PARITY.md`. The brief asks for profiles and a password-manager surface, but both would link sessions that New Identity keeps apart. This needs William's decision (already queued).
+
+No product code changed in this pass. Open items are unchanged and need William, another repo, or a Mac: the Cumulus ID `provider=google|apple` hint and ID server redeploy (infinitum-nexus), production AdMob IDs, the HRVST consent-gate decision (store rules §5), the Chrome-parity override, Swift/Xcode builds, and merges or deploys.
