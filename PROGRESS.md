@@ -2,6 +2,45 @@
 
 Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and how it was checked.
 
+## Ship checklist (kept current; see RELEASE-NOTES.md for the change list)
+
+**Done and verified on DESKTOP-TUMOL3M, 3 December 2026 (Europe/Moscow):**
+
+- [x] `apps/android`: `./gradlew assembleDebug testDebugUnitTest lintDebug` passes.
+- [x] `pytest veil-qa/tests`: 278 passed, 3 skipped (the e2e tests need the 16.0.3 upstream trees).
+- [x] `node --test veil-qa/tests/js`: 238 passed, 1 skipped, 0 failed.
+- [x] Patch lint: `veil_patches.py lint veil-browser/patches` passes.
+- [x] CI on `build/veil-browser-12h` (`VEIL checks`): last run green at 04:20 UTC.
+- [x] Cognito not offered (store rules §0), guarded by `test_cognito_is_not_offered_anywhere`.
+- [x] Google is the only search engine; Tor-mode search uses clearnet Google, no hard-coded onion host.
+- [x] HRVST collector in `infinitum-common/static/hrvst-usage.js` matches the official file (CRLF only). Browser sender `VeilHRVST.sys.mjs` stays idle until the signed registry carries an endpoint.
+- [x] AdMob uses only Google TEST IDs, labelled TEST.
+- [x] iOS privacy manifest, UMP ordering, Settings deletion and privacy link, Create Cumulus ID with `prompt=create` (tests).
+- [x] Release notes: `RELEASE-NOTES.md`.
+
+**Not verified here (needs a host or an account this PC does not have):**
+
+- [ ] Reproducible build on Linux (`veil-build/build.sh`, `compare_builds.py`).
+- [ ] Upstream e2e tests (`VEIL_UPSTREAM_SUBSET`, `VEIL_UPSTREAM_TBB`).
+- [ ] Fresh-checkout install from a clean clone (the gates above ran in the existing worktree).
+- [ ] Android app shell with `targetSdk` 35 and `bundleRelease` (no app module exists yet; `veil-ads` and `veil-hrvst` are libraries).
+- [ ] iOS and macOS builds (no Swift toolchain on Windows; runs in the Apple workflow).
+
+**Needs William (not invented here; also in `_WILLIAM-6H-QUEUE.md`):**
+
+- [ ] Decide HRVST always-on collection for store builds: consent gate, or ship without it (store rules §5).
+- [ ] Production AdMob app and ad unit IDs. Release builds refuse TEST IDs.
+- [ ] Confirm the Chrome-parity exclusions in `veil-browser/CHROME-PARITY.md` (profiles, password-manager sync, Chrome Sync, Translate, Lens, Safe Browsing), which differ from the literal round brief.
+- [ ] Upstream MAR certificates (patch 0005): key ceremony, six certificates into `veil-update/certs`.
+- [ ] Reviews: each pending patch needs its `Reviewed-by:` trailers (two for `network`).
+- [ ] Cumulus ID `provider=google|apple` hint and an ID server redeploy (infinitum-nexus; the live server still lists Amazon Cognito).
+- [ ] Merges and deploys. Nothing was merged to `main` or deployed.
+
+**Sign-in and store gaps still open:**
+
+- [ ] Direct "Continue with Google" and "Sign in with Apple" buttons wait for the Cumulus ID provider hint. Until then, the sign-in screens must name Google and Apple (store rules §1). The Apple app's Settings currently shows only "Sign in with Cumulus ID" and "Create a Cumulus ID", so this is still open. Show a provider only when `GET <issuer>/api/auth/providers` returns it.
+- [ ] Account deletion in the Android app waits for the app shell.
+
 ## 3 December 2026 (Europe/Moscow), 8-hour session, clean-build gate and store-rules audit (04:03 MSK)
 
 | Check | Result on DESKTOP-TUMOL3M |
