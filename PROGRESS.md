@@ -691,3 +691,23 @@ python -m pytest -q veil-qa/tests
 - HRVST collector parity: `infinitum-common/static/hrvst-usage.js` matches the official `_wt-hrvst-claude-8h/src/collector/hrvst-usage.js` byte-for-byte except CRLF line endings. No change needed.
 - Cognito: no sign-in path references it in code; `veil-qa/tests/test_store_launch.py` proves it is not offered.
 - Still open this round: Chrome-parity feature list (not started), Tor-mode Google fallback comment check, and the consent-gate note for HRVST store review.
+
+## 3 December 2026 (Europe/Moscow), 8-hour clean-build gate, Cognito and store rules re-check
+
+| Check | Result on DESKTOP-TUMOL3M |
+| --- | --- |
+| `apps/android: ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug` | BUILD SUCCESSFUL (exit 0) |
+| `pytest veil-qa/tests` | 278 passed, 3 skipped (e2e need the 16.0.3 trees) |
+| `node --test veil-qa/tests/js` | 238 passed, 1 skipped, 0 failed |
+| `veil_patches.py lint veil-browser/patches` | 0 patches, 0 failures |
+| Device | TECNO KM4 (14840705AJ005129) attached; `veil-ads` and `veil-hrvst` are AAR libraries with no APK, so nothing to install or launch |
+
+Checked against the round brief:
+
+- **Cognito (store rules §0):** no tracked source path mentions Cognito, Amplify or `COGNITO_*` outside this log and the guard test. No change needed.
+- **AdMob:** Android and iOS use only Google's public TEST IDs, labelled TEST in `AdPolicy.java`, `AndroidManifest.xml`, `VeilAds.swift` and the tests. No production or sister-product unit IDs are in the tree.
+- **HRVST:** the browser collector is `veil-browser/src/VeilHRVST.sys.mjs` (app `veil-browser`). It stays idle until the signed registry carries an endpoint, and no host is built in.
+- **Google-only search (Tor mode):** `veil-browser/src/VeilSearch.sys.mjs` uses clearnet `https://www.google.com/search` over Tor. It has no `.onion` host and carries the 2026-12-02 check comment.
+- **Chrome parity:** `veil-browser/CHROME-PARITY.md` covers the staples. Profiles, password autofill, Chrome Sync, Translate/Lens/AI and Safe Browsing stay "Not copied" on purpose, because each one would link sessions or send data outside Tor. The password-manager and profile addresses open explainer pages instead. This differs from the round brief's literal request for those surfaces, and William should confirm it.
+
+Open items are unchanged: a Linux build host, the MAR key ceremony, production AdMob IDs, a VEIL Android app shell, William's HRVST consent-gate decision (store rules §5), and the Cumulus ID `provider=` hint with the ID server redeploy. These are already queued in `_WILLIAM-6H-QUEUE.md`. No product code changed this round.
