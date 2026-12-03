@@ -41,6 +41,25 @@ Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and 
 - [ ] Direct "Continue with Google" and "Sign in with Apple" buttons wait for the Cumulus ID provider hint. Until then, the sign-in screens must name Google and Apple (store rules §1). The Apple app's Settings currently shows only "Sign in with Cumulus ID" and "Create a Cumulus ID", so this is still open. Show a provider only when `GET <issuer>/api/auth/providers` returns it.
 - [ ] Account deletion in the Android app waits for the app shell.
 
+## 3 December 2026 (Europe/Moscow), 12-hour round: third gate pass and open-item triage (Haiku session, 09:50 MSK)
+
+| Check | Result |
+| --- | --- |
+| `python -m pytest -q veil-qa/tests` | 278 passed, 3 skipped (end-to-end tests need the 16.0.3 trees) |
+| `node --test veil-qa/tests/js` | 239 tests: 238 pass, 0 fail, 1 skipped |
+
+Triage of the round brief against the tree, no product code changed in this pass:
+
+- **Cognito (store rules §0):** removed. Only RELEASE-NOTES.md, this log and the guard test `test_cognito_is_not_offered_anywhere` mention it.
+- **AdMob:** Google TEST IDs only (App `ca-app-pub-3940256099942544~3347511713`, banner and interstitial test units), labelled TEST. Release builds refuse them. No production or sister-product unit is in the tree.
+- **HRVST collector:** `infinitum-common/static/hrvst-usage.js` matches the official collector. The VEIL sender `veil-browser/src/VeilHRVST.sys.mjs` (app `veil-browser`) stays idle until the signed registry carries an endpoint. No host is invented. Store rules §5 consent decision is still open with William.
+- **Google-only search:** in place. Tor-mode search uses clearnet Google (`veil-browser/src/VeilSearch.sys.mjs`); no `.onion` host, per the 2026-12-02 check.
+- **Chrome clone (HAS_CHROME_CLONE=1):** the parity table is in `veil-browser/CHROME-PARITY.md`. Items that would link sessions or send data outside Tor (profiles, password autofill, Chrome Sync, Translate, Lens, Safe Browsing) stay "Not copied" on purpose. William should confirm this exclusion list.
+- **Android app shell:** not built. The repo has `apps/android/veil-ads` and `apps/android/veil-hrvst` only, both AAR libraries, so there is no `targetSdk` 35 app module, no `bundleRelease`, and no in-app account deletion on Android. A new app module is a product decision, so it is left open.
+- **Cumulus ID `provider=google|apple` hint:** lives in infinitum-nexus (`packages/cid`), not in this worktree. Not changed here. Needs that repo and an ID server redeploy (William's OK).
+
+Still open (also in `_WILLIAM-6H-QUEUE.md`): Android app shell, Swift/Xcode builds on a Mac, production AdMob IDs, HRVST consent gate (store rules §5), the Cumulus ID provider hint and redeploy, the MAR key ceremony, and merges or deploys.
+
 ## 3 December 2026 (Europe/Moscow), 12-hour round: gate re-run (Haiku session, _wt-veil-browser-12h, second pass)
 
 | Check | Result |
