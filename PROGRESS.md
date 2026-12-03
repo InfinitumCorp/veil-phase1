@@ -924,3 +924,21 @@ Checked against the round brief, no product code changed:
 - **Store rules §5:** HRVST always-on collection still needs William's consent-gate decision before store review. Code is unchanged, as the rules require.
 
 Still open, and not buildable on this Windows host: an Android app shell (so in-app account deletion on Android is not built), the Swift/Xcode build, the Linux reproducible build, the MAR key ceremony, production AdMob IDs, and the Cumulus ID `provider=` hint with its server redeploy (infinitum-nexus repo, needs William's OK).
+
+## 3 December 2026 (Europe/Moscow), 12-hour round: baseline gate, no new code
+
+| Check | Result |
+| --- | --- |
+| `python -m pytest -q veil-qa/tests` | 278 passed, 3 skipped (end-to-end tests need the 16.0.3 trees) |
+| `node --test veil-qa/tests/js` | 238 passed, 1 skipped, 0 failed |
+
+Checked against the round brief, no product code changed:
+
+- **Cognito (store rules §0):** no code path; only RELEASE-NOTES.md, this log and the guard test mention it.
+- **AdMob:** Google TEST IDs only, labelled TEST. No production or sister-product units.
+- **HRVST:** the VEIL collector is `veil-browser/src/VeilHRVST.sys.mjs` (app `veil-browser`). It stays idle until the signed registry carries an `https` endpoint; no host is built in.
+- **Google-only search, Tor mode:** `veil-browser/src/VeilSearch.sys.mjs` uses clearnet `https://www.google.com/search` over Tor, with no `.onion` host, and carries the 2026-12-02 check comment.
+- **Chrome parity:** the profile and password-manager rows stay "Not copied" in `veil-browser/CHROME-PARITY.md`. The brief asks for them, but a profile picker or stored logins would link sessions that New Identity keeps apart, which breaks the one-workspace rule in the README. **William must decide** whether to override this.
+- **Not buildable on this Windows host:** the Swift/Xcode build, the Linux reproducible build, the Android app shell (so no in-app account deletion on Android), and the Cumulus ID `provider=` hint (infinitum-nexus repo, plus an ID server redeploy that needs William's OK).
+
+Consent-gate note for store review (store rules §5): every build that carries HRVST always-on collection (the VEIL browser, `veil-hrvst` on Android, and the Apple `HRVSTUsage.swift`) would need a consent gate before App Store or Play review. Code is unchanged until William decides.
