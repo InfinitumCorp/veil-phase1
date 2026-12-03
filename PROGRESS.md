@@ -41,6 +41,22 @@ Branch `build/veil-browser-12h`. Newest first. Each entry says what changed and 
 - [ ] Direct "Continue with Google" and "Sign in with Apple" buttons wait for the Cumulus ID provider hint. Until then, the sign-in screens must name Google and Apple (store rules §1). The Apple app's Settings already names them (`VeilCopy.signInProviders`, "Use your Cumulus ID, Google or Apple account", shown when signed out, `apps/apple/Veil/LibraryViews.swift`). Show a provider only when `GET <issuer>/api/auth/providers` returns it.
 - [ ] Account deletion in the Android app waits for the app shell.
 
+## 3 December 2026 (Europe/Moscow), 12-hour round: fifth gate pass, fresh-clone check and Android shell blocker (Haiku session, 11:05 MSK)
+
+Fresh clone of `build/veil-browser-12h` at e44f1eb into a scratch directory (no untracked files needed):
+
+| Check | Result |
+| --- | --- |
+| `python -m pytest -q veil-qa/tests` | 278 passed, 3 skipped (end-to-end tests need the 16.0.3 trees) |
+| `node --test veil-qa/tests/js` | 239 tests: 238 pass, 0 fail, 1 skipped |
+| `veil_patches.py lint veil-browser/patches` | 0 patches, 0 failures |
+| `bash -n veil-build/bootstrap.sh`, `bash -n veil-build/build.sh` | OK |
+| `bash apps/apple/scripts/test_logic.sh` (Makefile `apple-logic`) | Not run to completion on this Windows PC: the script downloads a Swift 6.4.2 toolchain (about 1 GB) and the download failed with a TLS error. It belongs on the Linux CI runner. Not verified here. |
+
+Android shell (store rules §4, `targetSdk` 35 and `bundleRelease`) is still not built, and this pass did not build it. The only Android modules are the libraries `veil-ads` and `veil-hrvst`. A shell that loads web pages in a WebView would browse the clearnet, which breaks VEIL's rule that every connection goes over Tor with no direct fallback. The shell therefore needs a decision from William on how Android gets Tor (for example, a bundled Tor client, or shipping Android later) before any code is written. Queued in `_WILLIAM-6H-QUEUE.md`. No placeholder shell was added.
+
+No product code changed in this pass.
+
 ## 3 December 2026 (Europe/Moscow), 12-hour round: fourth gate pass (Haiku session, store-rules audit)
 
 Gate run from this worktree before this entry was committed:
