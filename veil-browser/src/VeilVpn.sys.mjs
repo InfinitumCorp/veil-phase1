@@ -18,6 +18,8 @@ export const VEIL_NODE_SUFFIX = ".infinitumveilvpn.app";
 
 /** Observed public directory. Contacted only when veil.vpn.directory is set to it. */
 export const PUBLIC_DIRECTORY = "https://api.infinitumveilvpn.app/v1/servers";
+/** Node ids the control API publishes, e.g. use2-1. When an id matches, the node host is derivable. */
+const NODE_ID_RE = /^[a-z]{2,6}[0-9]*-[0-9]{1,2}$/;
 
 const PREF = Object.freeze({
   enabled: ENABLED_PREF,
@@ -130,8 +132,10 @@ function decodeKey(password, method) {
 /**
  * Turn /v1/servers JSON into connectable entries. Hosts outside VEIL's own
  * suffix are dropped. WireGuard, IKEv2, OpenVPN, VLESS and any other mode
- * are ignored. A live entry that names no host is returned with host "" so
- * the caller can see the directory without dialing it.
+ * are ignored. When a row names no host but has a node id (the control API's
+ * own shape), the node's documented host name vpn-<id>.infinitumveilvpn.app
+ * is derived, so the published directory is dialable on its own. A live entry
+ * with neither field is returned with host "" so the caller can still see it.
  */
 export function parseServerList(json, { allowLoopback = false } = {}) {
   const rows = Array.isArray(json) ? json : json?.servers || json?.nodes;
@@ -139,7 +143,12 @@ export function parseServerList(json, { allowLoopback = false } = {}) {
   const out = [];
   for (const row of rows) {
     if (!row || typeof row !== "object") continue;
-    const host = str(row.host || row.hostname);
+    const id = str(row.id);
+    let host = str(row.host || row.hostname);
+    if (!host && id && NODE_ID_RE.test(id)) {
+      const derived = `vpn-${id.replace(/-1$/, "")}${VEIL_NODE_SUFFIX}`;
+      if (hostAllowed(derived, { allowLoopback })) host = derived;
+    }
     if (host && !hostAllowed(host, { allowLoopback })) continue;
     const address = str(row.address || row.ip);
     if (address && !isIpv4(address)) continue;

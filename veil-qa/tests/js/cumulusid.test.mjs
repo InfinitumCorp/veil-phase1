@@ -5,9 +5,10 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import url from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const src = p => path.join(here, "../../../veil-browser/src", p);
+const src = p => url.pathToFileURL(path.join(here, "../../../veil-browser/src", p)).href;
 const { CumulusID, CumulusIDError, readConfig, pkceChallenge, PENDING_TTL_MS } = await import(src("VeilCumulusID.sys.mjs"));
 const { VeilSignIn } = await import(src("VeilSignIn.sys.mjs"));
 

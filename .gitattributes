@@ -1,0 +1,3 @@
+# git apply's binary-patch reader counts raw bytes: a CRLF checkout breaks every patch that carries a PNG/ICO binary block.
+*.patch text eol=lf
+*.patchseries text eol=lf

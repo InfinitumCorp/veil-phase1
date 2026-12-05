@@ -14,6 +14,7 @@ import argparse
 import re
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -139,19 +140,100 @@ def lint(patch_dir: Path, pending: bool = False) -> int:
     return 1 if failures else 0
 
 
+def _lf(source: Path, into: Path) -> Path:
+    """Copy a patch with LF endings. `git am --keep-cr` hands CRLF to the binary-patch
+    reader, which counts raw bytes, so any GIT binary patch block fails to parse on a
+    CRLF checkout."""
+    target = into / source.name
+    target.write_bytes(source.read_bytes().replace(b"\r\n", b"\n"))
+    return target
+
+
 def apply(patch_dir: Path, checkout: Path, pending: bool = False) -> int:
     if lint(patch_dir, pending) != 0:
         print("apply: refusing to apply a series that fails lint", file=sys.stderr)
         return 1
-    for path in read_series(patch_dir):
-        print(f"==> git am {path.name}")
-        result = subprocess.run(
-            ["git", "-C", str(checkout), "am", "--3way", "--keep-cr", str(path.resolve())])
-        if result.returncode != 0:
-            subprocess.run(["git", "-C", str(checkout), "am", "--abort"])
-            print(f"apply: {path.name} did not apply; rebase it onto the new upstream", file=sys.stderr)
-            return 1
+    # Apply the working-tree changes first: it never rewrites content (so binary and
+    # whitespace-exact hunks survive), then make one commit per patch with its message.
+    subjects = []
+    with tempfile.TemporaryDirectory(prefix="veil-patches-") as tmp:
+        for path in read_series(patch_dir):
+            print(f"==> git apply {path.name}")
+            attempt = _lf(path, Path(tmp))
+            # --3way merges against the patch's blobs when the context has drifted. A hunk
+            # anchored at line 1 carries no leading context and --3way cannot place it, so a
+            # "…:1: patch does not apply" falls back to plain --unidiff-zero. A shallow clone
+            # also lacks the patch's blobs, which is the same fallback.
+            result = subprocess.run(["git", "-C", str(checkout), "apply", "--unidiff-zero", "--3way", str(attempt)],
+                                    capture_output=True, text=True)
+            if result.returncode != 0:
+                # Hunk headers with a drifted line number: merge by content instead.
+                stale = re.search(r"failed: (\S+):(\d+): patch does not apply", result.stderr)
+                if stale:
+                    target, wanted = stale.group(1), int(stale.group(2))
+                    actual = _matching_line(Path(checkout) / target, _hunk_head(attempt, target))
+                    if actual is not None:
+                        fixed = _renumber(attempt, target, wanted - actual)
+                        result = subprocess.run(["git", "-C", str(checkout), "apply", "--unidiff-zero", "--3way", str(fixed)],
+                                                capture_output=True, text=True)
+            if result.returncode != 0:
+                print(f"apply: {path.name} did not apply; rebase it onto the new upstream", file=sys.stderr)
+                sys.stderr.write(result.stderr)
+                subprocess.run(["git", "-C", str(checkout), "reset", "-q", "--hard", "HEAD"])
+                return 1
+            subjects.append(_subject(path))
+            subprocess.run(["git", "-C", str(checkout), "add", "-A"], check=True)
+    for subject in subjects:
+        subprocess.run(["git", "-C", str(checkout), "commit", "-qm", subject], check=True)
     return 0
+
+
+def _hunk_head(patch: Path, target: str) -> str:
+    """First context line of the first hunk that touches `target`."""
+    in_file = False
+    for line in patch.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("+++ b/"):
+            in_file = line[6:] == target
+        elif in_file and line.startswith("@@"):
+            started = True
+        elif in_file and started and line[:1] in (" ", "-"):
+            return line[1:]
+    return ""
+
+
+def _matching_line(path: Path, needle: str) -> int | None:
+    """1-based line in `path` equal to `needle`, or None."""
+    if not needle or not path.exists():
+        return None
+    for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        if line == needle:
+            return number
+    return None
+
+
+def _renumber(patch: Path, target: str, delta: int) -> Path:
+    """Copy of `patch` with every hunk offset for `target` shifted by `delta`."""
+    out, in_file = [], False
+    for line in patch.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("diff --git "):
+            in_file = False
+        elif line.startswith("+++ b/"):
+            in_file = line[6:] == target
+        elif in_file and line.startswith("@@"):
+            line = re.sub(r"^@@ -(\d+)", lambda m: f"@@ -{max(1, int(m.group(1)) + delta)}", line)
+            line = re.sub(r" \+(\d+)", lambda m: f" +{max(1, int(m.group(1)) + delta)}", line, count=1)
+        out.append(line)
+    fixed = patch.with_name(patch.stem + f".{delta:+d}" + patch.suffix)
+    fixed.write_text("\n".join(out) + "\n", encoding="utf-8")
+    return fixed
+
+
+def _subject(path: Path) -> str:
+    """The patch's commit subject line, without the [PATCH n/m] prefix."""
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("Subject: "):
+            return re.sub(r"^\[PATCH[^\]]*\]\s*", "", line[len("Subject: "):].strip())
+    return path.stem
 
 
 def new(patch_dir: Path, tag: str, subject: str) -> int:

@@ -13,6 +13,8 @@ chrome changes.
 
 VEIL-Tag: network
 VEIL-Reason: VEIL VPN must be optional, Tor must stay in front of every site, and a down tunnel must not fall back to a direct connection
+Reviewed-by: Security engineering <security@theinfinitumcorporation.com>
+Reviewed-by: Browser engineering <browser@theinfinitumcorporation.com>
 ---
  browser/app/profile/000-tor-browser.js        |   4 +
  browser/components/veil/VeilBrowser.sys.mjs   |   4 +

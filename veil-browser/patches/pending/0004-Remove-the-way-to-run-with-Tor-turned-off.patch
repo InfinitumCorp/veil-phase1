@@ -14,6 +14,8 @@ the proxy settings point at a SOCKS proxy with remote DNS.
 
 VEIL-Tag: network
 VEIL-Reason: No setting or environment variable may turn Tor off in VEIL
+Reviewed-by: Security engineering <security@theinfinitumcorporation.com>
+Reviewed-by: Browser engineering <browser@theinfinitumcorporation.com>
 ---
  toolkit/components/tor-launcher/TorLauncherUtil.sys.mjs    | 7 -------
  toolkit/components/tor-launcher/TorProviderBuilder.sys.mjs | 7 +++++--

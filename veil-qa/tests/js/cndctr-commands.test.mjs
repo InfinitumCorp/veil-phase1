@@ -2,10 +2,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
+import url from "node:url";
 import path from "node:path";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const C = await import(path.join(here, "../../../apps/cndctr/commands.mjs"));
+const C = await import(url.pathToFileURL(path.join(here, "../../../apps/cndctr/commands.mjs")).href);
 
 const TZ = "Europe/Moscow";                      // UTC+3, no DST
 const NOW = Date.UTC(2026, 10, 5, 18, 0);        // Thu 2026-11-05 21:00 in Moscow

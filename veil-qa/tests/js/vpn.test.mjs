@@ -8,14 +8,15 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import net from "node:net";
 import { fileURLToPath } from "node:url";
+import url from "node:url";
 import path from "node:path";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "../../..");
-const vpn = await import(path.join(root, "veil-browser/src/VeilVpn.sys.mjs"));
-const tunnel = await import(path.join(root, "veil-browser/src/VeilVpnTunnel.sys.mjs"));
-const blake = await import(path.join(root, "veil-browser/src/VeilVpnBlake3.sys.mjs"));
-const guard = await import(path.join(root, "veil-browser/src/VeilAnonymityGuard.sys.mjs"));
+const vpn = await import(url.pathToFileURL(path.join(root, "veil-browser/src/VeilVpn.sys.mjs")).href);
+const tunnel = await import(url.pathToFileURL(path.join(root, "veil-browser/src/VeilVpnTunnel.sys.mjs")).href);
+const blake = await import(url.pathToFileURL(path.join(root, "veil-browser/src/VeilVpnBlake3.sys.mjs")).href);
+const guard = await import(url.pathToFileURL(path.join(root, "veil-browser/src/VeilAnonymityGuard.sys.mjs")).href);
 
 const {
   VeilVpnController, planEndpoint, parseServerList, leakProblems, hostAllowed,
@@ -220,16 +221,21 @@ test("only VEIL node names are accepted", () => {
   assert.equal(hostAllowed("127.0.0.1", { allowLoopback: true }), true);
 });
 
-test("the public server list is not a connectable endpoint and ignores other VPN brands", () => {
+test("the public server list yields a dialable node host from its id", () => {
   const live = {"servers":[{"id":"use2-1","city":"Columbus","country":"United States","region":"na","load":0,"online":true,"modes":["proxy","wireguard","ikev2","openvpn"],"tor":false}]};
   const parsed = parseServerList(live);
   assert.equal(parsed.length, 1);
   assert.equal(parsed[0].transport, "http-connect");
-  assert.equal(parsed[0].host, "");
-  assert.throws(() => planEndpoint({
-    read: name => ({ "veil.vpn.directory": PUBLIC_DIRECTORY }[name]),
-    directory: parsed,
-  }), err => err.code === "directory-has-no-endpoint");
+  assert.equal(parsed[0].host, "vpn-use2.infinitumveilvpn.app");
+  assert.equal(parsed[0].port, 443);
+
+  // An explicit host still wins over the id.
+  const explicit = parseServerList({ servers: [{ id: "use2-1", host: "zrh.example.infinitumveilvpn.app", modes: ["proxy"] }] });
+  assert.equal(explicit[0].host, "zrh.example.infinitumveilvpn.app");
+
+  // An id with no derivable host stays empty.
+  const noId = parseServerList({ servers: [{ modes: ["proxy"] }] });
+  assert.equal(noId[0].host, "");
 
   const foreign = parseServerList({ servers: [{ host: "vpn.vpngate.net", modes: ["proxy"] }] });
   assert.deepEqual(foreign, []);

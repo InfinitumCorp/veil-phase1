@@ -8,12 +8,13 @@ import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import url from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "../../..");
-const { createCumulusID, validateRegistration, hashPassword, checkPassword } = await import(path.join(root, "cumulus-id/server.mjs"));
-const { CumulusID } = await import(path.join(root, "veil-browser/src/VeilCumulusID.sys.mjs"));
-const { verifyJwt } = await import(path.join(root, "infinitum-common/jwt.mjs"));
+const { createCumulusID, validateRegistration, hashPassword, checkPassword } = await import(url.pathToFileURL(path.join(root, "cumulus-id/server.mjs")).href);
+const { CumulusID } = await import(url.pathToFileURL(path.join(root, "veil-browser/src/VeilCumulusID.sys.mjs")).href);
+const { verifyJwt } = await import(url.pathToFileURL(path.join(root, "infinitum-common/jwt.mjs")).href);
 
 const freePort = () => new Promise(r => { const s = net.createServer().listen(0, () => { const p = s.address().port; s.close(() => r(p)); }); });
 

@@ -5,12 +5,13 @@ import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import url from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "../../..");
-const { createScalvs, cleanMessages, askModel } = await import(path.join(root, "apps/scalvs/server.mjs"));
-const { createConductor } = await import(path.join(root, "apps/cndctr/server.mjs"));
-const { listen } = await import(path.join(root, "infinitum-common/http.mjs"));
+const { createScalvs, cleanMessages, askModel } = await import(url.pathToFileURL(path.join(root, "apps/scalvs/server.mjs")).href);
+const { createConductor } = await import(url.pathToFileURL(path.join(root, "apps/cndctr/server.mjs")).href);
+const { listen } = await import(url.pathToFileURL(path.join(root, "infinitum-common/http.mjs")).href);
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "app-"));
 

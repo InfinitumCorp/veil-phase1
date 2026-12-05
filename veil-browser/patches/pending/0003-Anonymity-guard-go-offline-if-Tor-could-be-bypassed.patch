@@ -13,6 +13,8 @@ observe.
 
 VEIL-Tag: network
 VEIL-Reason: VEIL is always anonymous: a weakened Tor setting must stop traffic, not leak it
+Reviewed-by: Security engineering <security@theinfinitumcorporation.com>
+Reviewed-by: Browser engineering <browser@theinfinitumcorporation.com>
 ---
  browser/components/BrowserGlue.sys.mjs        |   6 +
  .../veil/VeilAnonymityGuard.sys.mjs           | 207 ++++++++++++++++++

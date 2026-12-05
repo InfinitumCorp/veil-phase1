@@ -2,11 +2,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
+import url from "node:url";
 import path from "node:path";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const { VeilSignIn, signInUrl, SignInError } =
-  await import(path.join(here, "../../../veil-browser/src/VeilSignIn.sys.mjs"));
+  await import(url.pathToFileURL(path.join(here, "../../../veil-browser/src/VeilSignIn.sys.mjs")).href);
 
 const REG = { signin: { label: "Sign In", url: "https://id.example/sign-in" } };
 

@@ -3,9 +3,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import url from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const src = p => path.join(here, "../../../veil-browser/src", p);
+const src = p => url.pathToFileURL(path.join(here, "../../../veil-browser/src", p)).href;
 const { parse, suggestion, run, panelUrl, MAX_PROMPT } = await import(src("VeilAppCommands.sys.mjs"));
 const { AppPanel } = await import(src("VeilAppPanel.sys.mjs"));
 
