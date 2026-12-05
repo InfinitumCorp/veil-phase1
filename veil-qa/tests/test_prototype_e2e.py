@@ -5,6 +5,7 @@ browser: start page, Mail and Apps, @commands, Cumulus://ID sign-in for VEIL
 and for an app (single sign-on), /CNDCTR/ scheduling and New identity.
 """
 import json
+import os
 import shutil
 import socket
 import subprocess
@@ -32,10 +33,17 @@ def demo(root, tmp_path):
     script = (f'import("{root}/veil-prototype/run-demo.mjs").then(m => m.startDemo('
               f'{{dataDir: {json.dumps(str(tmp_path))}, ports: {json.dumps(ports)}, quiet: true}}))'
               '.then(() => console.log("ready"))')
-    proc = subprocess.Popen(["node", "-e", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                            env={"PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": str(tmp_path)})
+    node = shutil.which("node") or "node"
+    # Keep the caller's PATH (node may live outside /usr/bin, e.g. Homebrew) but
+    # start clean otherwise so the demo writes nothing outside tmp_path.
+    path = os.pathsep.join(p for p in (os.path.dirname(node), os.environ.get("PATH"), "/usr/bin", "/bin", "/usr/local/bin") if p)
+    proc = subprocess.Popen([node, "-e", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            env={"PATH": path, "HOME": str(tmp_path)})
     line = proc.stdout.readline()
-    assert "ready" in line, line + proc.stdout.read()
+    if "ready" not in line:
+        proc.terminate()
+        proc.wait(timeout=10)
+        pytest.fail(line + proc.stdout.read())
     yield f"http://localhost:{ports['veil']}"
     proc.terminate()
     proc.wait(timeout=10)
