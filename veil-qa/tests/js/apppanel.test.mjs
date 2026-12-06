@@ -1,12 +1,12 @@
 // Tests for the VEIL app side panel (browser side), run with `node --test`.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const { AppPanel, AppPanelError, appEntry, clampWidth, DEFAULT_WIDTH, MIN_WIDTH, MAX_WIDTH } =
-  await import(path.join(here, "../../../veil-browser/src/VeilAppPanel.sys.mjs"));
+  await import(pathToFileURL(path.join(here, "../../../veil-browser/src/VeilAppPanel.sys.mjs")).href);
 
 const REGISTRY = {
   apps: [

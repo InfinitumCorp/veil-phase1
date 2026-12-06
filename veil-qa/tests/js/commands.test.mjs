@@ -1,11 +1,11 @@
 // Tests for VEIL address-bar app commands, run with `node --test`.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const src = p => path.join(here, "../../../veil-browser/src", p);
+const src = p => pathToFileURL(path.join(here, "../../../veil-browser/src", p)).href;
 const { parse, suggestion, run, panelUrl, MAX_PROMPT } = await import(src("VeilAppCommands.sys.mjs"));
 const { AppPanel } = await import(src("VeilAppPanel.sys.mjs"));
 

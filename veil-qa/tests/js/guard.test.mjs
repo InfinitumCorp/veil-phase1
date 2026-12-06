@@ -3,11 +3,11 @@
 // objects, so no browser build is needed.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const mod = await import(path.join(here, "../../../veil-browser/src/VeilAnonymityGuard.sys.mjs"));
+const mod = await import(pathToFileURL(path.join(here, "../../../veil-browser/src/VeilAnonymityGuard.sys.mjs")).href);
 const { assess, Guard, RULES, BLOCKED_TOPIC, RESTORED_TOPIC } = mod;
 
 // Stock Tor Browser-style safe settings (SOCKS path is whatever Tor

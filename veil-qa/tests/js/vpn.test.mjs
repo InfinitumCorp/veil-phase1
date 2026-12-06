@@ -7,15 +7,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import net from "node:net";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "../../..");
-const vpn = await import(path.join(root, "veil-browser/src/VeilVpn.sys.mjs"));
-const tunnel = await import(path.join(root, "veil-browser/src/VeilVpnTunnel.sys.mjs"));
-const blake = await import(path.join(root, "veil-browser/src/VeilVpnBlake3.sys.mjs"));
-const guard = await import(path.join(root, "veil-browser/src/VeilAnonymityGuard.sys.mjs"));
+const vpn = await import(pathToFileURL(path.join(root, "veil-browser/src/VeilVpn.sys.mjs")).href);
+const tunnel = await import(pathToFileURL(path.join(root, "veil-browser/src/VeilVpnTunnel.sys.mjs")).href);
+const blake = await import(pathToFileURL(path.join(root, "veil-browser/src/VeilVpnBlake3.sys.mjs")).href);
+const guard = await import(pathToFileURL(path.join(root, "veil-browser/src/VeilAnonymityGuard.sys.mjs")).href);
 
 const {
   VeilVpnController, planEndpoint, parseServerList, leakProblems, hostAllowed,
