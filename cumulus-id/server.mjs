@@ -91,6 +91,16 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
   const accessTokens = new Map(); // token -> { sub, clientId, scope, exp }
   const failures = new Map();     // email -> [timestamps]
 
+  // Drop expired entries so abandoned sign-ins can't grow these maps forever.
+  function purgeExpired(now = Date.now()) {
+    for (const [k, v] of sessions) if (v.exp < now) sessions.delete(k);
+    for (const [k, v] of codes) if (v.exp < now) codes.delete(k);
+    for (const [k, v] of accessTokens) if (v.exp < now) accessTokens.delete(k);
+    for (const [k, list] of failures) {
+      if (!list.some(t => now - t < FAILURE_WINDOW_MS)) failures.delete(k);
+    }
+  }
+
   const users = () => store.get().users;
   const findByEmail = email => Object.values(users()).find(u => u.email === email) || null;
 
@@ -379,7 +389,10 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
   const returnOrigins = [...new Set(clients.flatMap(c => c.redirect_uris.map(u => new URL(u).origin)))];
   const csp = DEFAULT_CSP.replace("form-action 'self'", `form-action 'self' ${returnOrigins.join(" ")}`);
   const server = createApp({ name: "cumulus-id", routes, csp, staticDir: path.join(HERE, "static"), frameAncestors });
-  return { server, issuer, _internal: { sessions, codes, accessTokens, users } };
+  const purgeTimer = setInterval(purgeExpired, 5 * 60 * 1000);
+  purgeTimer.unref();
+  server.on("close", () => clearInterval(purgeTimer));
+  return { server, issuer, _internal: { sessions, codes, accessTokens, failures, users, purgeExpired } };
 }
 
 // Run directly: node cumulus-id/server.mjs  (configure with CID_* environment variables)

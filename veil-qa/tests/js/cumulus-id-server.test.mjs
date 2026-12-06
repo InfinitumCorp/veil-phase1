@@ -22,11 +22,12 @@ const issuer = `http://localhost:${port}`;
 const VEIL_CB = "http://localhost:9999/veil/callback";
 const APP_CB = "http://localhost:9998/auth/callback";
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "cid-"));
-const { server } = createCumulusID({ issuer, dataDir, clients: [
+const createdApp = createCumulusID({ issuer, dataDir, clients: [
   { client_id: "veil-browser", name: "VEIL", type: "public", redirect_uris: [VEIL_CB], allowed_origins: ["http://localhost:9999"] },
   { client_id: "scalvs", name: "SCALVS.ai", type: "confidential", secret: "s3cret-for-tests-only", redirect_uris: [APP_CB],
     post_logout_redirect_uris: ["http://localhost:9998/"] },
 ] });
+const { server } = createdApp;
 await new Promise(r => server.listen(port, "127.0.0.1", r));
 test.after(() => { server.close(); fs.rmSync(dataDir, { recursive: true, force: true }); });
 
@@ -198,4 +199,18 @@ test("registration rules", () => {
 test("pages cannot be framed by other sites", async () => {
   const r = await fetch(`${issuer}/login`);
   assert.match(r.headers.get("content-security-policy"), /frame-ancestors 'none'/);
+});
+
+test("purgeExpired drops expired sessions, codes, tokens and stale failures only", () => {
+  const { sessions, codes, accessTokens, failures, purgeExpired } = createdApp._internal;
+  const now = Date.now();
+  sessions.set("old-s", { exp: now - 1 }); sessions.set("new-s", { exp: now + 60000 });
+  codes.set("old-c", { exp: now - 1 }); codes.set("new-c", { exp: now + 60000 });
+  accessTokens.set("old-t", { exp: now - 1 }); accessTokens.set("new-t", { exp: now + 60000 });
+  failures.set("old@x.co", [now - 60 * 60 * 1000]); failures.set("new@x.co", [now]);
+  purgeExpired(now);
+  assert.ok(!sessions.has("old-s") && sessions.has("new-s"));
+  assert.ok(!codes.has("old-c") && codes.has("new-c"));
+  assert.ok(!accessTokens.has("old-t") && accessTokens.has("new-t"));
+  assert.ok(!failures.has("old@x.co") && failures.has("new@x.co"));
 });
