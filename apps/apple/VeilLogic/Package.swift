@@ -10,7 +10,10 @@ let package = Package(
         .library(name: "VeilLogic", targets: ["VeilLogic"]),
     ],
     targets: [
-        .target(name: "VeilLogic"),
+        // Inf5Xts.swift needs CommonCrypto (Apple platforms only); everything
+        // else, including the inf512-v1 GCM core and its vector tests, builds
+        // and runs on Linux too.
+        .target(name: "VeilLogic", exclude: ["Inf5Xts.swift"]),
         .testTarget(name: "VeilLogicTests", dependencies: ["VeilLogic"]),
     ]
 )
