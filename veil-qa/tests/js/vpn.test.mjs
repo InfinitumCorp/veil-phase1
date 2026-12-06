@@ -150,6 +150,12 @@ test("BLAKE3 matches the published empty-string and abc vectors", () => {
     "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85");
 });
 
+test("BLAKE3 derive_key matches the official test vector (empty input)", () => {
+  const hex = bytes => [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
+  assert.equal(hex(blake.deriveKey("BLAKE3 2019-12-27 16:29:52 test vectors context", new Uint8Array(), 32)),
+    "2cc39783c223154fea8dfb7c1b1660f2ac2dcbd1c1de8277b0b0dd39b7e50d7d");
+});
+
 test("off by default does not touch Tor, sockets, or the directory", async () => {
   const log = [];
   const prefs = memPrefs({ ...LEAK_SAFE });
