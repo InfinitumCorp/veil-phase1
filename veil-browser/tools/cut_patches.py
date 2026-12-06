@@ -48,7 +48,7 @@ class Tree:
         return self.path / rel
 
     def read(self, rel: str) -> str:
-        return self.p(rel).read_text()
+        return self.p(rel).read_text(encoding="utf-8")
 
     def write(self, rel: str, text: str | bytes) -> None:
         f = self.p(rel)
@@ -74,7 +74,7 @@ class Tree:
                # Fixed dates keep regenerated patches byte-identical.
                "GIT_AUTHOR_DATE": "2026-11-06T00:00:00Z", "GIT_COMMITTER_DATE": "2026-11-06T00:00:00Z"}
         return subprocess.run(["git", "-C", str(self.path), "-c", "commit.gpgSign=false", *args],
-                              capture_output=True, text=True, check=True, env=env, **kw).stdout
+                              capture_output=True, text=True, encoding="utf-8", check=True, env=env, **kw).stdout
 
     def commit(self, tag: str, subject: str, body: str, reason: str) -> None:
         self.git("add", "-A")
@@ -88,7 +88,7 @@ def module_text(name: str, *, without: tuple[str, ...] = ()) -> str:
     """A VEIL module's source; `without` drops lines mentioning those names
     (used to cut VeilBrowser before the guard exists, in patch 0002)."""
     src = (GLUE / name) if (GLUE / name).exists() else (SRC / name)
-    lines = src.read_text().splitlines(keepends=True)
+    lines = src.read_text(encoding="utf-8").splitlines(keepends=True)
     return "".join(l for l in lines if not any(w in l for w in without))
 
 
@@ -133,8 +133,8 @@ def copy_home(t: Tree) -> None:
     for f in ("home/home.html", "home/home.js", "shared/bridge.js", "shared/veil.css",
               # Interface language: runtime and build-time catalogs (infinitum-nexus packages/i18n).
               "i18n/i18n.js", "i18n/i18n.css", "i18n/start.js", "i18n/catalogs.js"):
-        t.write(f"{COMPONENT}/content/{f}", (CHROME / f).read_text())
-    t.write(f"{COMPONENT}/content/veil-browser.css", (GLUE / "veil-browser.css").read_text())
+        t.write(f"{COMPONENT}/content/{f}", (CHROME / f).read_text(encoding="utf-8"))
+    t.write(f"{COMPONENT}/content/veil-browser.css", (GLUE / "veil-browser.css").read_text(encoding="utf-8"))
     t.write(f"{COMPONENT}/content/generated/.gitignore", "# Written by bootstrap.sh; never committed.\n*\n!.gitignore\n")
 
 
@@ -201,7 +201,7 @@ def p0002_chrome(t: Tree) -> None:
 
 """)
 
-    bridge = (CHROME / "shared" / "bridge.js").read_text()
+    bridge = (CHROME / "shared" / "bridge.js").read_text(encoding="utf-8")
     outgoing = re.findall(r'"(VEIL:\w+)"', re.search(r"OUTGOING = new Set\(\[(.*?)\]\)", bridge, re.S).group(1))
     incoming = re.findall(r'"(VEIL:\w+)"', re.search(r"INCOMING = new Set\(\[(.*?)\]\)", bridge, re.S).group(1))
     t.insert_before("toolkit/modules/RemotePageAccessManager.sys.mjs", '    "about:welcome": {\n',
@@ -431,7 +431,7 @@ def cut(tree: Path, out: Path) -> list[Path]:
     (out / "series").write_text(
         "# VEIL patch series awaiting review, cut by veil-browser/tools/cut_patches.py\n"
         f"# against tor-browser {upstream}.\n"
-        "# Apply in order. 0005 [update] is cut once VEIL's MAR certificates exist.\n" + "".join(p.name + "\n" for p in paths))
+        "# Apply in order. 0005 [update] is cut once VEIL's MAR certificates exist.\n" + "".join(p.name + "\n" for p in paths), encoding="utf-8")
     return paths
 
 
