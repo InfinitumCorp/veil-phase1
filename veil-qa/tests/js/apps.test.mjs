@@ -129,3 +129,20 @@ test("running commands needs a Cumulus://ID sign-in", async () => {
     assert.equal(state.user, null);
   } finally { c.server.close(); }
 });
+
+test("createApp answers 400 (and survives) when the request target is not a valid URL", async () => {
+  const net = await import("node:net");
+  const { createApp } = await import(pathToFileURL(path.join(root, "infinitum-common/http.mjs")).href);
+  const server = createApp({ name: "t", routes: [], log: false });
+  const port = await listen(server, 0);
+  try {
+    const status = await new Promise((resolve, reject) => {
+      const c = net.connect(port, "127.0.0.1", () => c.write("GET // HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"));
+      let buf = "";
+      c.on("data", d => { buf += d; });
+      c.on("end", () => resolve(buf.split("\r\n")[0]));
+      c.on("error", reject);
+    });
+    assert.match(status, /400/);
+  } finally { server.close(); }
+});

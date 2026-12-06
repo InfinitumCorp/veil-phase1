@@ -71,7 +71,8 @@ export function createApp({ name, csp = DEFAULT_CSP, frameAncestors = "'none'", 
   const headers = baseHeaders({ csp, frameAncestors });
   const server = http.createServer(async (req, res) => {
     for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
-    const url = new URL(req.url, "http://local");
+    let url;
+    try { url = new URL(req.url, "http://local"); } catch { return send(res, 400, "Bad request"); }
     const ctx = { url, query: url.searchParams, cookies: parseCookies(req.headers.cookie), params: {} };
     try {
       for (const r of routes) {
