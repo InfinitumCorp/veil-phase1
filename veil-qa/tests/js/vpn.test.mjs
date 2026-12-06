@@ -627,6 +627,50 @@ test("Shadowsocks 2022 carries the destination inside the tunnel", async () => {
   }
 });
 
+test("Shadowsocks 2022 splits a payload larger than one chunk instead of dropping the stream", async () => {
+  const key = new Uint8Array(16);
+  crypto.getRandomValues(key);
+  const total = 200000;
+  let received = 0;
+  let done;
+  const finished = new Promise(resolve => { done = resolve; });
+  const node = await listenPort(socket => {
+    const reader = buffered(wrap(socket));
+    (async () => {
+      const request = await readClientHandshake(reader, key);
+      received += request.early.length;
+      while (received < total) received += (await readChunk(reader, request.session)).length;
+      done(received);
+    })().catch(err => done(err));
+  });
+  const binder = listenLoopback([]);
+  const bridge = await startBridge({
+    node: { transport: "shadowsocks-2022", host: "127.0.0.1", port: node.address().port, tls: false, key },
+    listen: spec => binder.listen(spec),
+    connect: async spec => {
+      const socket = net.connect({ host: spec.host, port: spec.port });
+      await once(socket, "connect");
+      return wrap(socket);
+    },
+  });
+  try {
+    const socket = net.connect({ host: "127.0.0.1", port: bridge.port });
+    await once(socket, "connect");
+    const conn = wrap(socket);
+    const reader = buffered(conn);
+    await conn.write(Uint8Array.of(5, 1, 0));
+    await reader.exact(2);
+    const name = text.encode("big.example");
+    await conn.write(tunnel.concat(Uint8Array.of(5, 1, 0, 3, name.length), name, Uint8Array.of(0, 80)));
+    assert.equal((await reader.exact(10))[1], 0);
+    await conn.write(new Uint8Array(total));
+    assert.equal(await finished, total);
+  } finally {
+    bridge.close();
+    closeAll([node, ...binder.servers]);
+  }
+});
+
 test("in-memory Shadowsocks 2022 round trip keeps the destination and payload", async () => {
   const key = new Uint8Array(32);
   crypto.getRandomValues(key);

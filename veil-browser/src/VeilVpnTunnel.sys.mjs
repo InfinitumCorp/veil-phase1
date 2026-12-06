@@ -223,6 +223,8 @@ export async function readServerHandshake(reader, key, clientSalt, now = () => D
   return { session, initial };
 }
 
+const MAX_CHUNK = 65535;
+
 export async function encodeChunk(session, payload) {
   if (payload.length < 1 || payload.length > 65535) throw new VpnError("bad-chunk");
   const len = new Uint8Array(2);
@@ -381,7 +383,10 @@ async function handleClient(client, node, now) {
       let initial = null;
       await Promise.all([
         pump(() => readPayload(reader), async data => {
-          await upstream.write(await encodeChunk(handshake.session, data));
+          // One chunk carries at most 65535 bytes; a socket read can be larger.
+          for (let off = 0; off < data.length; off += MAX_CHUNK) {
+            await upstream.write(await encodeChunk(handshake.session, data.subarray(off, off + MAX_CHUNK)));
+          }
         }),
         (async () => {
           const opened = await response;
