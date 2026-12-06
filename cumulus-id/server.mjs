@@ -132,9 +132,14 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     let id = body.client_id, secret = body.client_secret;
     const h = String(req.headers.authorization || "");
     if (h.startsWith("Basic ")) {
-      const [u, p] = Buffer.from(h.slice(6), "base64").toString().split(":");
-      id = decodeURIComponent(u || "");
-      secret = decodeURIComponent(p || "");
+      // RFC 6749 2.3.1: split at the FIRST colon (the secret may contain
+      // one); a malformed credential is a failed login, never a 500.
+      const decoded = Buffer.from(h.slice(6), "base64").toString();
+      const i = decoded.indexOf(":");
+      const dec = v => { try { return decodeURIComponent(v); } catch { return null; } };
+      id = dec(i < 0 ? decoded : decoded.slice(0, i));
+      secret = i < 0 ? "" : dec(decoded.slice(i + 1));
+      if (id === null || secret === null) return null;
     }
     const client = clientById.get(id);
     if (!client) return null;

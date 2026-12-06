@@ -152,6 +152,14 @@ test("a wrong PKCE verifier or client secret is refused", async () => {
   assert.equal(wrongSecret.status, 401);
 });
 
+test("malformed Basic credentials are a 401, not a server error", async () => {
+  const hit = cred => fetch(`${issuer}/token`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded",
+    Authorization: "Basic " + Buffer.from(cred).toString("base64") }, body: "grant_type=authorization_code&code=x" });
+  assert.equal((await hit("scalvs:%E0%A4%A")).status, 401);   // bad percent-encoding
+  assert.equal((await hit("%zz:secret")).status, 401);
+  assert.equal((await hit("scalvs")).status, 401);            // no colon, no secret
+});
+
 test("forms need the CSRF token", async () => {
   const b = browser();
   const r = await b.post(`${issuer}/register`, { name: "X", email: "x@example.com", password: "long enough pw", confirm: "long enough pw" });
