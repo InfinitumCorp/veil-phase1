@@ -2,6 +2,26 @@
 import os
 import shutil
 import subprocess
+import tempfile
+
+import pytest
+
+
+def _bash_runs_native_paths():
+    """False when `bash` is missing or a shim (e.g. WSL) that cannot open native host paths."""
+    if shutil.which("bash") is None:
+        return False
+    with tempfile.TemporaryDirectory() as d:
+        probe = os.path.join(d, "probe.sh")
+        with open(probe, "wb") as f:
+            f.write(b"exit 0" + bytes([10]))
+        try:
+            return subprocess.run(["bash", probe], capture_output=True, timeout=30).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+
+pytestmark = pytest.mark.skipif(not _bash_runs_native_paths(), reason="needs a bash that can open native host paths")
 
 
 def run(script, env_extra=None, *args):

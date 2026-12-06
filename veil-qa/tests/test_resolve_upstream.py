@@ -19,7 +19,10 @@ def signer(tmp_path):
     home = tmp_path / "gnupg"
     home.mkdir(mode=0o700)
     env = {**os.environ, "GNUPGHOME": str(home)}
-    sh("gpg", "--batch", "--passphrase", "", "--quick-gen-key", "Upstream Test <up@example.test>", "ed25519", "sign", "never", env=env)
+    try:
+        sh("gpg", "--batch", "--passphrase", "", "--quick-gen-key", "Upstream Test <up@example.test>", "ed25519", "sign", "never", env=env)
+    except subprocess.CalledProcessError as e:
+        pytest.skip(f"gpg cannot generate a key in this environment (exit {e.returncode})")
     fpr = [l.split(":")[9] for l in sh("gpg", "--with-colons", "--list-secret-keys", env=env).splitlines()
            if l.startswith("fpr:")][0]
     return env, fpr
