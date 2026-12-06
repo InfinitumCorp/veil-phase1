@@ -214,3 +214,12 @@ test("purgeExpired drops expired sessions, codes, tokens and stale failures only
   assert.ok(!accessTokens.has("old-t") && accessTokens.has("new-t"));
   assert.ok(!failures.has("old@x.co") && failures.has("new@x.co"));
 });
+
+test("/userinfo returns 401 (not 500) when the token's user no longer exists", async () => {
+  const { accessTokens } = createdApp._internal;
+  accessTokens.set("ghost-t", { sub: "no-such-user", clientId: "scalvs", scope: "openid profile", exp: Date.now() + 60000 });
+  const r = await fetch(`${issuer}/userinfo`, { headers: { Authorization: "Bearer ghost-t" } });
+  assert.equal(r.status, 401);
+  assert.equal((await r.json()).error, "invalid_token");
+  assert.ok(!accessTokens.has("ghost-t"));
+});

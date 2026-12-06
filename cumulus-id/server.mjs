@@ -359,6 +359,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       if (!t || t.exp < Date.now()) return json(res, 401, { error: "invalid_token" }, { "WWW-Authenticate": "Bearer" });
       cors(req, res, clientById.get(t.clientId));
       const u = users()[t.sub];
+      if (!u) { accessTokens.delete(h.slice(7)); return json(res, 401, { error: "invalid_token" }, { "WWW-Authenticate": "Bearer" }); }
       const scopes = t.scope.split(" ");
       json(res, 200, { sub: u.id, ...(scopes.includes("profile") ? { name: u.name } : {}), ...(scopes.includes("email") ? { email: u.email } : {}) });
     } },
