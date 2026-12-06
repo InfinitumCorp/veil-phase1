@@ -241,3 +241,15 @@ test("a truncated list is rejected and does not become a block", () => {
   assert.throws(() => parseGeoSite(Uint8Array.from([0x0a, 0x0f])), GeoDataError);
   assert.equal(decide({ hostname: "ads.example", geosite: { lists: new Map() }, extraBlocking: true }).block, false);
 });
+
+test("an IPv4-mapped IPv6 literal is tagged by the IPv4 geoip lists", () => {
+  const v4 = parseGeoIp(GEOIP_US);
+  for (const ip of ["::ffff:1.2.3.4", "::FFFF:102:304", "[::ffff:1.2.3.4]"]) {
+    assert.deepEqual(decide({ ip, geoip: v4, extraBlocking: true }).tags, ["geoip:us"], ip);
+  }
+  assert.deepEqual(decide({ ip: "::ffff:9.9.9.9", geoip: v4, extraBlocking: true }).tags, []);
+  // Malformed dotted tails are rejected rather than guessed at.
+  for (const ip of ["::ffff:1.2.3", "::ffff:1.2.3.999", "1.2.3.4:5", "::1.2.3.4.5"]) {
+    assert.deepEqual(decide({ ip, geoip: v4, extraBlocking: true }).tags, [], ip);
+  }
+});

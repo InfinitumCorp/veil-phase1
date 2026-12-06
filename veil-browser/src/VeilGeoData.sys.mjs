@@ -205,15 +205,36 @@ export function parseGeoIp(input) {
 
 function parseIp(input) {
   if (typeof input !== "string") return null;
-  const value = input.trim().toLowerCase();
+  let value = input.trim().toLowerCase();
+  if (value.startsWith("[") && value.endsWith("]")) value = value.slice(1, -1);
   if (value.includes("%")) return null;
   if (/^\d{1,3}(\.\d{1,3}){3}$/.test(value)) {
     const parts = value.split(".").map(part => Number(part));
     if (parts.some(part => part > 255)) return null;
     return Uint8Array.from(parts);
   }
-  if (value.includes(":") && /^[0-9a-f:]+$/.test(value)) return parseIpv6(value);
+  if (value.includes(":") && /^[0-9a-f:.]+$/.test(value)) {
+    // A trailing dotted quad is two groups: ::ffff:1.2.3.4 is ::ffff:102:304.
+    const dotted = /^(.*:)(\d{1,3}(?:\.\d{1,3}){3})$/.exec(value);
+    let text = value;
+    if (dotted) {
+      const quad = parseIp(dotted[2]);
+      if (!quad) return null;
+      const hex = n => n.toString(16);
+      text = `${dotted[1]}${hex(quad[0] * 256 + quad[1])}:${hex(quad[2] * 256 + quad[3])}`;
+    } else if (value.includes(".")) {
+      return null;
+    }
+    const v6 = parseIpv6(text);
+    return v6 && isV4Mapped(v6) ? v6.slice(12) : v6;
+  }
   return null;
+}
+
+/** ::ffff:0:0/96. Such an address is an IPv4 address, so v4 lists apply to it. */
+function isV4Mapped(b) {
+  for (let i = 0; i < 10; i++) if (b[i] !== 0) return false;
+  return b[10] === 0xff && b[11] === 0xff;
 }
 
 function parseIpv6(value) {
