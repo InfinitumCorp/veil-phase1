@@ -194,6 +194,7 @@ export async function readClientHandshake(reader, key, now = () => Date.now()) {
 }
 
 export async function encodeServerHandshake({ key, clientSalt, serverSalt, payload = new Uint8Array(0), now = () => Date.now() }) {
+  if (payload.length > 65535) throw new VpnError("bad-chunk");
   const session = await openSession(key, serverSalt);
   const fixed = new Uint8Array(1 + 8 + clientSalt.length + 2);
   fixed[0] = 1;
@@ -268,9 +269,9 @@ async function readSocksRequest(reader, greet) {
     port = view(portBytes).getUint16(0);
   } else if (req[3] === 0x04) {
     await reader.exact(18);
-    throw new VpnError("bad-destination");
+    throw new VpnError("bad-atyp");
   } else {
-    throw new VpnError("bad-destination");
+    throw new VpnError("bad-atyp");
   }
   assertDestination(host, port);
   return { cmd, host, port };
@@ -334,8 +335,8 @@ async function handleClient(client, node, now) {
   let request;
   try {
     request = await readSocksRequest(reader, bytes => client.write(bytes));
-  } catch {
-    await fail(0x01);
+  } catch (err) {
+    await fail(err?.code === "bad-atyp" ? 0x08 : 0x01);
     return;
   }
   if (request.cmd !== 0x01) {

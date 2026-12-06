@@ -539,6 +539,39 @@ test("UDP associate is refused and does not open a second socket", async () => {
   }
 });
 
+test("an IPv6 SOCKS destination is refused with address-type-not-supported and never dialed", async () => {
+  const dials = [];
+  const binder = listenLoopback([]);
+  const bridge = await startBridge({
+    node: {
+      transport: "http-connect",
+      host: "127.0.0.1",
+      port: 9,
+      tls: false,
+      username: "veil",
+      password: "x",
+      connect: async spec => { dials.push(spec); throw new Error("no"); },
+    },
+    listen: spec => binder.listen(spec),
+    connect: async spec => { dials.push(spec); throw new Error("no"); },
+  });
+  try {
+    const socket = net.connect({ host: "127.0.0.1", port: bridge.port });
+    await once(socket, "connect");
+    const conn = wrap(socket);
+    const reader = buffered(conn);
+    await conn.write(Uint8Array.of(5, 1, 0));
+    await reader.exact(2);
+    await conn.write(Uint8Array.of(5, 1, 0, 4, ...new Array(16).fill(0), 0, 80));
+    const reply = await reader.exact(10);
+    assert.equal(reply[1], 0x08);
+    assert.deepEqual(dials, []);
+  } finally {
+    bridge.close();
+    closeAll(binder.servers);
+  }
+});
+
 test("Shadowsocks 2022 carries the destination inside the tunnel", async () => {
   const key = new Uint8Array(32);
   crypto.getRandomValues(key);
