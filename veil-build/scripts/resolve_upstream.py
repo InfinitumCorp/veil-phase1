@@ -39,7 +39,7 @@ class Tag:
 
 def read_conf(path: Path) -> dict[str, str]:
     values = {}
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         m = re.match(r"^([A-Z_]+)=(.*)$", line.strip())
         if m:
             values[m.group(1)] = m.group(2).strip()
@@ -100,7 +100,7 @@ def tag_signer(url: str, tag: str) -> str | None:
 
 
 def write_conf(path: Path, updates: dict[str, str]) -> None:
-    lines = path.read_text().splitlines()
+    lines = path.read_text(encoding="utf-8").splitlines()
     for key, value in updates.items():
         for i, line in enumerate(lines):
             if line.startswith(f"{key}="):
@@ -108,7 +108,7 @@ def write_conf(path: Path, updates: dict[str, str]) -> None:
                 break
         else:
             raise KeyError(f"{key} not found in {path}")
-    path.write_text("\n".join(lines) + "\n")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
 def main(argv: list[str] | None = None) -> int:

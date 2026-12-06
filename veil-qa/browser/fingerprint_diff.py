@@ -100,7 +100,7 @@ def main(argv=None) -> int:
     report = {"identical": not problems, "differences": problems,
               "veil": veil, "upstream": upstream, "ignored": IGNORE}
     if args.out:
-        args.out.write_text(json.dumps(report, indent=2))
+        args.out.write_text(json.dumps(report, indent=2), encoding="utf-8", newline="\n")
     for p in problems:
         print(f"DIFFERS {p['signal']}: veil={p['veil']!r} upstream={p['upstream']!r}")
     print("IDENTICAL to upstream Tor Browser" if not problems

@@ -431,7 +431,8 @@ def cut(tree: Path, out: Path) -> list[Path]:
     (out / "series").write_text(
         "# VEIL patch series awaiting review, cut by veil-browser/tools/cut_patches.py\n"
         f"# against tor-browser {upstream}.\n"
-        "# Apply in order. 0005 [update] is cut once VEIL's MAR certificates exist.\n" + "".join(p.name + "\n" for p in paths), encoding="utf-8")
+        "# Apply in order. 0005 [update] is cut once VEIL's MAR certificates exist.\n" + "".join(p.name + "\n" for p in paths),
+        encoding="utf-8", newline="\n")
     return paths
 
 

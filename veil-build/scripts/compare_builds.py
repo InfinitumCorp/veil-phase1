@@ -19,7 +19,7 @@ from pathlib import Path
 
 def read_sums(path: Path) -> dict[str, str]:
     sums: dict[str, str] = {}
-    for lineno, line in enumerate(path.read_text().splitlines(), 1):
+    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         line = line.strip()
         if not line:
             continue
@@ -36,7 +36,7 @@ def read_sums(path: Path) -> dict[str, str]:
 
 def read_pin(path: Path) -> dict[str, str]:
     pin: dict[str, str] = {}
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         if "=" in line:
             k, v = line.split("=", 1)
             pin[k.strip()] = v.strip()
