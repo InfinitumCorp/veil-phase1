@@ -53,6 +53,16 @@ def parse_version(v: str) -> tuple:
     return int(major), int(minor), int(patch), pre_rank, int(num or 0)
 
 
+def check_channel_version(channel: str, parsed: tuple) -> None:
+    """A version's pre-release suffix must match its channel exactly."""
+    want = {"release": 2, "alpha": 0, "nightly": 1}[channel]
+    if parsed[3] == want:
+        return
+    if channel == "release":
+        raise ManifestError("release channel versions cannot carry a pre-release suffix")
+    raise ManifestError(f"{channel} versions need a -{channel}.N suffix")
+
+
 def canonical(obj) -> bytes:
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
@@ -81,10 +91,7 @@ def create(channel: str, version: str, target: str, artifacts: Path, pin: Path) 
     if channel not in CHANNELS:
         raise ManifestError(f"unknown channel '{channel}'")
     parsed = parse_version(version)
-    if channel == "release" and parsed[3] != 2:
-        raise ManifestError("release channel versions cannot carry a pre-release suffix")
-    if channel != "release" and parsed[3] == 2:
-        raise ManifestError(f"{channel} versions need a -{channel}.N suffix")
+    check_channel_version(channel, parsed)
     files = sorted(p for p in artifacts.iterdir()
                    if p.is_file() and p.name not in ("sha256sums.txt", "pin.lock"))
     if not files:
@@ -120,6 +127,8 @@ def load_channel_key(channels_path: Path, channel: str) -> Ed25519PublicKey:
 
 def verify(manifest: dict, channels_path: Path, artifacts: Path | None = None,
            installed: str | None = None) -> None:
+    if not isinstance(manifest, dict):
+        raise ManifestError("manifest is not a JSON object")
     if manifest.get("schema") != 1:
         raise ManifestError("unsupported manifest schema")
     channel = manifest.get("channel")
@@ -138,13 +147,28 @@ def verify(manifest: dict, channels_path: Path, artifacts: Path | None = None,
     except InvalidSignature:
         raise ManifestError(f"signature invalid for the {channel} channel key")
 
-    new_version = parse_version(manifest.get("version", ""))
+    version = manifest.get("version")
+    if not isinstance(version, str):
+        raise ManifestError("manifest version is not a string")
+    new_version = parse_version(version)
+    check_channel_version(channel, new_version)
     if installed is not None and new_version <= parse_version(installed):
         raise ManifestError(
             f"version {manifest['version']} is not newer than installed {installed} (downgrade or replay)")
 
+    arts = manifest.get("artifacts", [])
+    if not isinstance(arts, list):
+        raise ManifestError("manifest artifacts is not a list")
+    for art in arts:
+        if not (isinstance(art, dict) and isinstance(art.get("name"), str)
+                and isinstance(art.get("sha256"), str) and isinstance(art.get("size"), int)):
+            raise ManifestError("malformed artifact entry")
+        name = art["name"]
+        if not name or name in (".", "..") or "/" in name or "\\" in name:
+            raise ManifestError(f"unsafe artifact name: {name!r}")
+
     if artifacts is not None:
-        for art in manifest.get("artifacts", []):
+        for art in arts:
             path = artifacts / art["name"]
             if not path.is_file():
                 raise ManifestError(f"artifact missing: {art['name']}")

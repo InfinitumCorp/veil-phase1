@@ -129,3 +129,42 @@ def test_cli_round_trip(env):
     assert rm.main(["verify", str(out), "--channels", str(tmp / "channels.json"),
                     "--artifacts", str(art), "--installed", "1.0.0"]) == 0
     assert "signature" in json.loads(out.read_text())
+
+
+def test_channel_suffix_must_match_exactly(env):
+    tmp, _, art = env
+    with pytest.raises(rm.ManifestError):
+        rm.create("alpha", "1.2.0-nightly.1", "t", art, tmp / "pin.lock")
+    with pytest.raises(rm.ManifestError):
+        rm.create("nightly", "1.2.0-alpha.1", "t", art, tmp / "pin.lock")
+
+
+def test_verify_rejects_signed_manifest_with_mismatched_channel_version(env):
+    tmp, keys, art = env
+    m = rm.create("alpha", "1.2.0-alpha.1", "t", art, tmp / "pin.lock")
+    m["version"] = "1.2.0-nightly.1"  # a validly signed alpha key must not mint nightly versions
+    with pytest.raises(rm.ManifestError, match="need a -alpha"):
+        rm.verify(rm.sign(m, keys["alpha"]), tmp / "channels.json")
+
+
+@pytest.mark.parametrize("bad", ["../evil", "a/b", "a\\b", "..", ""])
+def test_verify_rejects_unsafe_artifact_names(env, bad):
+    tmp, keys, art = env
+    m = rm.create("release", "1.1.0", "t", art, tmp / "pin.lock")
+    m["artifacts"][0]["name"] = bad
+    with pytest.raises(rm.ManifestError, match="unsafe artifact name"):
+        rm.verify(rm.sign(m, keys["release"]), tmp / "channels.json", art)
+
+
+def test_verify_malformed_manifest_raises_manifest_error(env):
+    tmp, keys, art = env
+    with pytest.raises(rm.ManifestError):
+        rm.verify([], tmp / "channels.json")
+    m = rm.create("release", "1.1.0", "t", art, tmp / "pin.lock")
+    m["version"] = 5
+    with pytest.raises(rm.ManifestError):
+        rm.verify(rm.sign(m, keys["release"]), tmp / "channels.json")
+    m = rm.create("release", "1.1.0", "t", art, tmp / "pin.lock")
+    del m["artifacts"][0]["size"]
+    with pytest.raises(rm.ManifestError, match="malformed artifact"):
+        rm.verify(rm.sign(m, keys["release"]), tmp / "channels.json", art)
