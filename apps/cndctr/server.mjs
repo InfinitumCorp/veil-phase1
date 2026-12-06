@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { json, readBody, jsonStore, randomToken, listen } from "../../infinitum-common/http.mjs";
 import { createInfinitumApp } from "../../infinitum-common/app-server.mjs";
 import { parseCommand, nextRun, describeSchedule, describeAction, validTimeZone, HELP } from "./commands.mjs";
+import { createAtRest } from "../../infinitum-common/store.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MAX_TASKS = 50;
@@ -20,12 +21,34 @@ const MAX_NOTES = 200;
 
 export function createConductor({ publicUrl, issuer, clientSecret, dataDir, frameAncestors,
                                   scalvsUrl = process.env.SCALVS_INTERNAL_URL || "", scalvsToken = process.env.SCALVS_SERVICE_TOKEN || "",
-                                  tickMs = 10_000, now = () => Date.now(), fetchImpl = fetch }) {
+                                  tickMs = 10_000, now = () => Date.now(), fetchImpl = fetch,
+                                  env = k => process.env[k], inf512Log = console }) {
   const store = jsonStore(path.join(dataDir, "accounts.json"), { accounts: {} });
+  // Notes, task text and activity-feed lines are the user's own words, so they
+  // are sealed at rest under the /CNDCTR/ environment's master key; each
+  // envelope binds the task or entry id it belongs to. Schedules/timestamps
+  // stay plaintext so due-task scans don't decrypt every account.
+  const atRest = createAtRest({ env, product: "cndctr", log: inf512Log });
+  let entrySeq = 0;
+  const entryId = () => `${Date.now()}-${entrySeq++}`;
   const account = sub => (store.get().accounts[sub] ||= { tz: "UTC", tasks: [], notes: [], activity: [] });
 
+  // Sealed-in-store, plaintext-in-memory. Everything here writes sealed text
+  // into the account record; every read path opens it again. Values written by
+  // older builds were stored as plaintext and pass through both ways.
+  const openText = (purpose, id, stored) => atRest.open(purpose, id, stored);
+  const openTask = t => t && ({ ...t, action: t.action && { ...t.action, text: openText("task-text", t.id, t.action.text) } });
+  const openNoteEntry = e => e && ({ ...e, text: openText("note-text", e.id, e.text) });
+  const openActivityEntry = e => e && ({ ...e, text: openText("activity-text", e.id, e.text) });
+
+  const sealTaskAction = task => ({
+    ...task,
+    action: { ...task.action, text: atRest.seal("task-text", task.id, task.action.text) },
+  });
+
   const log = (acct, text, kind = "info") => {
-    acct.activity.unshift({ at: now(), kind, text });
+    const id = entryId();
+    acct.activity.unshift({ id, at: now(), kind, text: atRest.seal("activity-text", id, text) });
     acct.activity.length = Math.min(acct.activity.length, MAX_ACTIVITY);
   };
 
@@ -44,10 +67,11 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
   }
 
   async function perform(acct, task) {
-    const a = task.action;
+    const a = openTask(task).action;
     if (a.type === "remind") log(acct, `Reminder: ${a.text}`, "remind");
     else if (a.type === "note") {
-      acct.notes.unshift({ at: now(), text: a.text });
+      const id = entryId();
+      acct.notes.unshift({ id, at: now(), text: atRest.seal("note-text", id, a.text) });
       acct.notes.length = Math.min(acct.notes.length, MAX_NOTES);
       log(acct, `Saved note: ${a.text}`, "note");
     } else if (a.type === "ask") {
@@ -70,14 +94,15 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     }
     if (changed) store.save();
   }
+
   const timer = tickMs ? setInterval(() => tick().catch(err => console.error("[cndctr]", err)), tickMs) : null;
   timer?.unref();
 
   const view = acct => ({
     tz: acct.tz,
-    tasks: acct.tasks.map((t, i) => ({ n: i + 1, text: `${describeAction(t.action)} ${describeSchedule(t.schedule, acct.tz)}`,
+    tasks: acct.tasks.map((t, i) => ({ n: i + 1, text: `${describeAction(openTask(t).action)} ${describeSchedule(t.schedule, acct.tz)}`,
                                        next: t.next })),
-    activity: acct.activity.slice(0, 20),
+    activity: acct.activity.slice(0, 20).map(openActivityEntry),
   });
 
   async function run(acct, text) {
@@ -86,21 +111,21 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     if (c.kind === "error") return c.message;
     if (c.kind === "list") {
       if (!acct.tasks.length) return "No scheduled tasks.";
-      return acct.tasks.map((t, i) => `${i + 1}. ${describeAction(t.action)}, ${describeSchedule(t.schedule, acct.tz)}`).join("\n");
+      return acct.tasks.map((t, i) => `${i + 1}. ${describeAction(openTask(t).action)}, ${describeSchedule(t.schedule, acct.tz)}`).join("\n");
     }
-    if (c.kind === "notes") return acct.notes.length ? acct.notes.slice(0, 20).map(n => `• ${n.text}`).join("\n") : "No notes yet.";
+    if (c.kind === "notes") return acct.notes.length ? acct.notes.slice(0, 20).map(n => `• ${openNoteEntry(n).text}`).join("\n") : "No notes yet.";
     if (c.kind === "cancel") {
       const task = acct.tasks[c.n - 1];
       if (!task) return `There's no task ${c.n}. Type "list" to see them.`;
       acct.tasks.splice(c.n - 1, 1);
-      return `Cancelled: ${describeAction(task.action)}.`;
+      return `Cancelled: ${describeAction(openTask(task).action)}.`;
     }
     // A task: run it now, or schedule it.
-    const task = { id: randomToken(9), schedule: c.schedule, action: c.action, created: now(),
-                   next: c.schedule.type === "once" ? c.schedule.at : nextRun(c.schedule, now(), acct.tz) };
+    const task = sealTaskAction({ id: randomToken(9), schedule: c.schedule, action: c.action, created: now(),
+                                  next: c.schedule.type === "once" ? c.schedule.at : nextRun(c.schedule, now(), acct.tz) });
     if (c.schedule.type === "once" && c.schedule.at <= now()) {
       await perform(acct, task);
-      return acct.activity[0].text;
+      return openActivityEntry(acct.activity[0]).text;
     }
     if (acct.tasks.length >= MAX_TASKS) return `You have ${MAX_TASKS} tasks already. Cancel one first.`;
     acct.tasks.push(task);
