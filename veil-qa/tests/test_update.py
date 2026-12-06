@@ -168,3 +168,22 @@ def test_verify_malformed_manifest_raises_manifest_error(env):
     del m["artifacts"][0]["size"]
     with pytest.raises(rm.ManifestError, match="malformed artifact"):
         rm.verify(rm.sign(m, keys["release"]), tmp / "channels.json", art)
+
+
+def test_shipped_channels_json_is_consistent(root):
+    cfg = json.loads((root / "veil-update" / "channels.json").read_text(encoding="utf-8"))
+    chans = cfg["channels"]
+    assert set(chans) == set(rm.CHANNELS)
+    keys, certs, urls = set(), set(), set()
+    for name, c in chans.items():
+        assert c["manifest_key"] == f"keys/{name}.pub"
+        assert c["mar_cert"] == f"certs/{name}-mar.der"
+        assert c["update_url"].startswith("https://")
+        assert f"/{name}/" in c["update_url"]
+        assert "%BUILD_TARGET%" in c["update_url"] and "%VERSION%" in c["update_url"]
+        assert isinstance(c["rollout_hold_hours"], int) and c["rollout_hold_hours"] >= 0
+        keys.add(c["manifest_key"]); certs.add(c["mar_cert"]); urls.add(c["update_url"])
+    # channels must never share signing material or endpoints
+    assert len(keys) == len(certs) == len(urls) == len(chans)
+    # the stable channel must hold rollouts so builders can compare hashes first
+    assert chans["release"]["rollout_hold_hours"] > 0
