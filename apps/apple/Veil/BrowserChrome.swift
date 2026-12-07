@@ -48,11 +48,11 @@ struct BrowserRoot: View {
                     Spacer()
                     Text(toast)
                         .font(VeilFont.text(13))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(VeilColor.onAccent)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                         .background(VeilColor.ink)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .clipShape(RoundedRectangle(cornerRadius: VeilRadius.md))
                         .padding(.bottom, 18)
                         .onAppear {
                             Task {
@@ -167,10 +167,10 @@ struct TabStrip: View {
         return HStack(spacing: 8) {
             Text(String(tab.title.prefix(1)).uppercased())
                 .font(VeilFont.text(8))
-                .foregroundStyle(.white)
+                .foregroundStyle(VeilColor.onAccent)
                 .frame(width: 16, height: 16)
                 .background(VeilColor.ink)
-                .clipShape(RoundedRectangle(cornerRadius: 4))
+                .clipShape(RoundedRectangle(cornerRadius: VeilRadius.sm))
             Text(tab.title)
                 .font(VeilFont.text(13))
                 .lineLimit(1)
@@ -191,7 +191,7 @@ struct TabStrip: View {
         .frame(width: sizeClass == .compact ? 160 : 220, height: 34)
         .foregroundStyle(active ? VeilColor.ink : VeilColor.quiet)
         .background(active ? VeilColor.bg : Color.clear)
-        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 9, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 9))
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: VeilRadius.md, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: VeilRadius.md))
         .contentShape(Rectangle())
         .onTapGesture { model.selectTab(tab.id) }
         .accessibilityElement(children: .contain)
@@ -232,6 +232,7 @@ struct Toolbar: View {
             .frame(height: 26)
             .background(VeilColor.bg)
             .clipShape(Capsule())
+            .overlay(Capsule().stroke(VeilColor.shellRule, lineWidth: 1))
             .accessibilityIdentifier("toolbar.chip")
             TextField(VeilCopy.addressPlaceholder, text: $model.addressText)
                 .textFieldStyle(.plain)
@@ -297,10 +298,10 @@ struct SuggestionList: View {
                     HStack(spacing: 12) {
                         Text(row.icon)
                             .font(VeilFont.text(8.5))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(VeilColor.onAccent)
                             .frame(width: 16, height: 16)
                             .background(VeilColor.ink)
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                            .clipShape(RoundedRectangle(cornerRadius: VeilRadius.sm))
                         Text(row.title)
                             .font(VeilFont.text(14))
                             .foregroundStyle(VeilColor.ink)
@@ -328,10 +329,10 @@ struct SuggestionList: View {
             }
         }
         .background(VeilColor.bg)
-        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 14, bottomTrailingRadius: 14, topTrailingRadius: 0))
-        .shadow(color: VeilColor.shadow.opacity(0.14), radius: 15, y: 14)
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: VeilRadius.lg, bottomTrailingRadius: VeilRadius.lg, topTrailingRadius: 0))
+        .shadow(color: VeilColor.shadow.opacity(0.06), radius: 16, y: 8)
         .overlay(
-            UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 14, bottomTrailingRadius: 14, topTrailingRadius: 0)
+            UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: VeilRadius.lg, bottomTrailingRadius: VeilRadius.lg, topTrailingRadius: 0)
                 .stroke(VeilColor.shellRule, lineWidth: 1)
         )
     }
@@ -365,9 +366,9 @@ struct BrowserMenu: View {
         .padding(6)
         .frame(minWidth: 220, alignment: .leading)
         .background(VeilColor.bg)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .shadow(color: VeilColor.shadow.opacity(0.16), radius: 15, y: 12)
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(VeilColor.shellRule, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: VeilRadius.lg))
+        .shadow(color: VeilColor.shadow.opacity(0.06), radius: 16, y: 8)
+        .overlay(RoundedRectangle(cornerRadius: VeilRadius.lg).stroke(VeilColor.shellRule, lineWidth: 1))
     }
 
     private func menu(_ title: String, identifier: String? = nil, action: @escaping () -> Void) -> some View {
