@@ -157,8 +157,8 @@ final class AddressInterpreterTests: XCTestCase {
             XCTAssertTrue(css.lowercased().contains("#\(hex)"), "veil.css \(hex)")
             XCTAssertTrue(theme.lowercased().contains("0x\(hex)"), "theme \(hex)")
         }
-        let shell = ["111820", "52606b", "d6dce1", "f4f6f8", "e9ecef", "ebeff2", "b7c0c7", "e7edf2", "0e1114"]
-        for hex in shell {
+        let shellHexes = ["111820", "52606b", "d6dce1", "f4f6f8", "e9ecef", "ebeff2", "b7c0c7", "e7edf2", "0e1114"]
+        for hex in shellHexes {
             XCTAssertTrue(shellCSS.lowercased().contains("#\(hex)"), "shell \(hex)")
             XCTAssertTrue(theme.lowercased().contains("0x\(hex)"), "theme \(hex)")
         }
