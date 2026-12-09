@@ -137,3 +137,35 @@ def test_build_without_artifacts_fails_clearly(root, tmp_path):
         encoding="utf-8", newline="\n")
     r = run(root / "veil-build" / "build.sh", env, "linux-x86_64")
     assert r.returncode == 1 and "no artifacts" in r.stderr
+
+
+def test_bootstrap_work_dir_needs_a_value(root):
+    r = run(root / "veil-build" / "bootstrap.sh", None, "--work-dir")
+    assert r.returncode == 2 and "--work-dir needs a directory" in r.stderr
+
+
+def test_bootstrap_makes_a_relative_work_dir_absolute(root, tmp_path):
+    # rbm.local.conf gives rbm this path; rbm runs inside tor-browser-build,
+    # so a relative path there would point at the wrong place. The run stops
+    # at the missing signer keys, after the work dir is resolved.
+    copy = _copy_with_conf(root, tmp_path)
+    for k in (copy / "veil-build" / "keys").glob("*.gpg"):
+        k.unlink()
+    r = subprocess.run([BASH, str(copy / "veil-build" / "bootstrap.sh"), "--work-dir", "rel/work"],
+                       capture_output=True, text=True, cwd=tmp_path)
+    line = next(l for l in r.stdout.splitlines() if l.startswith("==> work directory: "))
+    path = line.split(": ", 1)[1]
+    assert path.startswith("/") and path.endswith("/rel/work")
+    assert (tmp_path / "rel" / "work").is_dir()
+
+
+def test_bootstrap_refuses_a_quote_in_the_work_dir(root, tmp_path):
+    # Through the environment: Git for Windows' bash reads a ' on its Windows
+    # command line as shell quoting. The copy has no signer keys, so even a
+    # regression stops before any network access.
+    copy = _copy_with_conf(root, tmp_path)
+    for k in (copy / "veil-build" / "keys").glob("*.gpg"):
+        k.unlink()
+    r = subprocess.run([BASH, str(copy / "veil-build" / "bootstrap.sh")], capture_output=True, text=True,
+                       cwd=tmp_path, env={**os.environ, "WORK_DIR": "it's"}, timeout=60)
+    assert r.returncode != 0 and "must not contain a quote" in r.stderr

@@ -19,7 +19,9 @@ PENDING=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --work-dir) WORK_DIR="$2"; shift 2 ;;
+    --work-dir)
+      [[ $# -ge 2 && -n "$2" ]] || { echo "--work-dir needs a directory" >&2; exit 2; }
+      WORK_DIR="$2"; shift 2 ;;
     --skip-verify) VERIFY=0; shift ;;
     --pending) PENDING=1; shift ;;
     -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
@@ -54,6 +56,12 @@ for tool in git python3; do
 done
 
 mkdir -p "$WORK_DIR"
+# rbm.local.conf hands this path to rbm, which runs inside tor-browser-build:
+# it must be absolute, and fit in a single-quoted YAML string.
+WORK_DIR="$(cd "$WORK_DIR" && pwd)"
+[[ "$WORK_DIR" != *"'"* && "$WORK_DIR" != *$'\n'* ]] \
+  || die "the work directory path must not contain a quote or a newline: $WORK_DIR"
+echo "==> work directory: $WORK_DIR"
 
 # Verify upstream tags against VEIL's own copy of the signers' public keys
 # (veil-build/keys/*.gpg, taken from tor-browser-build's keyring/), in a
