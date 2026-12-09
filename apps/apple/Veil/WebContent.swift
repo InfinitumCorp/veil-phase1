@@ -119,7 +119,8 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDown
             decisionHandler(.cancel)
             return
         }
-        switch model.decideNavigation(url) {
+        // targetFrame is nil for a new window, which opens as a tab (main frame).
+        switch model.decideNavigation(url, isMainFrame: navigationAction.targetFrame?.isMainFrame ?? true) {
         case .allow:
             decisionHandler(.allow)
         case .cancel:

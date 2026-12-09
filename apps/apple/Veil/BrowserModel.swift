@@ -359,9 +359,12 @@ final class BrowserModel: ObservableObject {
         }
     }
 
-    func decideNavigation(_ url: URL) -> WebNavigation {
+    func decideNavigation(_ url: URL, isMainFrame: Bool = true) -> WebNavigation {
         if cumulus.isRedirect(url) {
-            Task { await finishSignIn(url) }
+            // Only a tab's own navigation is a sign-in redirect: a frame that
+            // loads the address is cancelled and must not finish (or spoil)
+            // a sign-in. Same rule as VeilBrowser.sys.mjs on desktop.
+            if isMainFrame { Task { await finishSignIn(url) } }
             return .cancel
         }
         switch NavigationPolicy.classify(url, settings: settings) {
