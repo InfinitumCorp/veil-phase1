@@ -253,10 +253,9 @@ final class CumulusSession {
         guard let config, isRedirect(address) else {
             throw CumulusSignInError.message("not the Cumulus://ID redirect address")
         }
-        let current = pending
-        pending = nil
-        guard let current else { throw CumulusSignInError.message("no sign-in was started") }
+        guard let current = pending else { throw CumulusSignInError.message("no sign-in was started") }
         if now().timeIntervalSince(current.startedAt) > CumulusConfigReader.pendingTTL {
+            pending = nil
             throw CumulusSignInError.message("sign-in took too long; try again")
         }
         guard let components = URLComponents(url: address, resolvingAgainstBaseURL: false) else {
@@ -269,7 +268,10 @@ final class CumulusSession {
             if params[item.name] != nil { throw CumulusSignInError.message("sign-in response is malformed") }
             params[item.name] = item.value ?? ""
         }
+        // Any page can navigate here with a made-up state: that must not
+        // cancel the sign-in in progress (same rule as VeilCumulusID.sys.mjs).
         if params["state"] != current.state { throw CumulusSignInError.message("sign-in state does not match") }
+        pending = nil                                  // one use only from here, success or failure
         if let error = params["error"], !error.isEmpty {
             throw CumulusSignInError.message("Cumulus://ID refused sign-in: \(error)")
         }

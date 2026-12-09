@@ -297,6 +297,48 @@ final class TorConfigurationTests: XCTestCase {
         XCTAssertNil(session.account)
         XCTAssertFalse(session.signedIn())
     }
+
+    /// Any page can navigate to the redirect address with a made-up state
+    /// while the user is signing in; the real redirect must still work, and
+    /// a forged one never touches an account that is already signed in.
+    @MainActor
+    func testForgedRedirectDoesNotCancelSignInOrSignOut() async throws {
+        let cid: [String: Any] = [
+            "issuer": "https://id.cumulus.example",
+            "authorize_url": "https://id.cumulus.example/authorize",
+            "token_url": "https://id.cumulus.example/token",
+            "client_id": "veil-browser",
+            "redirect_uri": "https://id.cumulus.example/veil/callback",
+        ]
+        let gate = TrafficGate.allowed(TorEndpoint(host: "127.0.0.1", port: 9150))
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let poster = FakePoster()
+        let session = CumulusSession(registryJSON: ["signin": ["cid": cid]], fetcher: poster, now: { now }, random: { "fixed-random-value" })
+        let claims: [String: Any] = [
+            "iss": "https://id.cumulus.example", "aud": "veil-browser", "sub": "user-1", "name": "Ada Lovelace",
+            "exp": Int(now.timeIntervalSince1970) + 3600, "iat": Int(now.timeIntervalSince1970), "nonce": "fixed-random-value",
+        ]
+        poster.result = HTTPResult(status: 200, body: try JSONSerialization.data(withJSONObject: ["id_token": jwt(claims)]))
+        let forged = URL(string: "https://id.cumulus.example/veil/callback?code=evil&state=forged")!
+
+        _ = try session.authorizeURL()
+        do {
+            _ = try await session.handleRedirect(forged, gate: gate)
+            XCTFail("forged state was accepted")
+        } catch {}
+        XCTAssertNil(poster.lastURL, "a forged redirect must not reach the token endpoint")
+        XCTAssertNotNil(session.pending, "a forged redirect cancelled the sign-in in progress")
+        let real = URL(string: "https://id.cumulus.example/veil/callback?code=abc&state=fixed-random-value")!
+        let account = try await session.handleRedirect(real, gate: gate)
+        XCTAssertEqual(account.name, "Ada Lovelace")
+
+        // Signed in, no sign-in pending: a forged redirect fails and the account stays.
+        do {
+            _ = try await session.handleRedirect(forged, gate: gate)
+            XCTFail("redirect without a pending sign-in was accepted")
+        } catch {}
+        XCTAssertTrue(session.signedIn())
+    }
 }
 
 private func jwt(_ claims: [String: Any]) throws -> String {

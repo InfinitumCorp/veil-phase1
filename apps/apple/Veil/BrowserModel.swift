@@ -566,13 +566,18 @@ final class BrowserModel: ObservableObject {
             toast = accountName
         } catch let error as CumulusSignInError {
             if case .message(let text) = error { toast = text }
-            cumulus.forget()
-            accountName = nil
+            keepAccountAfterFailedRedirect()
         } catch {
             toast = "Sign-in did not finish."
-            cumulus.forget()
-            accountName = nil
+            keepAccountAfterFailedRedirect()
         }
+    }
+
+    /// Any page can navigate to the redirect address. A failed or forged
+    /// redirect must not sign out the account Cumulus://ID still holds; the
+    /// chip shows what is really held.
+    private func keepAccountAfterFailedRedirect() {
+        if !cumulus.signedIn() { accountName = nil }
     }
 
     private func shouldRemember(_ url: URL) -> Bool {
