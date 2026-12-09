@@ -79,7 +79,19 @@ def read_pin(path: Path) -> dict:
     missing = [k for k in PIN_KEYS if not pin.get(k)]
     if missing:
         raise ManifestError(f"pin.lock missing {missing}")
-    return {k: pin[k] for k in PIN_KEYS}
+    return pin
+
+
+def check_provenance(channel: str, pin: dict) -> None:
+    """Only builds from signature-checked upstream sources are served on any
+    channel, and the release channel only serves reviewed VEIL patches
+    (bootstrap.sh records both in pin.lock)."""
+    if pin.get("upstream_verified") != "yes":
+        raise ManifestError("pin.lock: upstream tags were not signature-checked "
+                            "(bootstrap.sh --skip-verify, or an old pin.lock); re-run bootstrap.sh")
+    if channel == "release" and pin.get("veil_patches") != "reviewed":
+        raise ManifestError("pin.lock: the release channel needs the reviewed VEIL patch series, "
+                            f"not '{pin.get('veil_patches', 'unknown')}'")
 
 
 def create(channel: str, version: str, target: str, artifacts: Path, pin: Path) -> dict:
@@ -90,6 +102,8 @@ def create(channel: str, version: str, target: str, artifacts: Path, pin: Path) 
         raise ManifestError("release channel versions cannot carry a pre-release suffix")
     if channel != "release" and parsed[3] == 2:
         raise ManifestError(f"{channel} versions need a -{channel}.N suffix")
+    upstream = read_pin(pin)
+    check_provenance(channel, upstream)
     files = sorted(p for p in artifacts.iterdir()
                    if p.is_file() and p.name not in ("sha256sums.txt", "pin.lock"))
     if not files:
@@ -99,7 +113,7 @@ def create(channel: str, version: str, target: str, artifacts: Path, pin: Path) 
         "channel": channel,
         "version": version,
         "target": target,
-        "upstream": read_pin(pin),
+        "upstream": {k: upstream[k] for k in PIN_KEYS},
         "artifacts": [{"name": p.name, "sha256": sha256_file(p), "size": p.stat().st_size}
                       for p in files],
     }

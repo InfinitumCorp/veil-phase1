@@ -8,7 +8,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 import release_manifest as rm
 
-PIN = "\n".join(f"{k}=v-{k}" for k in rm.PIN_KEYS) + "\n"
+BASE_PIN = "\n".join(f"{k}=v-{k}" for k in rm.PIN_KEYS) + "\n"
+PIN = BASE_PIN + "veil_patches=reviewed\nupstream_verified=yes\n"
 
 
 @pytest.fixture
@@ -182,3 +183,22 @@ def test_cli_verify_takes_channel_and_target(env, capsys):
     assert rm.main(base + ["--channel", "alpha", "--target", "linux-x86_64"]) == 0
     assert rm.main(base + ["--channel", "release"]) == 1
     assert "not release" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("channel,version,extra,error", [
+    ("release", "1.2.0", "veil_patches=pending-review\nupstream_verified=yes\n", "reviewed VEIL patch series"),
+    ("release", "1.2.0", "veil_patches=reviewed\nupstream_verified=no\n", "signature-checked"),
+    ("nightly", "1.2.0-nightly.1", "veil_patches=pending-review\n", "signature-checked"),
+])
+def test_manifests_refuse_unreviewed_or_unverified_builds(env, channel, version, extra, error):
+    tmp, _, art = env
+    (tmp / "pin.lock").write_text(BASE_PIN + extra, encoding="utf-8")
+    with pytest.raises(rm.ManifestError, match=error):
+        rm.create(channel, version, "linux-x86_64", art, tmp / "pin.lock")
+
+
+def test_pending_patches_may_go_to_nightly(env):
+    tmp, _, art = env
+    (tmp / "pin.lock").write_text(BASE_PIN + "veil_patches=pending-review\nupstream_verified=yes\n", encoding="utf-8")
+    m = rm.create("nightly", "1.2.0-nightly.1", "linux-x86_64", art, tmp / "pin.lock")
+    assert set(m["upstream"]) == set(rm.PIN_KEYS)

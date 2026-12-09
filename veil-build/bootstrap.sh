@@ -150,6 +150,7 @@ CONF
   echo "veil_browser_head=$VEIL_BROWSER_COMMIT"
   echo "veil_build_head=$(git -C "$WORK_DIR/tor-browser-build" rev-parse HEAD)"
   echo "veil_patches=$([[ $PENDING -eq 1 ]] && echo pending-review || echo reviewed)"
+  echo "upstream_verified=$([[ $VERIFY -eq 1 ]] && echo yes || echo no)"
 } > "$WORK_DIR/pin.lock"
 
 echo "==> done. Pin recorded in $WORK_DIR/pin.lock"

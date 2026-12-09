@@ -16,6 +16,10 @@ only public keys and certificates are committed.
 
 1. Two builders run `veil-build/build.sh` and `compare_builds.py` confirms identical hashes.
 2. `release_manifest.py create` records artifacts, sizes, hashes and the upstream pin.
+   It refuses a `pin.lock` whose upstream tags were not signature-checked
+   (`upstream_verified=yes`, i.e. bootstrap.sh without `--skip-verify`) on any
+   channel, and on the release channel one built from the pending, unreviewed
+   patch series (`veil_patches=reviewed` is required).
 3. The HSM signs the manifest; it is published.
 4. After `rollout_hold_hours`, the update is served. Anyone can run `release_manifest.py verify` against their own build in the meantime.
    Pass `--channel` and `--target` for the channel and platform you expect: the manifest names its own channel,
