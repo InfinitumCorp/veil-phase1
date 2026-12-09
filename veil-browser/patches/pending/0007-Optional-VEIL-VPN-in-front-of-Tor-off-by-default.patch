@@ -18,9 +18,9 @@ VEIL-Reason: VEIL VPN must be optional, Tor must stay in front of every site, an
  browser/components/veil/VeilBrowser.sys.mjs   |   4 +
  browser/components/veil/VeilVpn.sys.mjs       | 757 ++++++++++++++++++
  browser/components/veil/VeilVpnBlake3.sys.mjs | 153 ++++
- browser/components/veil/VeilVpnTunnel.sys.mjs | 477 ++++++++++++
+ browser/components/veil/VeilVpnTunnel.sys.mjs | 489 ++++++++++++
  browser/components/veil/moz.build             |   3 +
- 6 files changed, 1398 insertions(+)
+ 6 files changed, 1410 insertions(+)
  create mode 100644 browser/components/veil/VeilVpn.sys.mjs
  create mode 100644 browser/components/veil/VeilVpnBlake3.sys.mjs
  create mode 100644 browser/components/veil/VeilVpnTunnel.sys.mjs
@@ -998,10 +998,10 @@ index 0000000000000000000000000000000000000000..fb1d1d54636592dcf7c74465ce4495cf
 +}
 diff --git a/browser/components/veil/VeilVpnTunnel.sys.mjs b/browser/components/veil/VeilVpnTunnel.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b57dfdbd8f82474ec35f28697e7bd6dbb0d95b63
+index 0000000000000000000000000000000000000000..d603587edcc6beed294c74cf955800ccbfd6b540
 --- /dev/null
 +++ b/browser/components/veil/VeilVpnTunnel.sys.mjs
-@@ -0,0 +1,477 @@
+@@ -0,0 +1,489 @@
 +/* Local VEIL tunnel. The browser (and Tor in front of it) speaks SOCKS5 to a
 + * loopback listener. Each CONNECT is carried to one VEIL node and nowhere
 + * else: Shadowsocks 2022 (Xray-core 26.11.9, single pre-shared key) or HTTP
@@ -1332,6 +1332,18 @@ index 0000000000000000000000000000000000000000..b57dfdbd8f82474ec35f28697e7bd6db
 +  }
 +}
 +
++/**
++ * Run both directions of a session until either one ends. Tor is the only
++ * client and never half-closes, so one side ending means the session is
++ * over; waiting for the other direction left Tor holding a dead link to its
++ * guard (when the node dropped it) until Tor next wrote. The caller closes
++ * both sockets, which ends the remaining direction; its error is dropped.
++ */
++async function untilEitherEnds(flows) {
++  for (const flow of flows) flow.catch(() => {});
++  await Promise.race(flows);
++}
++
 +async function handleClient(client, node, now, open = new Set()) {
 +  const reader = buffered(client);
 +  let replied = false;
@@ -1379,7 +1391,7 @@ index 0000000000000000000000000000000000000000..b57dfdbd8f82474ec35f28697e7bd6db
 +      await readHttpConnect(upstreamReader);
 +      replied = true;
 +      await client.write(socksReply(0x00));
-+      await Promise.all([
++      await untilEitherEnds([
 +        pump(() => readPayload(reader), data => upstream.write(data)),
 +        pump(() => readPayload(upstreamReader), data => client.write(data)),
 +      ]);
@@ -1394,7 +1406,7 @@ index 0000000000000000000000000000000000000000..b57dfdbd8f82474ec35f28697e7bd6db
 +      const response = readServerHandshake(upstreamReader, node.key, salt, now);
 +      let serverSession = null;
 +      let initial = null;
-+      await Promise.all([
++      await untilEitherEnds([
 +        pump(() => readPayload(reader), async data => {
 +          await upstream.write(await encodeChunks(handshake.session, data));
 +        }),

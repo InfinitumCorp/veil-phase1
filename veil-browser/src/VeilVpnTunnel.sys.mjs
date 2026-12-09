@@ -328,6 +328,18 @@ async function pump(read, write) {
   }
 }
 
+/**
+ * Run both directions of a session until either one ends. Tor is the only
+ * client and never half-closes, so one side ending means the session is
+ * over; waiting for the other direction left Tor holding a dead link to its
+ * guard (when the node dropped it) until Tor next wrote. The caller closes
+ * both sockets, which ends the remaining direction; its error is dropped.
+ */
+async function untilEitherEnds(flows) {
+  for (const flow of flows) flow.catch(() => {});
+  await Promise.race(flows);
+}
+
 async function handleClient(client, node, now, open = new Set()) {
   const reader = buffered(client);
   let replied = false;
@@ -375,7 +387,7 @@ async function handleClient(client, node, now, open = new Set()) {
       await readHttpConnect(upstreamReader);
       replied = true;
       await client.write(socksReply(0x00));
-      await Promise.all([
+      await untilEitherEnds([
         pump(() => readPayload(reader), data => upstream.write(data)),
         pump(() => readPayload(upstreamReader), data => client.write(data)),
       ]);
@@ -390,7 +402,7 @@ async function handleClient(client, node, now, open = new Set()) {
       const response = readServerHandshake(upstreamReader, node.key, salt, now);
       let serverSession = null;
       let initial = null;
-      await Promise.all([
+      await untilEitherEnds([
         pump(() => readPayload(reader), async data => {
           await upstream.write(await encodeChunks(handshake.session, data));
         }),

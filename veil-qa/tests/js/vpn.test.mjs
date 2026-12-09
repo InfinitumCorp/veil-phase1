@@ -898,3 +898,46 @@ test("a VPN socket write larger than the output pipe waits for room instead of d
     Object.assign(globalThis, saved);
   }
 });
+
+test("when the node drops a tunnel session, Tor's side is closed at once", async () => {
+  // Tor is the bridge's only client and never half-closes: a session whose
+  // node side has ended is over, and Tor must see that now (not only when it
+  // next writes) so it can build a new circuit.
+  let upstreamSocket = null;
+  const proxy = await listenPort(socket => {
+    upstreamSocket = socket;
+    socket.once("data", () => socket.write("HTTP/1.1 200 Connection Established\r\n\r\n"));
+  });
+  const binder = listenLoopback([]);
+  const connect = async spec => {
+    const socket = net.connect({ host: spec.host, port: spec.port });
+    await once(socket, "connect");
+    return wrap(socket);
+  };
+  const bridge = await startBridge({
+    node: { transport: "http-connect", host: "127.0.0.1", port: proxy.address().port, tls: false,
+            username: "veil", password: "x", connect },
+    listen: spec => binder.listen(spec),
+    connect,
+  });
+  try {
+    const socket = net.connect({ host: "127.0.0.1", port: bridge.port });
+    await once(socket, "connect");
+    const conn = wrap(socket);
+    const reader = buffered(conn);
+    await conn.write(Uint8Array.of(5, 1, 0));
+    await reader.exact(2);
+    const name = text.encode("guard.example");
+    await conn.write(tunnel.concat(Uint8Array.of(5, 1, 0, 3, name.length), name, Uint8Array.of(1, 187)));
+    assert.equal((await reader.exact(10))[1], 0);
+    const closed = once(socket, "close");
+    upstreamSocket.end();
+    const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error("client side left open")), 2000).unref());
+    await Promise.race([closed, timeout]);
+    await new Promise(r => setImmediate(r));
+    assert.equal(bridge.openConnections, 0);
+  } finally {
+    bridge.close();
+    closeAll([proxy, ...binder.servers]);
+  }
+});
