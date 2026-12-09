@@ -24,9 +24,9 @@ function fakeRes() {
 const setCookies = res => [].concat(res.headers["set-cookie"] || []);
 
 // Start a sign-in with `fetchImpl`, then come back with a code.
-async function callbackWith(fetchImpl) {
+async function callbackWith(fetchImpl, extra = {}) {
   const auth = cidClient({ issuer, clientId: "app", clientSecret: "s", redirectUri: "https://app.example.test/cb",
-                           secret: "test-secret", fetchImpl });
+                           secret: "test-secret", fetchImpl, ...extra });
   const start = fakeRes();
   auth.login({}, start, { query: new URLSearchParams() });
   const state = new URL(start.headers.location).searchParams.get("state");
@@ -98,4 +98,16 @@ test("a session cookie is never accepted as a sign-in transaction", async () => 
   await auth.callback({}, res, { query: new URLSearchParams({ code: "c", state: "s1" }), cookies: { cid_tx: forged } });
   assert.equal(res.status, 400);
   assert.match(res.body, /expired or was not started here/);
+});
+
+test("a Cumulus://ID that never answers the token request fails the sign-in instead of hanging", async () => {
+  let signal;
+  const res = await callbackWith((u, init) => new Promise((_, reject) => {
+    signal = init?.signal;
+    signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+  }), { timeoutMs: 50 });
+  assert.ok(signal, "the token request carries a deadline");
+  assert.equal(res.status, 400);
+  assert.match(res.body, /could not be reached/);
+  noSession(res);
 });

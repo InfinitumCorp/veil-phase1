@@ -17,13 +17,18 @@ const TX_TTL_MS = 10 * 60 * 1000;
 const TX_TYP = "cid_tx";
 const SESSION_TYP = "app_session";
 
-export function cidClient({ issuer, clientId, clientSecret, redirectUri, secret, secure = false, fetchImpl = fetch }) {
+// Cumulus://ID calls (token exchange, signing keys) are given up on after this,
+// so a stalled issuer fails the sign-in instead of leaving it hanging.
+const ISSUER_TIMEOUT_MS = 15_000;
+
+export function cidClient({ issuer, clientId, clientSecret, redirectUri, secret, secure = false, fetchImpl = fetch,
+                            timeoutMs = ISSUER_TIMEOUT_MS }) {
   const box = signer(secret);
   let jwksCache = null;
 
   async function jwks(force = false) {
     if (!jwksCache || force) {
-      const r = await fetchImpl(`${issuer}/jwks.json`);
+      const r = await fetchImpl(`${issuer}/jwks.json`, { signal: AbortSignal.timeout(timeoutMs) });
       if (!r.ok) throw new Error(`Cumulus://ID keys unavailable (${r.status})`);
       jwksCache = await r.json();
     }
@@ -59,7 +64,7 @@ export function cidClient({ issuer, clientId, clientSecret, redirectUri, secret,
     let r;
     try {
       r = await fetchImpl(`${issuer}/token`, {
-        method: "POST",
+        method: "POST", signal: AbortSignal.timeout(timeoutMs),
         headers: {
           "Content-Type": "application/x-www-form-urlencoded",
           Authorization: "Basic " + Buffer.from(`${encodeURIComponent(clientId)}:${encodeURIComponent(clientSecret)}`).toString("base64"),
