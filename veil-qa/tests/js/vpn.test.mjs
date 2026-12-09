@@ -996,3 +996,51 @@ test("a VPN socket stops reading at the high-water mark, resumes when read, and 
     Object.assign(globalThis, saved);
   }
 });
+
+test("an endless server list is refused while it downloads, and the VPN fails closed", async () => {
+  const prefs = memPrefs({ ...LEAK_SAFE, "veil.vpn.enabled": true, "veil.vpn.directory": PUBLIC_DIRECTORY });
+  const tor = torDouble();
+  const binder = listenLoopback([]);
+  let sent = 0, cancelled = false;
+  const endless = new ReadableStream({
+    pull(c) { sent += 65_536; c.enqueue(new Uint8Array(65_536).fill(0x20)); },
+    cancel() { cancelled = true; },
+  });
+  const controller = new VeilVpnController({
+    prefs, tor, directoryTimeoutMs: 5_000,
+    fetch: async () => new Response(endless, { status: 200 }),
+    listen: spec => binder.listen(spec),
+    connect: async () => { throw new Error("no"); },
+  });
+  try {
+    await controller.start();
+    assert.equal(controller.lastError, "directory");
+    assert.equal(prefs.values["veil.vpn.blocked"], true);
+    assert.ok(cancelled, "the download is stopped");
+    assert.ok(sent < 2_000_000, `read ${sent} bytes`);
+    assert.equal(tor.current.host, "127.0.0.1");
+  } finally {
+    closeAll(binder.servers);
+  }
+});
+
+test("a server list that declares an oversized length is refused before reading it", async () => {
+  const prefs = memPrefs({ ...LEAK_SAFE, "veil.vpn.enabled": true, "veil.vpn.directory": PUBLIC_DIRECTORY });
+  const tor = torDouble();
+  const binder = listenLoopback([]);
+  let read = false;
+  const controller = new VeilVpnController({
+    prefs, tor, directoryTimeoutMs: 5_000,
+    fetch: async () => ({ ok: true, headers: new Headers({ "content-length": "50000000" }),
+                          body: null, text: async () => { read = true; return "{}"; } }),
+    listen: spec => binder.listen(spec),
+    connect: async () => { throw new Error("no"); },
+  });
+  try {
+    await controller.start();
+    assert.equal(controller.lastError, "directory");
+    assert.equal(read, false);
+  } finally {
+    closeAll(binder.servers);
+  }
+});
