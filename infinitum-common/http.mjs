@@ -71,7 +71,15 @@ export function createApp({ name, csp = DEFAULT_CSP, frameAncestors = "'none'", 
   const headers = baseHeaders({ csp, frameAncestors });
   const server = http.createServer(async (req, res) => {
     for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
-    const url = new URL(req.url, "http://local");
+    let url;
+    try {
+      // Parse as a path only: "//host/x" must not turn "host" into the authority.
+      url = new URL(`http://local${req.url.startsWith("/") ? "" : "/"}${req.url}`);
+    } catch {
+      // An unparsable request target ("//[") must not reject this handler: that
+      // would be an unhandled rejection and take the whole process down.
+      return send(res, 400, "Bad request");
+    }
     const ctx = { url, query: url.searchParams, cookies: parseCookies(req.headers.cookie), params: {} };
     try {
       for (const r of routes) {
@@ -134,7 +142,9 @@ export function signer(secret) {
     },
     verify(token) {
       if (typeof token !== "string") return null;
-      const [v, m] = token.split(".");
+      const parts = token.split(".");
+      if (parts.length !== 2) return null;
+      const [v, m] = parts;
       if (!v || !m) return null;
       const expected = Buffer.from(mac(v));
       const given = Buffer.from(m);

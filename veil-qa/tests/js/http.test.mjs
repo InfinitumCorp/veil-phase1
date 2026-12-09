@@ -1,0 +1,59 @@
+// Tests for infinitum-common/http.mjs, run with `node --test`.
+import test from "node:test";
+import assert from "node:assert/strict";
+import net from "node:net";
+import path from "node:path";
+import url from "node:url";
+
+const root = path.join(path.dirname(url.fileURLToPath(import.meta.url)), "../../..");
+const { createApp, send, signer } = await import(url.pathToFileURL(path.join(root, "infinitum-common/http.mjs")).href);
+
+/** Send one raw request line (Node's client would refuse these) and return the response text. */
+function rawRequest(port, target) {
+  return new Promise((resolve, reject) => {
+    const sock = net.connect(port, "127.0.0.1", () => {
+      sock.write(`GET ${target} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`);
+    });
+    let out = "";
+    sock.on("data", d => { out += d; });
+    sock.on("end", () => resolve(out));
+    sock.on("error", reject);
+  });
+}
+
+async function withApp(fn) {
+  const server = createApp({ name: "t", log: false, routes: [
+    { method: "GET", path: "/", handler: (req, res) => send(res, 200, "home") },
+  ] });
+  await new Promise(r => server.listen(0, "127.0.0.1", r));
+  try { await fn(server.address().port); } finally { await new Promise(r => server.close(r)); }
+}
+
+test("odd request targets get a 4xx and the server keeps serving", async () => {
+  const rejections = [];
+  const onRejection = e => rejections.push(e);
+  process.on("unhandledRejection", onRejection);
+  try {
+    await withApp(async port => {
+      for (const target of ["//[", "//%", "//a:b@[x"]) {
+        const res = await rawRequest(port, target);
+        assert.match(res, /^HTTP\/1\.1 4\d\d /, target);
+        assert.match(res, /X-Content-Type-Options: nosniff/i);
+      }
+      // "//host/path" is a path on this server, never a different host.
+      assert.match(await rawRequest(port, "//evil/"), /^HTTP\/1\.1 404 /);
+      assert.match(await rawRequest(port, "/"), /^HTTP\/1\.1 200 [\s\S]*\r\nhome\r\n/);
+    });
+  } finally {
+    process.off("unhandledRejection", onRejection);
+  }
+  assert.deepEqual(rejections, []);
+});
+
+test("signed values with extra dot-separated parts are rejected", () => {
+  const s = signer("k");
+  const token = s.sign({ a: 1 });
+  assert.deepEqual(s.verify(token), { a: 1 });
+  assert.equal(s.verify(`${token}.extra`), null);
+  assert.equal(s.verify("nodot"), null);
+});
