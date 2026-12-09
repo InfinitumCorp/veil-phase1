@@ -208,3 +208,19 @@ test("an unreadable token response or a non-object payload is a CumulusIDError",
                          err => err instanceof CumulusIDError);
   }
 });
+
+test("a forged redirect while signed in doesn't show the user as signed out", async () => {
+  // Any website can navigate a tab to the redirect address; the session that
+  // Cumulus://ID still holds must stay what the start page shows.
+  const s = setup();
+  const q = await s.begin();
+  await VeilSignIn.finish({ cumulusId: s.client, address: s.redirect(q) });
+  await assert.rejects(VeilSignIn.finish({ cumulusId: s.client, address: `${CID.redirect_uri}?code=evil&state=forged` }),
+                       /no sign-in was started/);
+  assert.ok(s.client.signedIn());
+  assert.deepEqual(VeilSignIn.account(), { signedIn: true, name: "Ada Lovelace" });
+  // A failed sign-in with no session behind it still shows signed out.
+  VeilSignIn.onNewIdentity(s.client);
+  await assert.rejects(VeilSignIn.finish({ cumulusId: s.client, address: `${CID.redirect_uri}?code=x&state=y` }));
+  assert.deepEqual(VeilSignIn.account(), { signedIn: false, name: "" });
+});

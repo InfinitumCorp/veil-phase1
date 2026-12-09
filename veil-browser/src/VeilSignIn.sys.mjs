@@ -70,7 +70,11 @@ export const VeilSignIn = {
       this.setAccount(account);
       return account;
     } catch (err) {
-      this.setAccount({ signedIn: false });
+      // A failed or forged redirect (any page can navigate to the redirect
+      // address) leaves an existing session alone: show what is really held.
+      let still = false;
+      try { still = typeof cumulusId.signedIn === "function" && cumulusId.signedIn() === true; } catch { still = false; }
+      if (!still) this.setAccount({ signedIn: false });
       throw err;
     }
   },

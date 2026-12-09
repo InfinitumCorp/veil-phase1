@@ -36,7 +36,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/VeilBrowser.sys.mjs   | 131 +++++++
  browser/components/veil/VeilCumulusID.sys.mjs | 242 ++++++++++++
  browser/components/veil/VeilSidePanel.sys.mjs |  62 ++++
- browser/components/veil/VeilSignIn.sys.mjs    | 101 ++++++
+ browser/components/veil/VeilSignIn.sys.mjs    | 105 ++++++
  .../veil/content/generated/.gitignore         |   3 +
  .../components/veil/content/home/home.html    |  60 ++++
  browser/components/veil/content/home/home.js  | 178 ++++++++++
@@ -50,7 +50,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/jar.mn                |  16 +
  browser/components/veil/moz.build             |  18 +
  .../modules/RemotePageAccessManager.sys.mjs   |  16 +
- 29 files changed, 1725 insertions(+), 2 deletions(-)
+ 29 files changed, 1729 insertions(+), 2 deletions(-)
  create mode 100644 browser/components/veil/AboutVeilHomeChild.sys.mjs
  create mode 100644 browser/components/veil/AboutVeilHomeParent.sys.mjs
  create mode 100644 browser/components/veil/VeilAppPanel.sys.mjs
@@ -906,10 +906,10 @@ index 0000000000000000000000000000000000000000..6d7b6e6db6afb5e8b23ce05362d1e318
 +}
 diff --git a/browser/components/veil/VeilSignIn.sys.mjs b/browser/components/veil/VeilSignIn.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ce9b0531a15aa67a21689dff456c4b3f48314f82
+index 0000000000000000000000000000000000000000..84723788b9a5cc85d28259438d94c6525020e30e
 --- /dev/null
 +++ b/browser/components/veil/VeilSignIn.sys.mjs
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,105 @@
 +/* VEIL Sign In: the browser side of the "Sign In" link on the start page.
 + *
 + * VEIL stays anonymous at the network level whether or not the user signs
@@ -982,7 +982,11 @@ index 0000000000000000000000000000000000000000..ce9b0531a15aa67a21689dff456c4b3f
 +      this.setAccount(account);
 +      return account;
 +    } catch (err) {
-+      this.setAccount({ signedIn: false });
++      // A failed or forged redirect (any page can navigate to the redirect
++      // address) leaves an existing session alone: show what is really held.
++      let still = false;
++      try { still = typeof cumulusId.signedIn === "function" && cumulusId.signedIn() === true; } catch { still = false; }
++      if (!still) this.setAccount({ signedIn: false });
 +      throw err;
 +    }
 +  },
