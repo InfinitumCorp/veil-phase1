@@ -18,6 +18,9 @@ export const VEIL_NODE_SUFFIX = ".infinitumveilvpn.app";
 
 /** Observed public directory. Contacted only when veil.vpn.directory is set to it. */
 export const PUBLIC_DIRECTORY = "https://api.infinitumveilvpn.app/v1/servers";
+/** How long the directory may take before the VPN fails closed instead of waiting forever. */
+export const DIRECTORY_TIMEOUT_MS = 20_000;
+
 /** Node ids the control API publishes, e.g. use2-1. When an id matches, the node host is derivable. */
 const NODE_ID_RE = /^[a-z]{2,6}[0-9]*-[0-9]{1,2}$/;
 
@@ -262,8 +265,15 @@ export function planEndpoint({ read, directory = null, allowLoopback = false, cr
   };
 }
 
+/** setTimeout in Node and in browser system modules alike. */
+function timers() {
+  if (typeof globalThis.setTimeout === "function") return globalThis;
+  return globalThis.ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
+}
+
 export class VeilVpnController {
-  constructor({ prefs, tor, listen, connect, fetch: fetchImpl = null, allowLoopback = false, now = () => Date.now() }) {
+  constructor({ prefs, tor, listen, connect, fetch: fetchImpl = null, allowLoopback = false, now = () => Date.now(),
+                directoryTimeoutMs = DIRECTORY_TIMEOUT_MS }) {
     this.prefs = prefs;
     this.tor = tor;
     this.listen = listen;
@@ -281,9 +291,14 @@ export class VeilVpnController {
     this.memoryCredential = null;
     this.lastError = null;
     this.silent = false;
+    this.directoryTimeoutMs = directoryTimeoutMs;
   }
 
   start() {
+    // veil.vpn.blocked persists in prefs.js. If the last session ended while
+    // failed closed, that value is ours to clear once the tunnel is up (or the
+    // VPN is off); otherwise the guard would keep VEIL offline for good.
+    if (this.prefs.read(PREF.blocked) === true) this.blockedByUs = true;
     this.prefs.watch("veil.vpn.", () => {
       if (!this.silent) this.kick();
     });
@@ -369,12 +384,29 @@ export class VeilVpnController {
   async #directory(url) {
     assertDirectoryUrl(url);
     if (!this.fetchImpl) throw new VpnError("directory");
-    const response = await this.fetchImpl(url, {
-      redirect: "error",
-      headers: { accept: "application/json" },
+    const { setTimeout, clearTimeout } = timers();
+    const abort = typeof AbortController === "function" ? new AbortController() : null;
+    let timer;
+    const expired = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        abort?.abort();
+        reject(new VpnError("directory-timeout"));
+      }, this.directoryTimeoutMs);
     });
-    if (!response?.ok) throw new VpnError("directory");
-    const body = await response.text();
+    let body;
+    try {
+      body = await Promise.race([expired, (async () => {
+        const response = await this.fetchImpl(url, {
+          redirect: "error",
+          headers: { accept: "application/json" },
+          ...(abort ? { signal: abort.signal } : {}),
+        });
+        if (!response?.ok) throw new VpnError("directory");
+        return response.text();
+      })()]);
+    } finally {
+      clearTimeout(timer);
+    }
     if (typeof body !== "string" || body.length > 1_000_000) throw new VpnError("directory");
     return parseServerList(JSON.parse(body), { allowLoopback: this.allowLoopback });
   }
@@ -411,7 +443,7 @@ export class VeilVpnController {
   }
 
   async #shutdown() {
-    if (!this.activated && this.savedTor === undefined && !this.bridge && !this.seal) return;
+    if (!this.activated && this.savedTor === undefined && !this.bridge && !this.seal && !this.blockedByUs) return;
     await this.#closeBridge();
     await this.#closeSeal();
     if (this.savedTor !== undefined) {
@@ -555,34 +587,50 @@ function xpcomConnection(transport) {
   };
 }
 
+// The DNS override that pins a node name to its published address is global.
+// Count its users so one connection finishing cannot unpin it while another
+// is still connecting (which would let that one resolve the name normally).
+const pins = new Map();
+
 async function firefoxConnect({ host, port, tls, servername }) {
   if (!isIpv4(host)) throw new VpnError("need-address");
   const { Cc, Ci, Services } = globalThis;
   const sts = Cc["@mozilla.org/network/socket-transport-service;1"].getService(Ci.nsISocketTransportService);
+  const override = () => Cc["@mozilla.org/network/native-dns-override;1"].getService(Ci.nsINativeDNSResolverOverride);
   let pinned = null;
   if (tls) {
     if (!servername) throw new VpnError("need-servername");
-    const override = Cc["@mozilla.org/network/native-dns-override;1"].getService(Ci.nsINativeDNSResolverOverride);
-    override.addIPOverride(servername, host);
+    const pin = pins.get(servername);
+    if (pin && pin.host !== host) throw new VpnError("tunnel-down");    // another address is pinned right now
+    if (!pin) override().addIPOverride(servername, host);
+    pins.set(servername, { host, users: (pin?.users || 0) + 1 });
     pinned = servername;
   }
+  let transport = null;
+  let timer = null;
   try {
-    const transport = sts.createTransport(tls ? ["ssl"] : [], tls ? servername : host, port, null, null);
+    transport = sts.createTransport(tls ? ["ssl"] : [], tls ? servername : host, port, null, null);
     await new Promise((resolve, reject) => {
       transport.setEventSink({
         onTransportStatus(_t, status) {
           if (status === Ci.nsISocketTransport.STATUS_CONNECTED_TO) resolve();
         },
       }, Services.tm.currentThread);
-      const timer = Cc["@mozilla.org/timer;1"].createInstance(Ci.nsITimer);
+      timer = Cc["@mozilla.org/timer;1"].createInstance(Ci.nsITimer);
       timer.initWithCallback(() => reject(new VpnError("tunnel-down")), 15000, Ci.nsITimer.TYPE_ONE_SHOT);
     });
     return xpcomConnection(transport);
+  } catch (err) {
+    try { transport?.close(globalThis.Cr.NS_ERROR_ABORT); } catch { /* never opened */ }
+    throw err;
   } finally {
+    try { timer?.cancel(); } catch { /* already fired */ }
     if (pinned) {
-      try {
-        Cc["@mozilla.org/network/native-dns-override;1"].getService(Ci.nsINativeDNSResolverOverride).clearHostOverride(pinned);
-      } catch { /* the connected socket already has the address */ }
+      const pin = pins.get(pinned);
+      if (pin && --pin.users <= 0) {
+        pins.delete(pinned);
+        try { override().clearHostOverride(pinned); } catch { /* the connected socket already has the address */ }
+      }
     }
   }
 }

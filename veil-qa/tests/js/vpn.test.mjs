@@ -699,3 +699,116 @@ test("errors do not contain the credential", () => {
     }[name]),
   }), err => err.code === "host-not-allowed" && !String(err).includes(secret) && !JSON.stringify(err).includes(secret));
 });
+
+test("a block flag left over from the last session is cleared when the VPN is off", async () => {
+  const prefs = memPrefs({ ...LEAK_SAFE, "veil.vpn.blocked": true });
+  const tor = torDouble();
+  const controller = new VeilVpnController({ prefs, tor, listen: async () => { throw new Error("no"); }, connect: async () => { throw new Error("no"); } });
+  await controller.start();
+  assert.equal(prefs.values["veil.vpn.blocked"], false);
+  assert.deepEqual(tor.sets, []);
+});
+
+test("a block flag left over from the last session is cleared once the tunnel is up", async () => {
+  const prefs = memPrefs({ ...LEAK_SAFE, "veil.vpn.enabled": true, "veil.vpn.server": "127.0.0.1", "veil.vpn.port": 9,
+                           "veil.vpn.blocked": true });
+  const tor = torDouble();
+  const binder = listenLoopback([]);
+  const controller = new VeilVpnController({ prefs, tor, allowLoopback: true, listen: spec => binder.listen(spec),
+                                             connect: async () => { throw new VpnError("tunnel-down"); } });
+  try {
+    controller.start();
+    await controller.noteCredential({ username: "veil", password: "from-login" });
+    assert.equal(controller.lastError, null);
+    assert.equal(prefs.values["veil.vpn.blocked"], false);
+  } finally {
+    controller.prefs.write("veil.vpn.enabled", false);
+    await controller.chain;
+    closeAll(binder.servers);
+  }
+});
+
+test("a directory that never answers fails closed instead of stalling the VPN", async () => {
+  const prefs = memPrefs({ ...LEAK_SAFE, "veil.vpn.enabled": true, "veil.vpn.directory": PUBLIC_DIRECTORY });
+  const tor = torDouble();
+  const binder = listenLoopback([]);
+  let signal = null;
+  const controller = new VeilVpnController({
+    prefs, tor, directoryTimeoutMs: 30,
+    fetch: (u, init) => { signal = init.signal; return new Promise(() => {}); },
+    listen: spec => binder.listen(spec),
+    connect: async () => { throw new Error("no"); },
+  });
+  try {
+    await controller.start();
+    assert.equal(controller.lastError, "directory-timeout");
+    assert.equal(prefs.values["veil.vpn.blocked"], true);
+    assert.equal(signal?.aborted, true);
+    assert.equal(tor.current.host, "127.0.0.1");             // sealed: Tor points at a dead loopback port
+  } finally {
+    closeAll(binder.servers);
+  }
+});
+
+test("Shadowsocks 2022 splits writes larger than one chunk", async () => {
+  const key = new Uint8Array(32);
+  crypto.getRandomValues(key);
+  const salt = new Uint8Array(32);
+  crypto.getRandomValues(salt);
+  const now = () => 1_700_000_000_000;
+  const client = await encodeClientHandshake({ key, salt, host: "big.example", port: 443, now });
+  const payload = new Uint8Array(70_000).map((_, i) => i & 0xff);
+  await assert.rejects(encodeChunk(client.session, payload), err => err.code === "bad-chunk");
+  let buf = tunnel.concat(client.bytes, await tunnel.encodeChunks(client.session, payload));
+  const reader = {
+    async exact(n) {
+      if (buf.length < n) throw new VpnError("eof");
+      const out = buf.slice(0, n);
+      buf = buf.slice(n);
+      return out;
+    },
+  };
+  const request = await readClientHandshake(reader, key, now);
+  const first = await readChunk(reader, request.session);
+  const second = await readChunk(reader, request.session);
+  assert.equal(first.length, 65535);
+  assert.equal(second.length, 70_000 - 65535);
+  assert.deepEqual(tunnel.concat(first, second), payload);
+});
+
+test("closing the bridge ends live tunnel sessions, not just the listener", async () => {
+  const proxy = await listenPort(socket => {
+    socket.once("data", () => socket.write("HTTP/1.1 200 Connection Established\r\n\r\n"));
+  });
+  const binder = listenLoopback([]);
+  const connect = async spec => {
+    const socket = net.connect({ host: spec.host, port: spec.port });
+    await once(socket, "connect");
+    return wrap(socket);
+  };
+  const bridge = await startBridge({
+    node: { transport: "http-connect", host: "127.0.0.1", port: proxy.address().port, tls: false,
+            username: "veil", password: "x", connect },
+    listen: spec => binder.listen(spec),
+    connect,
+  });
+  try {
+    const socket = net.connect({ host: "127.0.0.1", port: bridge.port });
+    await once(socket, "connect");
+    const conn = wrap(socket);
+    const reader = buffered(conn);
+    await conn.write(Uint8Array.of(5, 1, 0));
+    await reader.exact(2);
+    const name = text.encode("held.example");
+    await conn.write(tunnel.concat(Uint8Array.of(5, 1, 0, 3, name.length), name, Uint8Array.of(1, 187)));
+    assert.equal((await reader.exact(10))[1], 0);
+    assert.ok(bridge.openConnections >= 1);
+    const closed = once(socket, "close");
+    bridge.close();
+    await closed;
+    assert.equal(bridge.openConnections, 0);
+  } finally {
+    bridge.close();
+    closeAll([proxy, ...binder.servers]);
+  }
+});
