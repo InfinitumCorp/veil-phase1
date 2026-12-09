@@ -141,17 +141,36 @@ enum HostPolicy {
         if trimmed == "localhost" || trimmed.hasSuffix(".localhost") || trimmed.hasSuffix(".local") || trimmed.hasSuffix(".localdomain") {
             return true
         }
-        if trimmed == "::1" || trimmed == "0:0:0:0:0:0:0:1" { return true }
-        if trimmed.hasPrefix("fe80:") || trimmed.hasPrefix("fc") || trimmed.hasPrefix("fd") { return true }
-        if let mapped = ipv4Mapped(trimmed), isNonGlobalIPv4(mapped) { return true }
+        // IPv6 literals only: a host name such as fdroid.org or fcbarcelona.com
+        // starts with "fd"/"fc" too and is an ordinary public site.
+        if trimmed.contains(":") {
+            if trimmed == "::" || trimmed == "::1" || trimmed == "0:0:0:0:0:0:0:1" || trimmed == "0:0:0:0:0:0:0:0" {
+                return true
+            }
+            let first = trimmed.split(separator: ":", omittingEmptySubsequences: false).first.map(String.init) ?? ""
+            if first.count == 4 {
+                if first.hasPrefix("fc") || first.hasPrefix("fd") { return true }   // fc00::/7 unique local
+                if ["fe8", "fe9", "fea", "feb"].contains(where: { first.hasPrefix($0) }) { return true }   // fe80::/10 link-local
+            }
+            if let mapped = ipv4Mapped(trimmed) { return isNonGlobalIPv4(mapped) }
+            return false
+        }
         if let ipv4 = parseIPv4(trimmed) { return isNonGlobalIPv4(ipv4) }
         return false
     }
 
+    /// The IPv4 address inside ::ffff:a.b.c.d or its hex form ::ffff:7f00:1.
     private static func ipv4Mapped(_ host: String) -> [Int]? {
         let prefix = "::ffff:"
         guard host.hasPrefix(prefix) else { return nil }
-        return parseIPv4(String(host.dropFirst(prefix.count)))
+        let rest = String(host.dropFirst(prefix.count))
+        if let dotted = parseIPv4(rest) { return dotted }
+        let groups = rest.split(separator: ":", omittingEmptySubsequences: false)
+        guard groups.count == 2, groups.allSatisfy({ (1...4).contains($0.count) && $0.allSatisfy(\.isHexDigit) }),
+              let high = Int(groups[0], radix: 16), let low = Int(groups[1], radix: 16) else {
+            return nil
+        }
+        return [high >> 8, high & 0xff, low >> 8, low & 0xff]
     }
 
     /// Four decimal octets, or `[]` when a leading zero makes the address

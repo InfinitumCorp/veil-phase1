@@ -95,6 +95,17 @@ final class AddressInterpreterTests: XCTestCase {
         XCTAssertTrue(HostPolicy.isNonGlobal("0177.0.0.1"))
     }
 
+    func testPublicHostNamesStartingLikeIPv6PrefixesAreAllowed() {
+        for host in ["fdroid.org", "fcbarcelona.com", "fc2.com", "fe80.example", "fd.example"] {
+            XCTAssertFalse(HostPolicy.isNonGlobal(host), host)
+        }
+        for host in ["[fd12:3456::1]", "fc00::1", "fe80::1", "febf::1", "::", "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:c0a8:101"] {
+            XCTAssertTrue(HostPolicy.isNonGlobal(host), host)
+        }
+        XCTAssertFalse(HostPolicy.isNonGlobal("2001:4860:4860::8888"))
+        XCTAssertFalse(HostPolicy.isNonGlobal("::ffff:808:808"))
+    }
+
     func testRegistrySortAndHttpsOnly() throws {
         let names = ["+SPCTR™", "ÆTHER™", "/CNDCTR/™", "E(O)N™"]
         XCTAssertEqual(names.sorted { AppRegistry.sortKey($0) < AppRegistry.sortKey($1) }, ["ÆTHER™", "/CNDCTR/™", "E(O)N™", "+SPCTR™"])
