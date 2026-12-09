@@ -93,9 +93,31 @@ export function createRateLimiter({ windowMs, max }, now = Date.now) {
   return limited;
 }
 
+/**
+ * The rate-limit bucket for a request. Signed-in users and /CNDCTR/ have their
+ * own buckets; anonymous people are told apart by address. Behind a reverse
+ * proxy every connection comes from the proxy, so with `trustProxy` the address
+ * the proxy appended to X-Forwarded-For (the last entry; earlier ones are
+ * whatever the client sent) is used instead. Off by default: without a proxy
+ * that header is the client's own claim and would let it pick a fresh bucket
+ * per request. Keys are prefixed so a user id can never share an address's
+ * bucket (or the service's).
+ */
+export function clientKey(req, { user, fromService, trustProxy = false }) {
+  if (fromService) return "service";
+  if (user && typeof user.sub === "string" && user.sub) return `user:${user.sub}`;
+  let addr = req.socket?.remoteAddress || "";
+  if (trustProxy) {
+    const forwarded = String(req.headers?.["x-forwarded-for"] || "").split(",").map(s => s.trim()).filter(Boolean);
+    if (forwarded.length) addr = forwarded.at(-1);
+  }
+  return `addr:${addr || "unknown"}`;
+}
+
 export function createScalvs({ publicUrl, issuer, clientSecret, dataDir, frameAncestors,
                                apiKey = process.env.ANTHROPIC_API_KEY, model = process.env.SCALVS_MODEL || "claude-sonnet-5-5",
-                               serviceToken = process.env.SCALVS_SERVICE_TOKEN || "", fetchImpl = fetch }) {
+                               serviceToken = process.env.SCALVS_SERVICE_TOKEN || "", fetchImpl = fetch,
+                               trustProxy = process.env.SCALVS_TRUST_PROXY === "1" }) {
   const limited = createRateLimiter(RATE);
 
   return createInfinitumApp({
@@ -107,7 +129,7 @@ export function createScalvs({ publicUrl, issuer, clientSecret, dataDir, frameAn
         // JSON only: browsers can't send this cross-site without CORS, which we never grant.
         if (!String(req.headers["content-type"] || "").startsWith("application/json")) return json(res, 415, { error: "Send JSON." });
         const fromService = tokenMatches(req.headers["x-service-token"], serviceToken);   // /CNDCTR/ asking on a user's behalf
-        const who = fromService ? "service" : (auth.user(ctx)?.sub || req.socket.remoteAddress);
+        const who = clientKey(req, { user: auth.user(ctx), fromService, trustProxy });
         if (limited(who)) return json(res, 429, { error: "Too many questions. Wait a minute and try again." });
         const body = await readBody(req);
         const { messages, error } = cleanMessages(body.messages);

@@ -9,7 +9,7 @@ import url from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "../../..");
-const { createScalvs, cleanMessages, askModel, tokenMatches, createRateLimiter } = await import(url.pathToFileURL(path.join(root, "apps/scalvs/server.mjs")).href);
+const { createScalvs, cleanMessages, askModel, tokenMatches, createRateLimiter, clientKey } = await import(url.pathToFileURL(path.join(root, "apps/scalvs/server.mjs")).href);
 const { createConductor } = await import(url.pathToFileURL(path.join(root, "apps/cndctr/server.mjs")).href);
 const { listen } = await import(url.pathToFileURL(path.join(root, "infinitum-common/http.mjs")).href);
 
@@ -75,6 +75,22 @@ test("the SCALVS.ai rate limit holds at most max timestamps per client, however 
   clock += 120_000;
   limited("c");
   assert.equal(limited.keys(), 1);                   // idle clients are forgotten
+});
+
+test("SCALVS.ai rate-limit buckets: X-Forwarded-For only when a proxy is trusted", () => {
+  const req = (addr, xff) => ({ socket: { remoteAddress: addr }, headers: xff === undefined ? {} : { "x-forwarded-for": xff } });
+  // No proxy configured: a client-supplied header must not pick a fresh bucket.
+  assert.equal(clientKey(req("203.0.113.5", "1.1.1.1"), {}), "addr:203.0.113.5");
+  // Behind a trusted proxy: the address the proxy appended (last entry) counts, not the client's own claims.
+  assert.equal(clientKey(req("10.0.0.2", "6.6.6.6, 198.51.100.7"), { trustProxy: true }), "addr:198.51.100.7");
+  assert.equal(clientKey(req("10.0.0.2", " , "), { trustProxy: true }), "addr:10.0.0.2");
+  assert.equal(clientKey(req("10.0.0.2"), { trustProxy: true }), "addr:10.0.0.2");
+  // Users and the service have their own, distinct buckets.
+  assert.equal(clientKey(req("10.0.0.2"), { user: { sub: "abc" } }), "user:abc");
+  assert.equal(clientKey(req("10.0.0.2"), { user: { sub: "abc" }, fromService: true }), "service");
+  assert.notEqual(clientKey(req("10.0.0.2"), { user: { sub: "service" } }), "service");
+  assert.notEqual(clientKey(req("10.0.0.2"), { user: { sub: "addr:10.0.0.2" } }), clientKey(req("10.0.0.2"), {}));
+  assert.equal(clientKey(req(undefined), { user: { sub: "" } }), "addr:unknown");
 });
 
 // ---- /CNDCTR/ ----
