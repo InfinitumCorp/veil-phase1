@@ -74,4 +74,8 @@ def test_sign_in_redirect_is_cancelled_before_it_is_sent(root):
     p = glue(root, "VeilBrowser.sys.mjs")
     assert '"http-on-modify-request"' in p
     assert "channel.cancel(Cr.NS_BINDING_ABORTED)" in p
+    # Subresource loads of the redirect address are cancelled but never finish sign-in.
+    cancel = p.index("channel.cancel(Cr.NS_BINDING_ABORTED)")
+    doc_only = p.index("externalContentPolicyType !== Ci.nsIContentPolicy.TYPE_DOCUMENT) return;")
+    assert cancel < doc_only < p.index("VeilSignIn.finish(")
     assert "VeilAnonymityGuard.init()" in p

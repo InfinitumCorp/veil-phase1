@@ -60,6 +60,10 @@ const redirectObserver = {
     const url = channel.URI.spec;
     if (!cumulusId.isRedirect(url)) return;
     channel.cancel(Cr.NS_BINDING_ABORTED);    // the code never goes to any server
+    // Only a tab's own navigation is a sign-in redirect. A page that loads the
+    // address as an image, script or frame must not finish (or spoil) a
+    // sign-in, and must not get its tab closed.
+    if (channel.loadInfo?.externalContentPolicyType !== Ci.nsIContentPolicy.TYPE_DOCUMENT) return;
     const browser = channel.loadInfo?.browsingContext?.top?.embedderElement;
     const win = browser?.ownerGlobal;
     const tab = win?.gBrowser?.getTabForBrowser(browser);

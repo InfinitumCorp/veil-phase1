@@ -133,6 +133,17 @@ test("a redirect can be used only once", async () => {
   await assert.rejects(s.client.handleRedirect(s.redirect(q)), /no sign-in was started/);
 });
 
+test("a forged redirect does not cancel the sign-in in progress", async () => {
+  // Any page can navigate to the redirect address with a made-up state while
+  // the user is signing in; the real redirect must still work afterwards.
+  const s = setup();
+  const q = await s.begin();
+  await assert.rejects(s.client.handleRedirect(`${CID.redirect_uri}?code=evil&state=forged`), /state/);
+  await assert.rejects(s.client.handleRedirect(`${CID.redirect_uri}?error=access_denied`), /state/);
+  assert.equal(s.requests.length, 0);
+  assert.deepEqual(await s.client.handleRedirect(s.redirect(q)), { signedIn: true, name: "Ada Lovelace" });
+});
+
 test("a failed token request is reported", async () => {
   const s = setup({ tokenStatus: 500 });
   const q = await s.begin();

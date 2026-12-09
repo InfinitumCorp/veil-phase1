@@ -165,9 +165,18 @@ export class CumulusID {
   async handleRedirect(address) {
     if (!this.isRedirect(address)) throw new CumulusIDError("not the Cumulus://ID redirect address");
     const pending = this.pending;
-    this.pending = null;                       // one use only, success or failure
     if (!pending) throw new CumulusIDError("no sign-in was started");
-    if (this.now() - pending.startedAt > PENDING_TTL_MS) throw new CumulusIDError("sign-in took too long; try again");
+    if (this.now() - pending.startedAt > PENDING_TTL_MS) {
+      this.pending = null;
+      throw new CumulusIDError("sign-in took too long; try again");
+    }
+    // Checked before the sign-in is used up: any page can send a navigation to
+    // the redirect address with a made-up state, and that must not cancel the
+    // sign-in the user is doing in the other tab.
+    if (new URL(address).searchParams.get("state") !== pending.state) {
+      throw new CumulusIDError("sign-in state does not match");
+    }
+    this.pending = null;                       // one use only from here, success or failure
     const generation = this.generation;
     const stillCurrent = () => {
       // New Identity (or Sign Out) while the token request was in flight:
@@ -176,7 +185,6 @@ export class CumulusID {
     };
 
     const params = new URL(address).searchParams;
-    if (params.get("state") !== pending.state) throw new CumulusIDError("sign-in state does not match");
     if (params.get("error")) throw new CumulusIDError(`Cumulus://ID refused sign-in: ${params.get("error")}`);
     const code = params.get("code");
     if (!code) throw new CumulusIDError("Cumulus://ID returned no code");

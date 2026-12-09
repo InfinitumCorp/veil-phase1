@@ -40,7 +40,7 @@ index 1f3b19195a2c3ad936450814423079efa55a7432..62041ef8185ac9f4e9dc74a79a24b855
  // tor-browser#43864, tor-browser#40899: general browser support url.
  pref("browser.base-browser-support-url", "https://support.torproject.org/tor-browser");
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
-index 943c6df681936d71f4fa75da988695eb0f83e481..9bf322ec97ab404684079e8fdef93246904a5f9b 100644
+index 9ed20b4c26e300d38efebe198bc4cde665fd8f0a..cbb1a9cf1490d4b68906e3d28ccf5ae2f9760f75 100644
 --- a/browser/components/veil/VeilBrowser.sys.mjs
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
 @@ -10,6 +10,7 @@
@@ -59,7 +59,7 @@ index 943c6df681936d71f4fa75da988695eb0f83e481..9bf322ec97ab404684079e8fdef93246
    AppPanel: "moz-src:///browser/components/veil/VeilAppPanel.sys.mjs",
    CumulusID: "moz-src:///browser/components/veil/VeilCumulusID.sys.mjs",
    VeilSignIn: "moz-src:///browser/components/veil/VeilSignIn.sys.mjs",
-@@ -76,6 +78,7 @@ export const VeilBrowser = {
+@@ -80,6 +82,7 @@ export const VeilBrowser = {
    init() {
      registry = loadRegistry();
      lazy.VeilAnonymityGuard.init();
@@ -67,7 +67,7 @@ index 943c6df681936d71f4fa75da988695eb0f83e481..9bf322ec97ab404684079e8fdef93246
      cumulusId = new lazy.CumulusID({
        registry,
        openTab: (url, opts) => {
-@@ -125,5 +128,6 @@ export const VeilBrowser = {
+@@ -129,5 +132,6 @@ export const VeilBrowser = {
    onNewIdentity() {
      for (const win of Services.wm.getEnumerator("navigator:browser")) panels.get(win)?.onNewIdentity();
      lazy.VeilSignIn.onNewIdentity(cumulusId);
