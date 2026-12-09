@@ -941,3 +941,58 @@ test("when the node drops a tunnel session, Tor's side is closed at once", async
     closeAll([proxy, ...binder.servers]);
   }
 });
+
+test("a VPN socket stops reading at the high-water mark, resumes when read, and notices the end", async () => {
+  const WOULD_BLOCK = 0x80470007;
+  const incoming = [];                      // chunks the "network" has delivered
+  let closed = false;
+  let armed = 0;
+  let callback = null;
+  const input = {
+    available() { return incoming.length ? incoming[0].length : 0; },
+    asyncWait(cb) { armed += 1; callback = cb; },
+  };
+  const binary = {
+    setInputStream() {},
+    readByteArray(n) {
+      if (!incoming.length) {
+        if (closed) throw Object.assign(new Error("short read"), { result: 0x80004005 });
+        throw Object.assign(new Error("would block"), { result: WOULD_BLOCK });
+      }
+      const chunk = incoming.shift();
+      assert.equal(n, chunk.length);
+      return [...chunk];
+    },
+  };
+  const fire = () => { const cb = callback; callback = null; cb.onInputStreamReady(input); };
+  const saved = { Cc: globalThis.Cc, Ci: globalThis.Ci, Cr: globalThis.Cr, Services: globalThis.Services };
+  globalThis.Ci = { nsIAsyncInputStream: "in", nsIAsyncOutputStream: "out", nsIBinaryInputStream: "bin" };
+  globalThis.Cr = { NS_BASE_STREAM_WOULD_BLOCK: WOULD_BLOCK, NS_OK: 0 };
+  globalThis.Services = { tm: { currentThread: {} } };
+  globalThis.Cc = { "@mozilla.org/binaryinputstream;1": { createInstance: () => binary } };
+  try {
+    const conn = vpn.xpcomConnection({
+      openInputStream: () => ({ QueryInterface: () => input }),
+      openOutputStream: () => ({ QueryInterface: () => ({}) }),
+      close() {},
+    });
+    assert.equal(armed, 1);
+    const chunk = new Uint8Array(64 * 1024).fill(7);
+    const perMark = vpn.READ_HIGH_WATER / chunk.length;
+    for (let i = 0; i < perMark; i++) { incoming.push(chunk); fire(); }
+    assert.equal(callback, null, "reading must pause at the high-water mark");
+    assert.equal(armed, perMark);
+    const got = await conn.readSome();
+    assert.equal(got.length, vpn.READ_HIGH_WATER);
+    assert.ok(callback, "taking the data resumes reading");
+    incoming.push(Uint8Array.of(1, 2, 3)); fire();
+    assert.deepEqual([...await conn.readSome()], [1, 2, 3]);
+    fire();                                           // ready, nothing yet: wait again, no end
+    assert.ok(callback);
+    closed = true; fire();                            // ready with nothing available at the end
+    assert.equal(await conn.readSome(), null);
+    assert.equal(callback, null, "a closed socket is not polled again");
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+});

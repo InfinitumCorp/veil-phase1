@@ -523,6 +523,8 @@ function firefoxListen({ host, port, loopbackOnly, onConnection }) {
   return { port: socket.port, close() { try { socket.close(); } catch { /* already closed */ } } };
 }
 
+export const READ_HIGH_WATER = 1 << 20;
+
 /** @internal Exported for tests, which stand in for the XPCOM streams. */
 export function xpcomConnection(transport) {
   const { Cc, Ci, Cr, Services } = globalThis;
@@ -532,18 +534,27 @@ export function xpcomConnection(transport) {
   binary.setInputStream(input);
   let buf = new Uint8Array(0);
   let eof = false;
+  // Reading stops once this much is waiting for the reader (a download
+  // faster than the other socket takes it) and resumes when it is taken, so
+  // TCP slows the sender instead of the buffer growing without limit.
+  let paused = false;
+  const arm = () => input.asyncWait(pump, 0, 0, Services.tm.currentThread);
   const waiters = [];
   const pump = {
     onInputStreamReady(stream) {
       try {
+        // At end of stream a socket is "ready" with nothing available; a read
+        // then fails (short read), which is how the end is noticed. Re-arming
+        // on 0 would spin on a closed socket.
         const n = stream.available();
-        const bytes = new Uint8Array(binary.readByteArray(n));
+        const bytes = new Uint8Array(binary.readByteArray(n > 0 ? n : 1));
         const merged = new Uint8Array(buf.length + bytes.length);
         merged.set(buf, 0);
         merged.set(bytes, buf.length);
         buf = merged;
         wake();
-        stream.asyncWait(pump, 0, 0, Services.tm.currentThread);
+        if (buf.length >= READ_HIGH_WATER) paused = true;
+        else stream.asyncWait(pump, 0, 0, Services.tm.currentThread);
       } catch (err) {
         if (err?.result === Cr.NS_BASE_STREAM_WOULD_BLOCK) {
           stream.asyncWait(pump, 0, 0, Services.tm.currentThread);
@@ -554,7 +565,16 @@ export function xpcomConnection(transport) {
       }
     },
   };
-  input.asyncWait(pump, 0, 0, Services.tm.currentThread);
+  arm();
+  function take() {
+    const out = buf;
+    buf = new Uint8Array(0);
+    if (paused && !eof) {
+      paused = false;
+      arm();
+    }
+    return out;
+  }
   // The transport's output is a non-blocking pipe of a few dozen KB. A write
   // bigger than the room left (an upload faster than the far side reads)
   // used to throw half-way with no record of what went out, dropping bytes
@@ -593,20 +613,10 @@ export function xpcomConnection(transport) {
   }
   return {
     readSome() {
-      if (buf.length) {
-        const out = buf;
-        buf = new Uint8Array(0);
-        return Promise.resolve(out);
-      }
+      if (buf.length) return Promise.resolve(take());
       if (eof) return Promise.resolve(null);
       return new Promise(resolve => {
-        waiters.push(() => {
-          if (buf.length) {
-            const out = buf;
-            buf = new Uint8Array(0);
-            resolve(out);
-          } else resolve(null);
-        });
+        waiters.push(() => resolve(buf.length ? take() : null));
       });
     },
     write(bytes) {
