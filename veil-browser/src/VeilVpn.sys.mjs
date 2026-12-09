@@ -45,6 +45,8 @@ export const LEAK_RULES = Object.freeze([
   ["network.proxy.socks", v => typeof v === "string" && v.trim() !== "", "Tor's SOCKS proxy must stay configured"],
   ["network.proxy.socks_version", v => v === 5, "SOCKS version must stay 5"],
   ["network.proxy.socks_remote_dns", v => v === true, "DNS must stay inside Tor"],
+  // Firefox 128+ keeps SOCKS v5 remote DNS in its own pref; unset only before the split.
+  ["network.proxy.socks5_remote_dns", v => v === true || v === undefined, "DNS must stay inside Tor (SOCKS v5)"],
   ["network.proxy.failover_direct", v => v !== true, "the browser must not fall back to a direct connection"],
   ["network.proxy.no_proxies_on", v => v === undefined || String(v).trim() === "", "no site may bypass the proxy"],
   ["network.proxy.http", v => v === undefined || v === "", "no HTTP proxy may bypass Tor"],
