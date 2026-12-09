@@ -151,6 +151,34 @@ test("BLAKE3 matches the published empty-string and abc vectors", () => {
     "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85");
 });
 
+test("BLAKE3 multi-block chunks and the SS2022 subkey match a reference implementation", () => {
+  // Input bytes i % 251, as in BLAKE3's test_vectors.json. Block and chunk
+  // edges (63/64/65, 127/128/129, 1023/1024) exercise the CHUNK_START and
+  // CHUNK_END handling; values from an independent BLAKE3 implementation
+  // that reproduces the published vectors.
+  const hex = bytes => [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
+  const pattern = n => Uint8Array.from({ length: n }, (_, i) => i % 251);
+  const plain = {
+    1: "2d3adedff11b61f14c886e35afa036736dcd87a74d27b5c1510225d0f592e213",
+    63: "e9bc37a594daad83be9470df7f7b3798297c3d834ce80ba85d6e207627b7db7b",
+    64: "4eed7141ea4a5cd4b788606bd23f46e212af9cacebacdc7d1f4c6dc7f2511b98",
+    65: "de1e5fa0be70df6d2be8fffd0e99ceaa8eb6e8c93a63f2d8d1c30ecb6b263dee",
+    127: "d81293fda863f008c09e92fc382a81f5a0b4a1251cba1634016a0f86a6bd640d",
+    128: "f17e570564b26578c33bb7f44643f539624b05df1a76c81f30acd548c44b45ef",
+    129: "683aaae9f3c5ba37eaaf072aed0f9e30bac0865137bae68b1fde4ca2aebdcb12",
+    1023: "10108970eeda3eb932baac1428c7a2163b0e924c9a9e25b35bba72b28f70bd11",
+    1024: "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7",
+  };
+  for (const [n, want] of Object.entries(plain)) assert.equal(hex(blake.blake3(pattern(+n))), want, `length ${n}`);
+  assert.throws(() => blake.blake3(pattern(1025)), /exceeds one chunk/);
+  // derive_key("shadowsocks 2022 session subkey", psk || salt) for AES-128 and AES-256 keys.
+  const subkeys = { 16: "bc32fb8d5205f7b84f9691dfb9f04ff3", 32: "374fca03e4dae7f998fd7e59c1edfcc8e3197f4db1c19ca1671be3b66a92ddda" };
+  for (const [n, want] of Object.entries(subkeys)) {
+    const material = pattern(2 * n);
+    assert.equal(hex(blake.sessionSubkey(material.subarray(0, +n), material.subarray(+n))), want, `${n}-byte key`);
+  }
+});
+
 test("off by default does not touch Tor, sockets, or the directory", async () => {
   const log = [];
   const prefs = memPrefs({ ...LEAK_SAFE });
