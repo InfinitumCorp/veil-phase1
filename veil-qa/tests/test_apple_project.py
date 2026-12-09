@@ -26,9 +26,9 @@ def test_committed_xcode_project_matches_generator(tmp_path):
                    check=True, capture_output=True, timeout=120)
     # Line endings depend on the checkout (core.autocrlf) and the OS the
     # generator runs on; the content must not.
-    lf = lambda p: p.read_bytes().replace(b"
-", b"
-")
+    def lf(p):
+        return p.read_bytes().replace(b"\r\n", b"\n")
+
     for rel in GENERATED:
         assert lf(copy / rel) == lf(APPLE / rel), (
             f"{rel} is stale: run python apps/apple/scripts/generate_project.py and commit the result")
