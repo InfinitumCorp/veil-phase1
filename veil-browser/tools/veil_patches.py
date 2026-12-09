@@ -11,11 +11,14 @@ format-patch output whose commit message carries VEIL trailers (see README).
 from __future__ import annotations
 
 import argparse
+import email.utils
+import os
 import re
 import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass, field
+from email import message_from_string, policy
 from pathlib import Path
 
 TAGS = {"branding", "chrome", "workspace", "update", "network", "fingerprint", "content"}
@@ -153,9 +156,13 @@ def apply(patch_dir: Path, checkout: Path, pending: bool = False) -> int:
     if lint(patch_dir, pending) != 0:
         print("apply: refusing to apply a series that fails lint", file=sys.stderr)
         return 1
-    # Apply the working-tree changes first: it never rewrites content (so binary and
-    # whitespace-exact hunks survive), then make one commit per patch with its message.
-    subjects = []
+    # Each patch is applied to the working tree (git apply never rewrites content, so
+    # binary and whitespace-exact hunks survive), then committed on its own with its
+    # subject. Author, author date and committer date come from the patch itself, so
+    # every builder gets the same commit ids (they are recorded in pin.lock and
+    # compared by compare_builds.py).
+    start = subprocess.run(["git", "-C", str(checkout), "rev-parse", "HEAD"],
+                           capture_output=True, text=True).stdout.strip()
     with tempfile.TemporaryDirectory(prefix="veil-patches-") as tmp:
         for path in read_series(patch_dir):
             print(f"==> git apply {path.name}")
@@ -179,13 +186,35 @@ def apply(patch_dir: Path, checkout: Path, pending: bool = False) -> int:
             if result.returncode != 0:
                 print(f"apply: {path.name} did not apply; rebase it onto the new upstream", file=sys.stderr)
                 sys.stderr.write(result.stderr)
-                subprocess.run(["git", "-C", str(checkout), "reset", "-q", "--hard", "HEAD"])
+                # Leave the checkout as it was before the series, not half-applied.
+                subprocess.run(["git", "-C", str(checkout), "reset", "-q", "--hard", start or "HEAD"])
                 return 1
-            subjects.append(_subject(path))
             subprocess.run(["git", "-C", str(checkout), "add", "-A"], check=True)
-    for subject in subjects:
-        subprocess.run(["git", "-C", str(checkout), "commit", "-qm", subject], check=True)
+            subprocess.run(["git", "-C", str(checkout), "-c", "commit.gpgSign=false", "commit", "-q",
+                            "--allow-empty", "-m", _subject(path)], check=True, env=_commit_env(path))
     return 0
+
+
+def _commit_env(path: Path) -> dict[str, str]:
+    """Environment for committing `path`: its From:/Date: as author, and the same date as
+    committer date, so the commit id depends only on the tree, the parent and the patch."""
+    text = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+    msg = message_from_string(text.split("\n\n", 1)[0] + "\n\n", policy=policy.default)
+    name, addr = email.utils.parseaddr(str(msg.get("From", "")))
+    env = dict(os.environ)
+    env["GIT_AUTHOR_NAME"] = name or "VEIL"
+    env["GIT_AUTHOR_EMAIL"] = addr or "veil@veil.invalid"
+    env.setdefault("GIT_COMMITTER_NAME", "VEIL bootstrap")
+    env.setdefault("GIT_COMMITTER_EMAIL", "bootstrap@veil.invalid")
+    date = str(msg.get("Date", "")).strip()
+    try:
+        stamp = email.utils.parsedate_to_datetime(date)
+    except (TypeError, ValueError):
+        stamp = None
+    # A patch without a usable date gets a fixed one: still the same on every builder.
+    when = f"{int(stamp.timestamp())} {stamp.strftime('%z')}" if stamp and stamp.tzinfo else "946684800 +0000"
+    env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = when
+    return env
 
 
 def _hunk_head(patch: Path, target: str) -> str:
