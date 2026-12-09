@@ -18,6 +18,8 @@ only public keys and certificates are committed.
 2. `release_manifest.py create` records artifacts, sizes, hashes and the upstream pin.
 3. The HSM signs the manifest; it is published.
 4. After `rollout_hold_hours`, the update is served. Anyone can run `release_manifest.py verify` against their own build in the meantime.
+   Pass `--channel` and `--target` for the channel and platform you expect: the manifest names its own channel,
+   so without `--channel` a manifest properly signed for alpha would also pass a release check.
 
 ## Security releases
 

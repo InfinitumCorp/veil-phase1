@@ -8,11 +8,16 @@ Separate keys per channel mean an alpha key can never sign a release.
 
     release_manifest.py create  --channel C --version V --target T --artifacts DIR --pin PIN.LOCK -o OUT.json
     release_manifest.py sign    MANIFEST.json PRIVKEY
-    release_manifest.py verify  MANIFEST.json --channels CHANNELS.json [--artifacts DIR] [--installed VERSION]
+    release_manifest.py verify  MANIFEST.json --channels CHANNELS.json [--channel C] [--target T]
+                                [--artifacts DIR] [--installed VERSION]
 
 verify fails on: bad signature, a key from another channel, an artifact whose
 hash or size differs, a missing artifact, or a version not newer than the
-installed one (downgrade or replay).
+installed one (downgrade or replay). The manifest names its own channel, and
+its signature is checked with that channel's key, so a client must also say
+which channel it follows (--channel): otherwise a manifest signed with the
+alpha key, saying "alpha", would be accepted by a release client. --target
+likewise refuses a valid manifest built for another platform.
 """
 from __future__ import annotations
 
@@ -119,12 +124,15 @@ def load_channel_key(channels_path: Path, channel: str) -> Ed25519PublicKey:
 
 
 def verify(manifest: dict, channels_path: Path, artifacts: Path | None = None,
-           installed: str | None = None) -> None:
-    if manifest.get("schema") != 1:
+           installed: str | None = None, *, expected_channel: str | None = None,
+           expected_target: str | None = None) -> None:
+    if not isinstance(manifest, dict) or manifest.get("schema") != 1:
         raise ManifestError("unsupported manifest schema")
     channel = manifest.get("channel")
     if channel not in CHANNELS:
         raise ManifestError(f"unknown channel '{channel}'")
+    if expected_channel is not None and channel != expected_channel:
+        raise ManifestError(f"manifest is for the {channel} channel, not {expected_channel}")
     sig_b64 = manifest.get("signature")
     if not isinstance(sig_b64, str):
         raise ManifestError("manifest is not signed")
@@ -138,13 +146,29 @@ def verify(manifest: dict, channels_path: Path, artifacts: Path | None = None,
     except InvalidSignature:
         raise ManifestError(f"signature invalid for the {channel} channel key")
 
+    if expected_target is not None and manifest.get("target") != expected_target:
+        raise ManifestError(f"manifest is for {manifest.get('target')}, not {expected_target}")
+
     new_version = parse_version(manifest.get("version", ""))
+    if channel == "release" and new_version[3] != 2:
+        raise ManifestError("release channel versions cannot carry a pre-release suffix")
+
+    entries = manifest.get("artifacts")
+    if not isinstance(entries, list) or not entries:
+        raise ManifestError("manifest lists no artifacts")
+    for art in entries:
+        name = art.get("name") if isinstance(art, dict) else None
+        if (not isinstance(name, str) or not name or name in (".", "..")
+                or "/" in name or "\\" in name or "\0" in name):
+            raise ManifestError(f"bad artifact name {name!r}")
+        if not isinstance(art.get("size"), int) or not re.fullmatch(r"[0-9a-f]{64}", str(art.get("sha256"))):
+            raise ManifestError(f"bad size or hash for {name}")
     if installed is not None and new_version <= parse_version(installed):
         raise ManifestError(
             f"version {manifest['version']} is not newer than installed {installed} (downgrade or replay)")
 
     if artifacts is not None:
-        for art in manifest.get("artifacts", []):
+        for art in entries:
             path = artifacts / art["name"]
             if not path.is_file():
                 raise ManifestError(f"artifact missing: {art['name']}")
@@ -164,6 +188,8 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("sign"); p.add_argument("manifest", type=Path); p.add_argument("key", type=Path)
     p = sub.add_parser("verify"); p.add_argument("manifest", type=Path)
     p.add_argument("--channels", type=Path, required=True)
+    p.add_argument("--channel", choices=CHANNELS, help="the channel this client follows")
+    p.add_argument("--target", help="the platform this client runs on")
     p.add_argument("--artifacts", type=Path); p.add_argument("--installed")
     args = ap.parse_args(argv)
 
@@ -181,7 +207,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"signed {args.manifest}")
         else:
             m = json.loads(args.manifest.read_text(encoding="utf-8"))
-            verify(m, args.channels, args.artifacts, args.installed)
+            verify(m, args.channels, args.artifacts, args.installed,
+                   expected_channel=args.channel, expected_target=args.target)
             print(f"ok: {m['channel']} {m['version']} for {m['target']}, signature valid")
         return 0
     except (ManifestError, OSError, json.JSONDecodeError, ValueError) as exc:
