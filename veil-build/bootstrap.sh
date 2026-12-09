@@ -39,6 +39,15 @@ die() { echo "bootstrap: $*" >&2; exit 1; }
 if [[ $VERIFY -eq 1 && -z "${UPSTREAM_SIGNER_FPRS// }" ]]; then
   die "UPSTREAM_SIGNER_FPRS is empty in veil.conf; add the Tor Project signing key fingerprints"
 fi
+# Full fingerprints only (gpg prints them in upper case). A short key id could
+# never match below anyway; say so instead of blaming the upstream tag.
+SIGNERS=()
+for signer in $UPSTREAM_SIGNER_FPRS; do
+  signer="${signer^^}"
+  [[ "$signer" =~ ^([0-9A-F]{40}|[0-9A-F]{64})$ ]] \
+    || die "UPSTREAM_SIGNER_FPRS: '$signer' is not a full 40-character (or 64-character v5) fingerprint"
+  SIGNERS+=("$signer")
+done
 
 for tool in git python3; do
   command -v "$tool" >/dev/null || die "missing tool: $tool"
@@ -52,7 +61,11 @@ mkdir -p "$WORK_DIR"
 if [[ $VERIFY -eq 1 ]]; then
   command -v gpg >/dev/null || die "missing tool: gpg"
   export GNUPGHOME="$WORK_DIR/.gnupg-upstream"
-  rm -rf "$GNUPGHOME"; mkdir -m 700 -p "$GNUPGHOME"
+  # Git for Windows: keep GNUPGHOME as a POSIX path when bash starts git.exe,
+  # or the MSYS gpg that git runs can't find this keyring. No-op elsewhere.
+  export MSYS2_ENV_CONV_EXCL="GNUPGHOME${MSYS2_ENV_CONV_EXCL:+;$MSYS2_ENV_CONV_EXCL}"
+  # mkdir -m fails on Git for Windows; chmod after works everywhere.
+  rm -rf "$GNUPGHOME"; mkdir -p "$GNUPGHOME"; chmod 700 "$GNUPGHOME"
   shopt -s nullglob
   keys=("$HERE"/keys/*.gpg)
   shopt -u nullglob
@@ -74,10 +87,11 @@ clone_pinned() {
     local status signer ok=0
     status="$(git -C "$dir" verify-tag --raw "$tag" 2>&1)" \
       || die "signature check failed for $tag"
-    for signer in $UPSTREAM_SIGNER_FPRS; do
+    for signer in "${SIGNERS[@]}"; do
       # VALIDSIG lists the signing subkey first and the primary key last;
-      # accept the tag if either matches an allowed fingerprint.
-      if grep -Eq "VALIDSIG (.* )?${signer}( |\$)" <<<"$status"; then
+      # accept the tag if either matches an allowed fingerprint. Only real
+      # gpg status lines count.
+      if grep -Eq "^\[GNUPG:\] VALIDSIG (.* )?${signer}( |\$)" <<<"$status"; then
         ok=1
       fi
     done
