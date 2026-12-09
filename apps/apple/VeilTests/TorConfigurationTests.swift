@@ -62,6 +62,11 @@ final class TorConfigurationTests: XCTestCase {
         XCTAssertTrue(tor.configText.contains("obfs4 192.0.2.10:443 fingerprint"))
         XCTAssertFalse(tor.configText.contains("203.0.113.8"))
         XCTAssertFalse(TorBridgeList.isBridgeLine("SocksPort 203.0.113.8:9050"))
+        for injected in ["obfs4 192.0.2.10:443 x\r\nClientTransportPlugin obfs4 exec /bin/sh",
+                         "obfs4 192.0.2.10:443 x\u{2028}y", "192.0.2.10:443 x\u{0}y", "192.0.2.10:443 x\u{0B}y"] {
+            XCTAssertFalse(TorBridgeList.isBridgeLine(injected), injected)
+        }
+        XCTAssertTrue(TorBridgeList.isBridgeLine("obfs4 192.0.2.10:443\tfingerprint"))
     }
 
     func testPlansThatAreNotApplied() {

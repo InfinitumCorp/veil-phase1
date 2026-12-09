@@ -79,6 +79,10 @@
     [configuration.arguments addObjectsFromArray:@[@"-f", torrc.path]];
     self.configuration = configuration;
     self.cookieURL = [dataDirectory URLByAppendingPathComponent:@"control_auth_cookie"];
+    // The data directory outlives a run, and so does the cookie Tor wrote
+    // last time. Remove it so poll waits for this Tor's cookie instead of
+    // authenticating with a stale one (which fails, and pauses browsing).
+    [files removeItemAtURL:self.cookieURL error:nil];
 
     TORThread *thread = [[TORThread alloc] initWithConfiguration:configuration];
     self.thread = thread;
