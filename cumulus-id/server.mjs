@@ -35,6 +35,7 @@ const REQUEST_TTL_MS = 10 * 60 * 1000;
 const MAX_FAILURES = 5;
 const FAILURE_WINDOW_MS = 15 * 60 * 1000;
 const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 32 };
+const SWEEP_INTERVAL_MS = 60 * 1000;
 
 // ---- passwords -----------------------------------------------------------
 
@@ -91,6 +92,21 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
   const accessTokens = new Map(); // token -> { sub, clientId, scope, exp }
   const failures = new Map();     // email -> [timestamps]
 
+  // Drop expired sessions, codes, tokens and old failure records, so the
+  // maps do not grow without bound on a long-running server. Runs at most
+  // once a minute, from inside request handling (no timers to clean up).
+  let lastSweep = Date.now();
+  function sweep(now = Date.now()) {
+    if (now - lastSweep < SWEEP_INTERVAL_MS) return;
+    lastSweep = now;
+    for (const m of [sessions, codes, accessTokens]) {
+      for (const [k, v] of m) if (v.exp < now) m.delete(k);
+    }
+    for (const [email, list] of failures) {
+      if (!list.some(t => now - t < FAILURE_WINDOW_MS)) failures.delete(email);
+    }
+  }
+
   const users = () => store.get().users;
   const findByEmail = email => Object.values(users()).find(u => u.email === email) || null;
 
@@ -132,9 +148,14 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     let id = body.client_id, secret = body.client_secret;
     const h = String(req.headers.authorization || "");
     if (h.startsWith("Basic ")) {
-      const [u, p] = Buffer.from(h.slice(6), "base64").toString().split(":");
-      id = decodeURIComponent(u || "");
-      secret = decodeURIComponent(p || "");
+      const decoded = Buffer.from(h.slice(6), "base64").toString();
+      const i = decoded.indexOf(":");
+      try {
+        id = decodeURIComponent(i < 0 ? decoded : decoded.slice(0, i));
+        secret = decodeURIComponent(i < 0 ? "" : decoded.slice(i + 1));
+      } catch {
+        return null;                                  // malformed %-encoding
+      }
     }
     const client = clientById.get(id);
     if (!client) return null;
@@ -344,6 +365,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       if (!t || t.exp < Date.now()) return json(res, 401, { error: "invalid_token" }, { "WWW-Authenticate": "Bearer" });
       cors(req, res, clientById.get(t.clientId));
       const u = users()[t.sub];
+      if (!u) return json(res, 401, { error: "invalid_token" }, { "WWW-Authenticate": "Bearer" });
       const scopes = t.scope.split(" ");
       json(res, 200, { sub: u.id, ...(scopes.includes("profile") ? { name: u.name } : {}), ...(scopes.includes("email") ? { email: u.email } : {}) });
     } },
@@ -374,7 +396,8 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
   const returnOrigins = [...new Set(clients.flatMap(c => c.redirect_uris.map(u => new URL(u).origin)))];
   const csp = DEFAULT_CSP.replace("form-action 'self'", `form-action 'self' ${returnOrigins.join(" ")}`);
   const server = createApp({ name: "cumulus-id", routes, csp, staticDir: path.join(HERE, "static"), frameAncestors });
-  return { server, issuer, _internal: { sessions, codes, accessTokens, users } };
+  server.prependListener("request", () => sweep());
+  return { server, issuer, _internal: { sessions, codes, accessTokens, users, failures, sweep } };
 }
 
 // Run directly: node cumulus-id/server.mjs  (configure with CID_* environment variables)

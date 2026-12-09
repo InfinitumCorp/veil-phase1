@@ -23,7 +23,7 @@ const issuer = `http://localhost:${port}`;
 const VEIL_CB = "http://localhost:9999/veil/callback";
 const APP_CB = "http://localhost:9998/auth/callback";
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "cid-"));
-const { server } = createCumulusID({ issuer, dataDir, clients: [
+const { server, _internal } = createCumulusID({ issuer, dataDir, clients: [
   { client_id: "veil-browser", name: "VEIL", type: "public", redirect_uris: [VEIL_CB], allowed_origins: ["http://localhost:9999"] },
   { client_id: "scalvs", name: "SCALVS.ai", type: "confidential", secret: "s3cret-for-tests-only", redirect_uris: [APP_CB],
     post_logout_redirect_uris: ["http://localhost:9998/"] },
@@ -191,4 +191,41 @@ test("registration rules", () => {
 test("pages cannot be framed by other sites", async () => {
   const r = await fetch(`${issuer}/login`);
   assert.match(r.headers.get("content-security-policy"), /frame-ancestors 'none'/);
+});
+
+test("a malformed Basic client header is refused, not a server error", async () => {
+  const r = await fetch(`${issuer}/token`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded",
+    Authorization: "Basic " + Buffer.from("scalvs:%E0%A4%A").toString("base64") }, body: "grant_type=authorization_code&code=x" });
+  assert.equal(r.status, 401);
+  assert.equal((await r.json()).error, "invalid_client");
+});
+
+test("a client secret may contain a colon", async () => {
+  // Only the first colon separates id and secret (RFC 7617).
+  const r = await fetch(`${issuer}/token`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded",
+    Authorization: "Basic " + Buffer.from("scalvs:s3cret-for-tests-only:extra").toString("base64") }, body: "grant_type=authorization_code&code=x" });
+  assert.equal(r.status, 401);                         // wrong secret, so still refused
+});
+
+test("userinfo for a token whose account is gone is invalid_token, not a crash", async () => {
+  _internal.accessTokens.set("orphan-token", { sub: "no-such-user", clientId: "scalvs", scope: "openid", exp: Date.now() + 60000 });
+  const r = await fetch(`${issuer}/userinfo`, { headers: { Authorization: "Bearer orphan-token" } });
+  assert.equal(r.status, 401);
+  assert.equal((await r.json()).error, "invalid_token");
+});
+
+test("expired sessions, codes, tokens and old failures are swept", () => {
+  const past = Date.now() - 1000;
+  _internal.sessions.set("old-sid", { sub: "x", exp: past });
+  _internal.codes.set("old-code", { exp: past });
+  _internal.accessTokens.set("old-token", { exp: past });
+  _internal.sessions.set("live-sid", { sub: "x", exp: Date.now() + 60 * 60 * 1000 });
+  _internal.failures.set("old@example.com", [Date.now() - 16 * 60 * 1000]);
+  _internal.sweep(Date.now() + 2 * 60 * 1000);          // past the once-a-minute throttle
+  assert.ok(!_internal.sessions.has("old-sid"));
+  assert.ok(!_internal.codes.has("old-code"));
+  assert.ok(!_internal.accessTokens.has("old-token"));
+  assert.ok(!_internal.failures.has("old@example.com"));
+  assert.ok(_internal.sessions.has("live-sid"));
+  _internal.sessions.delete("live-sid");
 });

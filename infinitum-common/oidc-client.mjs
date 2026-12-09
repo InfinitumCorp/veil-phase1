@@ -50,22 +50,33 @@ export function cidClient({ issuer, clientId, clientSecret, redirectUri, secret,
     const code = ctx.query.get("code");
     if (!code) return fail("Cumulus://ID returned no code.");
 
-    const r = await fetchImpl(`${issuer}/token`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        Authorization: "Basic " + Buffer.from(`${encodeURIComponent(clientId)}:${encodeURIComponent(clientSecret)}`).toString("base64"),
-      },
-      body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: redirectUri, code_verifier: tx.verifier }).toString(),
-    });
+    let r;
+    try {
+      r = await fetchImpl(`${issuer}/token`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          Authorization: "Basic " + Buffer.from(`${encodeURIComponent(clientId)}:${encodeURIComponent(clientSecret)}`).toString("base64"),
+        },
+        body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: redirectUri, code_verifier: tx.verifier }).toString(),
+      });
+    } catch {
+      return fail("Cumulus://ID could not be reached. Please try again.");
+    }
     if (!r.ok) return fail(`Token request failed (${r.status}).`);
-    const tokens = await r.json();
+    let tokens;
+    try { tokens = await r.json(); } catch { return fail("Cumulus://ID sent an unreadable token response."); }
+    const check = async force => verifyJwt(tokens?.id_token, await jwks(force), { issuer, audience: clientId, nonce: tx.nonce });
     let claims;
     try {
-      claims = verifyJwt(tokens.id_token, await jwks(), { issuer, audience: clientId, nonce: tx.nonce });
+      try {
+        claims = await check(false);
+      } catch (err) {
+        if (err.message !== "unknown signing key") throw err;
+        claims = await check(true);                   // keys rotated: fetch them again once
+      }
     } catch (err) {
-      if (err.message !== "unknown signing key") return fail(`ID token rejected: ${err.message}`);
-      claims = verifyJwt(tokens.id_token, await jwks(true), { issuer, audience: clientId, nonce: tx.nonce });
+      return fail(`ID token rejected: ${err.message}`);
     }
     const session = box.sign({ sub: claims.sub, name: claims.name || "", email: claims.email || "", exp: Date.now() + SESSION_TTL_MS });
     const cookies = [clear, cookie(SESSION_COOKIE, session, { maxAge: SESSION_TTL_MS / 1000, secure })];
