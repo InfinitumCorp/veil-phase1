@@ -17,6 +17,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MAX_MESSAGES = 20;
 const MAX_CHARS = 4000;
 const RATE = { windowMs: 60_000, max: 20 };
+// A stalled model call must not hold the request (and, for /CNDCTR/, its
+// scheduler) open forever. /CNDCTR/ waits a little longer than this.
+export const MODEL_TIMEOUT_MS = 90_000;
 
 export const SYSTEM_PROMPT =
   "You are SCALVS.ai, Infinitum Corporation's research assistant, running in the side panel of the VEIL " +
@@ -36,16 +39,18 @@ export function cleanMessages(input) {
 }
 
 /** Ask the model. Returns {reply} or {notice} (no model connected). */
-export async function askModel(messages, { apiKey, model, fetchImpl = fetch }) {
+export async function askModel(messages, { apiKey, model, fetchImpl = fetch, timeoutMs = MODEL_TIMEOUT_MS }) {
   if (!apiKey) {
     return { notice: "SCALVS.ai isn't connected to a model on this server yet, so it can't answer. " +
                      "An administrator can connect one by setting ANTHROPIC_API_KEY." };
   }
   const unavailable = msg => Object.assign(new Error(msg), { status: 502 });
+  // One deadline for the whole exchange: the signal also aborts a body that stops arriving.
+  const signal = AbortSignal.timeout(timeoutMs);
   let r;
   try {
     r = await fetchImpl("https://api.anthropic.com/v1/messages", {
-      method: "POST",
+      method: "POST", signal,
       headers: { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
       body: JSON.stringify({ model, max_tokens: 1024, system: SYSTEM_PROMPT, messages }),
     });

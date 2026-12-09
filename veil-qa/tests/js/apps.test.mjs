@@ -192,3 +192,34 @@ test("an unreachable or garbled model service is a 502, not a crash", async () =
     fetchImpl: async () => new Response("<html>", { status: 200 }) });
   await assert.rejects(garbled, e => e.status === 502 && /unreadable/.test(e.message));
 });
+
+// A fetch stand-in that never answers until its signal aborts it.
+const hangingFetch = (seen = {}) => async (url, init) => {
+  seen.signal = init.signal;
+  return new Promise((_, reject) => {
+    if (!init.signal) return;                                  // no deadline: hangs for ever
+    init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+  });
+};
+
+test("a model service that never answers is given up on (502), not waited on for ever", async () => {
+  const seen = {};
+  const r = askModel([{ role: "user", content: "hi" }], { apiKey: "k", model: "m", fetchImpl: hangingFetch(seen), timeoutMs: 50 });
+  await assert.rejects(r, e => e.status === 502 && /couldn't be reached/.test(e.message));
+  assert.ok(seen.signal, "the model request carries a deadline");
+});
+
+test("a SCALVS.ai that never answers does not stall /CNDCTR/'s scheduler", async () => {
+  const seen = {};
+  const { c, acct, clock } = conductor({ scalvsUrl: "http://scalvs.internal", scalvsToken: "svc",
+                                         fetchImpl: hangingFetch(seen), scalvsTimeoutMs: 50 });
+  await c.run(acct, "in 1 minute ask scalvs what changed?");
+  await c.run(acct, "in 2 minutes remind me to stretch");
+  clock.t += 60_000;
+  await c.tick();                                              // finishes despite the silent SCALVS.ai
+  assert.ok(seen.signal, "the SCALVS.ai request carries a deadline");
+  assert.match(acct.activity[0].text, /SCALVS\.ai couldn't be reached\./);
+  clock.t += 60_000;
+  await c.tick();                                              // the next pass runs: the scheduler isn't stuck
+  assert.equal(acct.activity[0].text, "Reminder: stretch");
+});

@@ -17,10 +17,15 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MAX_TASKS = 50;
 const MAX_ACTIVITY = 50;
 const MAX_NOTES = 200;
+// Longer than SCALVS.ai's own model deadline (90 s), so its answer or its error
+// normally arrives first; a SCALVS.ai that stops answering still can't hold the
+// scheduler (one pass at a time) or a command request open forever.
+const SCALVS_TIMEOUT_MS = 100_000;
 
 export function createConductor({ publicUrl, issuer, clientSecret, dataDir, frameAncestors,
                                   scalvsUrl = process.env.SCALVS_INTERNAL_URL || "", scalvsToken = process.env.SCALVS_SERVICE_TOKEN || "",
-                                  tickMs = 10_000, now = () => Date.now(), fetchImpl = fetch }) {
+                                  tickMs = 10_000, now = () => Date.now(), fetchImpl = fetch,
+                                  scalvsTimeoutMs = SCALVS_TIMEOUT_MS }) {
   const store = jsonStore(path.join(dataDir, "accounts.json"), { accounts: {} });
   const account = sub => (store.get().accounts[sub] ||= { tz: "UTC", tasks: [], notes: [], activity: [] });
 
@@ -32,7 +37,7 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
   async function askScalvs(question) {
     if (!scalvsUrl) return "SCALVS.ai isn't linked to /CNDCTR/ on this server.";
     try {
-      const r = await fetchImpl(`${scalvsUrl}/api/ask`, { method: "POST",
+      const r = await fetchImpl(`${scalvsUrl}/api/ask`, { method: "POST", signal: AbortSignal.timeout(scalvsTimeoutMs),
         headers: { "Content-Type": "application/json", "X-Service-Token": scalvsToken },
         body: JSON.stringify({ messages: [{ role: "user", content: question }] }) });
       const data = await r.json().catch(() => ({}));
