@@ -105,15 +105,43 @@ export function checkClaims(claims, { issuer, clientId, nonce, nowS }) {
   if (typeof claims.sub !== "string" || !claims.sub) throw new CumulusIDError("ID token has no subject");
 }
 
+// How long the token exchange may take before the sign-in is given up on.
+const TOKEN_TIMEOUT_MS = 60_000;
+
+function timers() {
+  if (typeof globalThis.setTimeout === "function") return globalThis;
+  return globalThis.ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
+}
+
+/** Run work(signal), rejecting (and aborting the signal) after `ms`. */
+async function withDeadline(work, ms) {
+  const { setTimeout, clearTimeout } = timers();
+  const abort = typeof AbortController === "function" ? new AbortController() : null;
+  let timer;
+  const expired = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      abort?.abort();
+      reject(new CumulusIDError("Cumulus://ID did not answer in time"));
+    }, ms);
+  });
+  try {
+    return await Promise.race([expired, work(abort?.signal)]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export class CumulusID {
   /**
    * deps: { registry, openTab(url, opts), fetch(url, init), now(), crypto }
    * fetch must be the browser's own fetch, which goes over Tor.
    */
-  constructor({ registry, openTab, fetch, now = () => Date.now(), crypto = globalThis.crypto, allowLoopbackHttp = false }) {
+  constructor({ registry, openTab, fetch, now = () => Date.now(), crypto = globalThis.crypto, allowLoopbackHttp = false,
+                tokenTimeoutMs = TOKEN_TIMEOUT_MS }) {
     this.config = readConfig(registry, { allowLoopbackHttp });
     this.openTab = openTab;
     this.fetch = fetch;
+    this.tokenTimeoutMs = tokenTimeoutMs;
     this.now = now;
     this.crypto = crypto;
     this.pending = null;
@@ -189,27 +217,32 @@ export class CumulusID {
     const code = params.get("code");
     if (!code) throw new CumulusIDError("Cumulus://ID returned no code");
 
-    const response = await this.fetch(this.config.token_url, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-      body: new URLSearchParams({
-        grant_type: "authorization_code",
-        code,
-        redirect_uri: this.config.redirect_uri,
-        client_id: this.config.client_id,
-        code_verifier: pending.verifier,
-      }).toString(),
-      credentials: "omit",
-      referrerPolicy: "no-referrer",
-    });
-    stillCurrent();
-    if (!response.ok) throw new CumulusIDError(`token request failed (${response.status})`);
-    let tokens;
-    try {
-      tokens = await response.json();
-    } catch {
-      throw new CumulusIDError("token response is unreadable");
-    }
+    // One deadline for the whole exchange (over Tor a circuit can stall):
+    // a token endpoint that never answers fails this sign-in instead of
+    // leaving it hanging.
+    const tokens = await withDeadline(async signal => {
+      const response = await this.fetch(this.config.token_url, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: this.config.redirect_uri,
+          client_id: this.config.client_id,
+          code_verifier: pending.verifier,
+        }).toString(),
+        credentials: "omit",
+        referrerPolicy: "no-referrer",
+        ...(signal ? { signal } : {}),
+      });
+      stillCurrent();
+      if (!response.ok) throw new CumulusIDError(`token request failed (${response.status})`);
+      try {
+        return await response.json();
+      } catch {
+        throw new CumulusIDError("token response is unreadable");
+      }
+    }, this.tokenTimeoutMs);
     stillCurrent();
     if (!tokens || typeof tokens.id_token !== "string") throw new CumulusIDError("no ID token returned");
 

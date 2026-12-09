@@ -224,3 +224,18 @@ test("a forged redirect while signed in doesn't show the user as signed out", as
   await assert.rejects(VeilSignIn.finish({ cumulusId: s.client, address: `${CID.redirect_uri}?code=x&state=y` }));
   assert.deepEqual(VeilSignIn.account(), { signedIn: false, name: "" });
 });
+
+test("a token endpoint that never answers fails the sign-in instead of hanging", async () => {
+  let signal;
+  const fetch = (url, init) => new Promise((_, reject) => {
+    signal = init.signal;
+    signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+  });
+  const client = new CumulusID({ registry: REGISTRY, openTab: () => {}, fetch, now: () => NOW, tokenTimeoutMs: 50 });
+  const q = new URL(await client.start()).searchParams;
+  await assert.rejects(client.handleRedirect(`${CID.redirect_uri}?code=abc&state=${q.get("state")}`),
+                       err => err instanceof CumulusIDError && /did not answer in time/.test(err.message));
+  assert.ok(signal?.aborted, "the stalled request is aborted");
+  assert.equal(client.signedIn(), false);
+  assert.equal(client.pending, null);                  // one use only: the redirect can't be replayed
+});
