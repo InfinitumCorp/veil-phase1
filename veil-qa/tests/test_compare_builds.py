@@ -52,3 +52,16 @@ def test_malformed_sums_is_bad_input(tmp_path):
     b = builder(tmp_path, "b", {"x": H1})
     (b / "sha256sums.txt").write_text("not-a-hash  x\n", encoding="utf-8")
     assert compare_builds.main([str(a), str(b)]) == 2
+
+
+def test_empty_pins_are_bad_input(tmp_path):
+    # Two empty pin.lock files "match", but prove nothing about the source.
+    a = builder(tmp_path, "a", {"x": H1}, pin="\n")
+    b = builder(tmp_path, "b", {"x": H1}, pin="\n")
+    assert compare_builds.main([str(a), str(b)]) == 2
+
+
+def test_non_hex_digest_is_bad_input(tmp_path):
+    a = builder(tmp_path, "a", {"x": "z" * 64})
+    b = builder(tmp_path, "b", {"x": "z" * 64})
+    assert compare_builds.main([str(a), str(b)]) == 2

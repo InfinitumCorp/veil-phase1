@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -24,7 +25,7 @@ def read_sums(path: Path) -> dict[str, str]:
         if not line:
             continue
         parts = line.split(maxsplit=1)
-        if len(parts) != 2 or len(parts[0]) != 64:
+        if len(parts) != 2 or not re.fullmatch(r"[0-9a-fA-F]{64}", parts[0]):
             raise ValueError(f"{path}:{lineno}: not a sha256sum line")
         digest, name = parts
         name = name.lstrip("*")
@@ -40,6 +41,9 @@ def read_pin(path: Path) -> dict[str, str]:
         if "=" in line:
             k, v = line.split("=", 1)
             pin[k.strip()] = v.strip()
+    # Matching empty pins would prove nothing about what was built.
+    if not any(v for v in pin.values()):
+        raise ValueError(f"{path}: no pinned values")
     return pin
 
 
