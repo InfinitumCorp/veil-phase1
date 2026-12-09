@@ -20,7 +20,6 @@ Cumulus://ID sign-in flow, and the side panel for VEIL's apps.
 
 VEIL-Tag: chrome
 VEIL-Reason: VEIL's start page and apps replace about:tor
-Reviewed-by: Release engineering <release@theinfinitumcorporation.com>
 ---
  browser/app/profile/000-tor-browser.js        |   2 +-
  browser/base/content/browser-init.js          |   5 +

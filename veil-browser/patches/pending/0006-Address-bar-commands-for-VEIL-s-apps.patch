@@ -14,7 +14,6 @@ provider API (async isActive, object-form UrlbarResult).
 
 VEIL-Tag: chrome
 VEIL-Reason: Run VEIL's apps from the address bar without leaking the request
-Reviewed-by: Release engineering <release@theinfinitumcorporation.com>
 ---
  .../urlbar/UrlbarProvidersManager.sys.mjs     |   6 +
  .../components/veil/VeilAppCommands.sys.mjs   |  74 ++++++++++++
