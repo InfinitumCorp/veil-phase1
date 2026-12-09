@@ -122,6 +122,21 @@ def test_build_collects_only_this_runs_artifacts(root, tmp_path):
         assert (out / "pin.lock").is_file()
 
 
+def test_build_collects_only_this_targets_artifacts(root, tmp_path):
+    """Building a second target must not pick up the first target's artifacts
+    (both are newer than pin.lock, but only one belongs to this build)."""
+    work, env = _fake_tbb(tmp_path)
+    (tmp_path / "bin" / "make").write_text(
+        '#!/usr/bin/env bash\n'
+        'if [[ "$3" == help ]]; then echo "release-linux-x86_64 release-windows-x86_64"; exit 0; fi\n'
+        'echo "built $3 $RANDOM" > "$2/release/veil-$3.tar.xz"\n', encoding="utf-8", newline="\n")
+    for target in ("linux-x86_64", "windows-x86_64"):
+        r = run(root / "veil-build" / "build.sh", env, target)
+        assert r.returncode == 0, r.stderr
+        assert _sums(work / "out" / "release" / target) == [f"veil-release-{target}.tar.xz"]
+    assert not list(work.glob(".build-stamp*"))
+
+
 def test_build_rejects_path_like_targets(root, tmp_path):
     work, env = _fake_tbb(tmp_path)
     for target in ("../../evil", "linux x86", "-rf"):

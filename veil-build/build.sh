@@ -31,6 +31,11 @@ if ! make -C "$TBB" help 2>/dev/null | grep -qw -- "$MAKE_TARGET"; then
   echo "tor-browser-build has no target '$MAKE_TARGET'; check 'make -C $TBB help'" >&2
   exit 1
 fi
+# Artifacts are told apart by a stamp taken just before this build, not by
+# pin.lock: every target built since bootstrap is newer than pin.lock, so a
+# second target would otherwise collect (and hash) the first one's artifacts.
+STAMP="$(mktemp "$WORK_DIR/.build-stamp.XXXXXX")"
+trap 'rm -f -- "$STAMP"' EXIT
 make -C "$TBB" "$MAKE_TARGET"
 
 echo "==> collecting artifacts"
@@ -39,11 +44,11 @@ echo "==> collecting artifacts"
 # make two builders' sums differ (Gate 1).
 rm -rf -- "$OUT"
 mkdir -p "$OUT"
-find "$TBB/$CHANNEL" -type f -newer "$WORK_DIR/pin.lock" -exec cp -t "$OUT" {} +
+find "$TBB/$CHANNEL" -type f -newer "$STAMP" -exec cp -t "$OUT" {} +
 shopt -s nullglob
 artifacts=("$OUT"/*)
 if (( ${#artifacts[@]} == 0 )); then
-  echo "no artifacts newer than pin.lock under $TBB/$CHANNEL" >&2
+  echo "this build wrote no artifacts under $TBB/$CHANNEL (if make had nothing to rebuild, move the old output out of $TBB/$CHANNEL and run again)" >&2
   exit 1
 fi
 ( cd "$OUT" && LC_ALL=C sha256sum -- * > sha256sums.txt.tmp && mv sha256sums.txt.tmp sha256sums.txt )
