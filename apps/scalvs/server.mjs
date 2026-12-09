@@ -7,6 +7,7 @@
 // Answers come from a language model. Set ANTHROPIC_API_KEY to connect one
 // (SCALVS_MODEL picks the model). Without a key, SCALVS.ai says so plainly
 // instead of making answers up.
+import crypto from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { json, readBody, listen } from "../../infinitum-common/http.mjs";
@@ -40,23 +41,43 @@ export async function askModel(messages, { apiKey, model, fetchImpl = fetch }) {
     return { notice: "SCALVS.ai isn't connected to a model on this server yet, so it can't answer. " +
                      "An administrator can connect one by setting ANTHROPIC_API_KEY." };
   }
-  const r = await fetchImpl("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
-    body: JSON.stringify({ model, max_tokens: 1024, system: SYSTEM_PROMPT, messages }),
-  });
-  if (!r.ok) throw Object.assign(new Error(`The model service returned an error (${r.status}).`), { status: 502 });
-  const data = await r.json();
+  const unavailable = msg => Object.assign(new Error(msg), { status: 502 });
+  let r;
+  try {
+    r = await fetchImpl("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({ model, max_tokens: 1024, system: SYSTEM_PROMPT, messages }),
+    });
+  } catch {
+    throw unavailable("The model service couldn't be reached.");
+  }
+  if (!r.ok) throw unavailable(`The model service returned an error (${r.status}).`);
+  let data;
+  try { data = await r.json(); } catch { throw unavailable("The model service sent an unreadable answer."); }
   const reply = (data.content || []).filter(b => b.type === "text").map(b => b.text).join("\n").trim();
   return { reply: reply || "(No answer.)" };
+}
+
+/** Constant-time comparison of a presented service token with the configured one. */
+export function tokenMatches(given, expected) {
+  if (!expected || typeof given !== "string") return false;
+  const a = crypto.createHash("sha256").update(given).digest();
+  const b = crypto.createHash("sha256").update(expected).digest();
+  return crypto.timingSafeEqual(a, b);
 }
 
 export function createScalvs({ publicUrl, issuer, clientSecret, dataDir, frameAncestors,
                                apiKey = process.env.ANTHROPIC_API_KEY, model = process.env.SCALVS_MODEL || "claude-sonnet-5-5",
                                serviceToken = process.env.SCALVS_SERVICE_TOKEN || "", fetchImpl = fetch }) {
   const hits = new Map();
+  let lastSweep = Date.now();
   const limited = key => {
     const now = Date.now();
+    if (now - lastSweep > RATE.windowMs) {             // forget clients idle for a whole window
+      lastSweep = now;
+      for (const [k, list] of hits) if (!list.some(t => now - t < RATE.windowMs)) hits.delete(k);
+    }
     const list = (hits.get(key) || []).filter(t => now - t < RATE.windowMs);
     list.push(now);
     hits.set(key, list);
@@ -71,7 +92,7 @@ export function createScalvs({ publicUrl, issuer, clientSecret, dataDir, frameAn
       { method: "POST", path: "/api/ask", handler: async (req, res, ctx) => {
         // JSON only: browsers can't send this cross-site without CORS, which we never grant.
         if (!String(req.headers["content-type"] || "").startsWith("application/json")) return json(res, 415, { error: "Send JSON." });
-        const fromService = serviceToken && req.headers["x-service-token"] === serviceToken;   // /CNDCTR/ asking on a user's behalf
+        const fromService = tokenMatches(req.headers["x-service-token"], serviceToken);   // /CNDCTR/ asking on a user's behalf
         const who = fromService ? "service" : (auth.user(ctx)?.sub || req.socket.remoteAddress);
         if (limited(who)) return json(res, 429, { error: "Too many questions. Wait a minute and try again." });
         const body = await readBody(req);

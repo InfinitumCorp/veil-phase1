@@ -9,7 +9,7 @@ import url from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "../../..");
-const { createScalvs, cleanMessages, askModel } = await import(url.pathToFileURL(path.join(root, "apps/scalvs/server.mjs")).href);
+const { createScalvs, cleanMessages, askModel, tokenMatches } = await import(url.pathToFileURL(path.join(root, "apps/scalvs/server.mjs")).href);
 const { createConductor } = await import(url.pathToFileURL(path.join(root, "apps/cndctr/server.mjs")).href);
 const { listen } = await import(url.pathToFileURL(path.join(root, "infinitum-common/http.mjs")).href);
 
@@ -129,4 +129,36 @@ test("running commands needs a Cumulus://ID sign-in", async () => {
     const state = await (await fetch(`http://127.0.0.1:${port}/api/state`)).json();
     assert.equal(state.user, null);
   } finally { c.server.close(); }
+});
+
+test("a slow SCALVS.ai answer does not make an overlapping tick run the task twice", async () => {
+  let calls = 0, release;
+  const gate = new Promise(r => { release = r; });
+  const fetchImpl = async () => { calls += 1; await gate; return { ok: true, json: async () => ({ reply: "done" }) }; };
+  const { c, acct, clock } = conductor({ scalvsUrl: "http://scalvs.internal", scalvsToken: "svc", fetchImpl });
+  await c.run(acct, "in 1 minute ask scalvs what changed?");
+  clock.t += 60_000;
+  const first = c.tick();
+  const second = c.tick();                                     // the interval fires again while the first waits
+  release();
+  await Promise.all([first, second]);
+  await c.tick();
+  assert.equal(calls, 1);
+  assert.equal(acct.tasks.length, 0);
+  assert.equal(acct.activity.filter(a => a.kind === "ask").length, 1);
+});
+
+test("the SCALVS.ai service token is compared in constant time and must be set", () => {
+  assert.ok(tokenMatches("svc-token", "svc-token"));
+  assert.ok(!tokenMatches("svc-tokem", "svc-token"));
+  assert.ok(!tokenMatches("", ""));                            // no token configured: nobody is the service
+  assert.ok(!tokenMatches(undefined, "svc-token"));
+});
+
+test("an unreachable or garbled model service is a 502, not a crash", async () => {
+  const down = askModel([{ role: "user", content: "hi" }], { apiKey: "k", model: "m", fetchImpl: async () => { throw new TypeError("fetch failed"); } });
+  await assert.rejects(down, e => e.status === 502 && /couldn't be reached/.test(e.message));
+  const garbled = askModel([{ role: "user", content: "hi" }], { apiKey: "k", model: "m",
+    fetchImpl: async () => new Response("<html>", { status: 200 }) });
+  await assert.rejects(garbled, e => e.status === 502 && /unreadable/.test(e.message));
 });

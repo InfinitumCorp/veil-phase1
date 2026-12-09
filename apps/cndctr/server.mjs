@@ -56,16 +56,24 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
   }
 
   /** Run every task that is due. Exposed for tests. */
-  async function tick() {
+  let ticking = null;
+  function tick() {
+    // One pass at a time: an "ask" can outlast the tick interval, and a second
+    // pass must not run the same due task again.
+    ticking ||= runDue().finally(() => { ticking = null; });
+    return ticking;
+  }
+  async function runDue() {
     const t = now();
     let changed = false;
     for (const acct of Object.values(store.get().accounts)) {
       for (const task of [...acct.tasks]) {
         if (task.next === null || task.next > t) continue;
-        await perform(acct, task);
+        // Advance the schedule before the (possibly slow) action runs.
         task.next = task.schedule.type === "once" ? null : nextRun(task.schedule, t, acct.tz);
         if (task.next === null) acct.tasks = acct.tasks.filter(x => x !== task);
         changed = true;
+        await perform(acct, task);
       }
     }
     if (changed) store.save();
