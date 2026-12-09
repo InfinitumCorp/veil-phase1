@@ -49,7 +49,14 @@ export async function readBody(req) {
   const raw = Buffer.concat(chunks).toString("utf8");
   const type = String(req.headers["content-type"] || "").split(";")[0].trim();
   if (type === "application/json") {
-    try { return JSON.parse(raw || "{}"); } catch { throw Object.assign(new Error("bad JSON"), { status: 400 }); }
+    let parsed;
+    try { parsed = JSON.parse(raw || "{}"); } catch { throw Object.assign(new Error("bad JSON"), { status: 400 }); }
+    // Every handler reads fields off the body: null, a number or an array
+    // would be a TypeError (500) instead of a client error.
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw Object.assign(new Error("JSON body must be an object"), { status: 400 });
+    }
+    return parsed;
   }
   if (type === "application/x-www-form-urlencoded") return Object.fromEntries(new URLSearchParams(raw));
   return {};

@@ -6,7 +6,7 @@ import path from "node:path";
 import url from "node:url";
 
 const root = path.join(path.dirname(url.fileURLToPath(import.meta.url)), "../../..");
-const { createApp, send, signer } = await import(url.pathToFileURL(path.join(root, "infinitum-common/http.mjs")).href);
+const { createApp, send, signer, readBody, json } = await import(url.pathToFileURL(path.join(root, "infinitum-common/http.mjs")).href);
 
 /** Send one raw request line (Node's client would refuse these) and return the response text. */
 function rawRequest(port, target) {
@@ -56,4 +56,26 @@ test("signed values with extra dot-separated parts are rejected", () => {
   assert.deepEqual(s.verify(token), { a: 1 });
   assert.equal(s.verify(`${token}.extra`), null);
   assert.equal(s.verify("nodot"), null);
+});
+
+test("a JSON body must be an object: null, numbers and arrays are a 400, not a handler crash", async () => {
+  const server = createApp({ name: "t", log: false, routes: [
+    { method: "POST", path: "/echo", handler: async (req, res) => {
+      const body = await readBody(req);
+      json(res, 200, { name: body.name ?? null });
+    } },
+  ] });
+  await new Promise(r => server.listen(0, "127.0.0.1", r));
+  const port = server.address().port;
+  try {
+    const post = body => fetch(`http://127.0.0.1:${port}/echo`, { method: "POST", headers: { "Content-Type": "application/json" }, body });
+    for (const body of ["null", "5", "\"x\"", "[1]", "true"]) {
+      assert.equal((await post(body)).status, 400, body);
+    }
+    assert.equal((await post("{oops")).status, 400);
+    const ok = await post('{"name":"a"}');
+    assert.equal(ok.status, 200);
+    assert.deepEqual(await ok.json(), { name: "a" });
+    assert.equal((await post("")).status, 200);       // empty body reads as {}
+  } finally { await new Promise(r => server.close(r)); }
 });
