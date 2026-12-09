@@ -16,11 +16,12 @@ TARGET="${1:?usage: build.sh <target> [channel]}"
 CHANNEL="${2:-release}"
 
 case "$CHANNEL" in release|alpha|nightly) ;; *) echo "bad channel: $CHANNEL" >&2; exit 2 ;; esac
+# The target names a directory under work/out and a make target: plain names only.
+[[ "$TARGET" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "bad target: $TARGET" >&2; exit 2; }
 [[ -f "$WORK_DIR/pin.lock" ]] || { echo "run bootstrap.sh first" >&2; exit 1; }
 
 TBB="$WORK_DIR/tor-browser-build"
 OUT="$WORK_DIR/out/$CHANNEL/$TARGET"
-mkdir -p "$OUT"
 
 echo "==> building $TARGET on channel $CHANNEL"
 # tor-browser-build exposes make targets per channel and platform; the exact
@@ -33,7 +34,18 @@ fi
 make -C "$TBB" "$MAKE_TARGET"
 
 echo "==> collecting artifacts"
+# Start from an empty directory: leftovers of an earlier run (old artifacts,
+# its pin.lock and sha256sums.txt) would otherwise be hashed as artifacts and
+# make two builders' sums differ (Gate 1).
+rm -rf -- "$OUT"
+mkdir -p "$OUT"
 find "$TBB/$CHANNEL" -type f -newer "$WORK_DIR/pin.lock" -exec cp -t "$OUT" {} +
-( cd "$OUT" && sha256sum -- * | grep -v ' sha256sums.txt$' > sha256sums.txt )
+shopt -s nullglob
+artifacts=("$OUT"/*)
+if (( ${#artifacts[@]} == 0 )); then
+  echo "no artifacts newer than pin.lock under $TBB/$CHANNEL" >&2
+  exit 1
+fi
+( cd "$OUT" && LC_ALL=C sha256sum -- * > sha256sums.txt.tmp && mv sha256sums.txt.tmp sha256sums.txt )
 cp "$WORK_DIR/pin.lock" "$OUT/pin.lock"
 echo "==> artifacts and hashes in $OUT"

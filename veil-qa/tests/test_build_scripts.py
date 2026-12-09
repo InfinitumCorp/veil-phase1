@@ -85,3 +85,55 @@ def test_shipped_keys_cover_pinned_signers(root, tmp_path):
                          capture_output=True, text=True, env=env).stdout
     shipped = {l.split(":")[9] for l in out.splitlines() if l.startswith("fpr:")}
     assert set(fprs) <= shipped
+
+
+def _fake_tbb(tmp_path):
+    """A work dir after bootstrap plus a stub `make` that 'builds' one artifact."""
+    import time
+    work = tmp_path / "work"
+    (work / "tor-browser-build" / "release").mkdir(parents=True)
+    (work / "pin.lock").write_text("tor_browser_commit=abc\n", encoding="utf-8")
+    old = time.time() - 60
+    os.utime(work / "pin.lock", (old, old))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "make").write_text(
+        '#!/usr/bin/env bash\n'
+        'if [[ "$3" == help ]]; then echo "release-linux-x86_64"; exit 0; fi\n'
+        'echo "built $3 $RANDOM" > "$2/release/veil-$3.tar.xz"\n', encoding="utf-8", newline="\n")
+    (bin_dir / "make").chmod(0o755)
+    env = {"WORK_DIR": str(work), "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    return work, env
+
+
+def _sums(out):
+    return [line.split(maxsplit=1)[1].lstrip("*") for line in (out / "sha256sums.txt").read_text(encoding="utf-8").splitlines()]
+
+
+def test_build_collects_only_this_runs_artifacts(root, tmp_path):
+    work, env = _fake_tbb(tmp_path)
+    out = work / "out" / "release" / "linux-x86_64"
+    out.mkdir(parents=True)
+    (out / "stale-from-last-week.tar.xz").write_text("old", encoding="utf-8")
+    for _ in range(2):          # a second run must not hash the first run's pin.lock or sums
+        r = run(root / "veil-build" / "build.sh", env, "linux-x86_64")
+        assert r.returncode == 0, r.stderr
+        assert _sums(out) == ["veil-release-linux-x86_64.tar.xz"]
+        assert (out / "pin.lock").is_file()
+
+
+def test_build_rejects_path_like_targets(root, tmp_path):
+    work, env = _fake_tbb(tmp_path)
+    for target in ("../../evil", "linux x86", "-rf"):
+        r = run(root / "veil-build" / "build.sh", env, target)
+        assert r.returncode == 2, target
+        assert "bad target" in r.stderr
+
+
+def test_build_without_artifacts_fails_clearly(root, tmp_path):
+    work, env = _fake_tbb(tmp_path)
+    (tmp_path / "bin" / "make").write_text(
+        '#!/usr/bin/env bash\n[[ "$3" == help ]] && echo "release-linux-x86_64"\nexit 0\n',
+        encoding="utf-8", newline="\n")
+    r = run(root / "veil-build" / "build.sh", env, "linux-x86_64")
+    assert r.returncode == 1 and "no artifacts" in r.stderr
