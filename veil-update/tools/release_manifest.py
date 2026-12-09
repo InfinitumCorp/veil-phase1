@@ -50,12 +50,23 @@ def parse_version(v: str) -> tuple:
     A pre-release sorts before the plain version it leads to:
     1.2.0-alpha.3 < 1.2.0-nightly.1 < 1.2.0
     """
-    m = VERSION_RE.match(v or "")
+    m = VERSION_RE.fullmatch(v) if isinstance(v, str) else None
     if not m:
         raise ManifestError(f"bad version '{v}' (want MAJOR.MINOR.PATCH[-alpha.N|-nightly.N])")
     major, minor, patch, pre, num = m.groups()
     pre_rank = {"alpha": 0, "nightly": 1, None: 2}[pre]
     return int(major), int(minor), int(patch), pre_rank, int(num or 0)
+
+
+def check_channel_version(channel: str, parsed: tuple) -> None:
+    """release versions are plain; alpha/nightly versions carry their own
+    channel's suffix (an alpha manifest can't claim a release or nightly version)."""
+    pre = {0: "alpha", 1: "nightly", 2: None}[parsed[3]]
+    if channel == "release":
+        if pre is not None:
+            raise ManifestError("release channel versions cannot carry a pre-release suffix")
+    elif pre != channel:
+        raise ManifestError(f"{channel} versions need a -{channel}.N suffix")
 
 
 def canonical(obj) -> bytes:
@@ -97,11 +108,7 @@ def check_provenance(channel: str, pin: dict) -> None:
 def create(channel: str, version: str, target: str, artifacts: Path, pin: Path) -> dict:
     if channel not in CHANNELS:
         raise ManifestError(f"unknown channel '{channel}'")
-    parsed = parse_version(version)
-    if channel == "release" and parsed[3] != 2:
-        raise ManifestError("release channel versions cannot carry a pre-release suffix")
-    if channel != "release" and parsed[3] == 2:
-        raise ManifestError(f"{channel} versions need a -{channel}.N suffix")
+    check_channel_version(channel, parse_version(version))
     upstream = read_pin(pin)
     check_provenance(channel, upstream)
     files = sorted(p for p in artifacts.iterdir()
@@ -120,6 +127,8 @@ def create(channel: str, version: str, target: str, artifacts: Path, pin: Path) 
 
 
 def sign(manifest: dict, key: Ed25519PrivateKey) -> dict:
+    if not isinstance(manifest, dict):
+        raise ManifestError("manifest is not a JSON object")
     body = {k: v for k, v in manifest.items() if k != "signature"}
     sig = key.sign(canonical(body))
     return {**body, "signature": base64.b64encode(sig).decode()}
@@ -163,19 +172,25 @@ def verify(manifest: dict, channels_path: Path, artifacts: Path | None = None,
     if expected_target is not None and manifest.get("target") != expected_target:
         raise ManifestError(f"manifest is for {manifest.get('target')}, not {expected_target}")
 
-    new_version = parse_version(manifest.get("version", ""))
-    if channel == "release" and new_version[3] != 2:
-        raise ManifestError("release channel versions cannot carry a pre-release suffix")
+    new_version = parse_version(manifest.get("version"))
+    check_channel_version(channel, new_version)
 
     entries = manifest.get("artifacts")
     if not isinstance(entries, list) or not entries:
         raise ManifestError("manifest lists no artifacts")
+    seen = set()
     for art in entries:
         name = art.get("name") if isinstance(art, dict) else None
+        # ':' would name a drive ("C:x") or an NTFS stream ("x:y") on Windows
         if (not isinstance(name, str) or not name or name in (".", "..")
-                or "/" in name or "\\" in name or "\0" in name):
+                or any(c in name for c in "/\\:\0")):
             raise ManifestError(f"bad artifact name {name!r}")
-        if not isinstance(art.get("size"), int) or not re.fullmatch(r"[0-9a-f]{64}", str(art.get("sha256"))):
+        if name in seen:
+            raise ManifestError(f"artifact {name} listed twice")
+        seen.add(name)
+        size, digest = art.get("size"), art.get("sha256")
+        if (type(size) is not int or size < 0
+                or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
             raise ManifestError(f"bad size or hash for {name}")
     if installed is not None and new_version <= parse_version(installed):
         raise ManifestError(

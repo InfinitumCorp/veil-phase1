@@ -202,3 +202,71 @@ def test_pending_patches_may_go_to_nightly(env):
     (tmp / "pin.lock").write_text(BASE_PIN + "veil_patches=pending-review\nupstream_verified=yes\n", encoding="utf-8")
     m = rm.create("nightly", "1.2.0-nightly.1", "linux-x86_64", art, tmp / "pin.lock")
     assert set(m["upstream"]) == set(rm.PIN_KEYS)
+
+
+def test_pre_release_suffix_must_name_the_channel(env):
+    tmp, keys, art = env
+    with pytest.raises(rm.ManifestError, match="-alpha.N suffix"):
+        rm.create("alpha", "1.2.0-nightly.1", "linux-x86_64", art, tmp / "pin.lock")
+    # verify enforces the same rule: a manifest signed with the alpha key may
+    # not carry a plain release version (an alpha build must never look like
+    # a release, e.g. to a client that later moves to the release channel).
+    m = rm.create("alpha", "1.2.0-alpha.1", "linux-x86_64", art, tmp / "pin.lock")
+    for version in ("1.3.0", "1.3.0-nightly.1"):
+        m["version"] = version
+        with pytest.raises(rm.ManifestError, match="-alpha.N suffix"):
+            rm.verify(rm.sign(m, keys["alpha"]), tmp / "channels.json", art)
+
+
+@pytest.mark.parametrize("version", ["1.2.0\n", " 1.2.0", "01.2.0x", 120, None])
+def test_bad_version_values_are_manifest_errors(version):
+    with pytest.raises(rm.ManifestError, match="bad version"):
+        rm.parse_version(version)
+
+
+def test_non_string_version_in_a_signed_manifest_is_refused_cleanly(env, capsys):
+    tmp, keys, art = env
+    m = rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
+    m["version"] = 2
+    path = tmp / "m.json"
+    path.write_text(json.dumps(rm.sign(m, keys["release"])), encoding="utf-8")
+    assert rm.main(["verify", str(path), "--channels", str(tmp / "channels.json")]) == 1
+    assert "bad version" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["veil.tar.xz:evil", "C:veil.tar.xz"])
+def test_artifact_names_cannot_name_windows_streams_or_drives(env, name):
+    tmp, keys, art = env
+    m = rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
+    m["artifacts"][0]["name"] = name
+    with pytest.raises(rm.ManifestError, match="bad artifact name"):
+        rm.verify(rm.sign(m, keys["release"]), tmp / "channels.json", art)
+
+
+def test_duplicate_artifact_names_are_refused(env):
+    tmp, keys, art = env
+    m = rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
+    m["artifacts"].append(dict(m["artifacts"][0], sha256="0" * 64))
+    with pytest.raises(rm.ManifestError, match="listed twice"):
+        rm.verify(rm.sign(m, keys["release"]), tmp / "channels.json")
+
+
+def test_sizes_must_be_plain_non_negative_integers(env):
+    tmp, keys, art = env
+    for size in (True, -1):
+        m = rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
+        m["artifacts"][0]["size"] = size
+        with pytest.raises(rm.ManifestError, match="bad size or hash"):
+            rm.verify(rm.sign(m, keys["release"]), tmp / "channels.json")
+
+
+def test_cli_sign_and_verify_refuse_non_object_json(env, capsys):
+    tmp, _, _ = env
+    path = tmp / "m.json"
+    path.write_text("[1, 2]", encoding="utf-8")
+    key = tmp / "k.pem"
+    key.write_bytes(Ed25519PrivateKey.generate().private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    assert rm.main(["sign", str(path), str(key)]) == 1
+    assert rm.main(["verify", str(path), "--channels", str(tmp / "channels.json")]) == 1
+    assert "release_manifest:" in capsys.readouterr().err
