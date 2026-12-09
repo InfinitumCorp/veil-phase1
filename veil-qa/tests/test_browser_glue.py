@@ -46,7 +46,11 @@ def test_app_panel_uses_only_the_id_from_the_page(root):
 def test_address_bar_commands_shut_out_other_providers(root):
     p = glue(root, "VeilUrlbarProvider.sys.mjs")
     assert "PROVIDER_TYPE.HEURISTIC" in p
-    assert re.search(r"getPriority\(queryContext\) \{\s*return this\.#suggestion\(queryContext\) \? PRIORITY : 0;", p)
+    # Claimed on the command word alone: an app missing from this build's
+    # registry must not let "@scalvs <question>" reach search suggestions.
+    assert re.search(r"getPriority\(queryContext\) \{\s*return this\.#command\(queryContext\) \? PRIORITY : 0;", p)
+    assert re.search(r"async isActive\(queryContext\) \{\s*return !!this\.#command\(queryContext\);", p)
+    assert re.search(r"#command\(queryContext\) \{[^}]*sapName[^}]*\}\s*return VeilAppCommands\.parse\(", p)
     # ESR 153 provider API: async isActive, object-form UrlbarResult, only the urlbar SAP.
     assert "async isActive(queryContext)" in p
     assert "new lazy.UrlbarResult({" in p and "heuristic: true" in p

@@ -17,12 +17,12 @@ VEIL-Reason: Run VEIL's apps from the address bar without leaking the request
 ---
  .../urlbar/UrlbarProvidersManager.sys.mjs     |   6 +
  .../components/veil/VeilAppCommands.sys.mjs   |  74 ++++++++++++
- .../veil/VeilUrlbarProvider.sys.mjs           | 111 ++++++++++++++++++
+ .../veil/VeilUrlbarProvider.sys.mjs           | 120 ++++++++++++++++++
  .../components/veil/content/icons/cndctr.svg  |   1 +
  .../components/veil/content/icons/scalvs.svg  |   1 +
  browser/components/veil/jar.mn                |   2 +
  browser/components/veil/moz.build             |   2 +
- 7 files changed, 197 insertions(+)
+ 7 files changed, 206 insertions(+)
  create mode 100644 browser/components/veil/VeilAppCommands.sys.mjs
  create mode 100644 browser/components/veil/VeilUrlbarProvider.sys.mjs
  create mode 100644 browser/components/veil/content/icons/cndctr.svg
@@ -127,10 +127,10 @@ index 0000000000000000000000000000000000000000..d0d127e2b66f927436bf9e518e74cd23
 +}
 diff --git a/browser/components/veil/VeilUrlbarProvider.sys.mjs b/browser/components/veil/VeilUrlbarProvider.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..bc45ed627901f4ff64b7540fde2108ec46b12c00
+index 0000000000000000000000000000000000000000..cf3c23a9c6067037ef01ab0ea47f56bb2febd8b2
 --- /dev/null
 +++ b/browser/components/veil/VeilUrlbarProvider.sys.mjs
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,120 @@
 +/* VEIL address-bar commands for Firefox's urlbar (patch 0006).
 + *
 + * Typing "@scalvs ..." or "@cndctr ..." (also "@scalus", "@conductor") shows
@@ -183,19 +183,28 @@ index 0000000000000000000000000000000000000000..bc45ed627901f4ff64b7540fde2108ec
 +    return UrlbarUtils.PROVIDER_TYPE.HEURISTIC;
 +  }
 +
-+  #suggestion(queryContext) {
++  /** The typed command, or null. Claimed even if this build lacks the app,
++   * so "@scalvs <private question>" never falls through to suggestions. */
++  #command(queryContext) {
 +    if (queryContext.sapName && queryContext.sapName != "urlbar") {
++      return null;
++    }
++    return VeilAppCommands.parse(queryContext.searchString);
++  }
++
++  #suggestion(queryContext) {
++    if (!this.#command(queryContext)) {
 +      return null;
 +    }
 +    return VeilAppCommands.suggestion(queryContext.searchString, lazy.VeilBrowser.registry);
 +  }
 +
 +  async isActive(queryContext) {
-+    return !!this.#suggestion(queryContext);
++    return !!this.#command(queryContext);
 +  }
 +
 +  getPriority(queryContext) {
-+    return this.#suggestion(queryContext) ? PRIORITY : 0;
++    return this.#command(queryContext) ? PRIORITY : 0;
 +  }
 +
 +  async startQuery(queryContext, addCallback) {

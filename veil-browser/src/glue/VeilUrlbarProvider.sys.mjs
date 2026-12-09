@@ -50,19 +50,28 @@ export class VeilUrlbarProvider extends UrlbarProvider {
     return UrlbarUtils.PROVIDER_TYPE.HEURISTIC;
   }
 
-  #suggestion(queryContext) {
+  /** The typed command, or null. Claimed even if this build lacks the app,
+   * so "@scalvs <private question>" never falls through to suggestions. */
+  #command(queryContext) {
     if (queryContext.sapName && queryContext.sapName != "urlbar") {
+      return null;
+    }
+    return VeilAppCommands.parse(queryContext.searchString);
+  }
+
+  #suggestion(queryContext) {
+    if (!this.#command(queryContext)) {
       return null;
     }
     return VeilAppCommands.suggestion(queryContext.searchString, lazy.VeilBrowser.registry);
   }
 
   async isActive(queryContext) {
-    return !!this.#suggestion(queryContext);
+    return !!this.#command(queryContext);
   }
 
   getPriority(queryContext) {
-    return this.#suggestion(queryContext) ? PRIORITY : 0;
+    return this.#command(queryContext) ? PRIORITY : 0;
   }
 
   async startQuery(queryContext, addCallback) {
