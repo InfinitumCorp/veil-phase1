@@ -144,35 +144,68 @@ enum HostPolicy {
             return true
         }
         // IPv6 literals only: a host name such as fdroid.org or fcbarcelona.com
-        // starts with "fd"/"fc" too and is an ordinary public site.
+        // starts with "fd"/"fc" too and is an ordinary public site. Every
+        // spelling of an address counts ([0::1] and [::0:1] are ::1), and a
+        // literal that can't be parsed is refused.
         if trimmed.contains(":") {
-            if trimmed == "::" || trimmed == "::1" || trimmed == "0:0:0:0:0:0:0:1" || trimmed == "0:0:0:0:0:0:0:0" {
-                return true
-            }
-            let first = trimmed.split(separator: ":", omittingEmptySubsequences: false).first.map(String.init) ?? ""
-            if first.count == 4 {
-                if first.hasPrefix("fc") || first.hasPrefix("fd") { return true }   // fc00::/7 unique local
-                if ["fe8", "fe9", "fea", "feb"].contains(where: { first.hasPrefix($0) }) { return true }   // fe80::/10 link-local
-            }
-            if let mapped = ipv4Mapped(trimmed) { return isNonGlobalIPv4(mapped) }
-            return false
+            guard let groups = parseIPv6(trimmed) else { return true }
+            return isNonGlobalIPv6(groups)
         }
         if let ipv4 = parseIPv4(trimmed) { return isNonGlobalIPv4(ipv4) }
         return false
     }
 
-    /// The IPv4 address inside ::ffff:a.b.c.d or its hex form ::ffff:7f00:1.
-    private static func ipv4Mapped(_ host: String) -> [Int]? {
-        let prefix = "::ffff:"
-        guard host.hasPrefix(prefix) else { return nil }
-        let rest = String(host.dropFirst(prefix.count))
-        if let dotted = parseIPv4(rest) { return dotted }
-        let groups = rest.split(separator: ":", omittingEmptySubsequences: false)
-        guard groups.count == 2, groups.allSatisfy({ (1...4).contains($0.count) && $0.allSatisfy(\.isHexDigit) }),
-              let high = Int(groups[0], radix: 16), let low = Int(groups[1], radix: 16) else {
-            return nil
+    /// The eight 16-bit groups of an IPv6 literal, with "::" expanded and a
+    /// dotted IPv4 tail (::ffff:1.2.3.4) folded in; a zone (%en0) is ignored.
+    /// `nil` if it is not a valid IPv6 address.
+    static func parseIPv6(_ host: String) -> [Int]? {
+        var text = host.split(separator: "%", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? host
+        var tail: [Int] = []
+        if let lastColon = text.lastIndex(of: ":"), text[text.index(after: lastColon)...].contains(".") {
+            guard let octets = parseIPv4(String(text[text.index(after: lastColon)...])), octets.count == 4 else { return nil }
+            tail = [octets[0] << 8 | octets[1], octets[2] << 8 | octets[3]]
+            text = String(text[...lastColon])
+            if !text.hasSuffix("::") { text.removeLast() }
         }
-        return [high >> 8, high & 0xff, low >> 8, low & 0xff]
+        func groups(_ part: String) -> [Int]? {
+            if part.isEmpty { return [] }
+            var values: [Int] = []
+            for group in part.split(separator: ":", omittingEmptySubsequences: false) {
+                guard (1...4).contains(group.count),
+                      group.allSatisfy({ ("0"..."9").contains($0) || ("a"..."f").contains($0) || ("A"..."F").contains($0) }),
+                      let value = Int(group, radix: 16) else { return nil }
+                values.append(value)
+            }
+            return values
+        }
+        let halves = text.components(separatedBy: "::")
+        guard halves.count <= 2, let head = groups(halves[0]) else { return nil }
+        if halves.count == 2 {
+            guard let rest = groups(halves[1]) else { return nil }
+            let used = head.count + rest.count + tail.count
+            guard used <= 7 else { return nil }
+            return head + Array(repeating: 0, count: 8 - used) + rest + tail
+        }
+        guard head.count + tail.count == 8 else { return nil }
+        return head + tail
+    }
+
+    private static func isNonGlobalIPv6(_ groups: [Int]) -> Bool {
+        guard groups.count == 8 else { return true }
+        let first = groups[0]
+        if first & 0xfe00 == 0xfc00 { return true }                       // fc00::/7 unique local
+        if first & 0xffc0 == 0xfe80 || first & 0xffc0 == 0xfec0 { return true }  // link-local, old site-local
+        if first & 0xff00 == 0xff00 { return true }                       // multicast
+        let embedded = [groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8, groups[7] & 0xff]
+        // ::a.b.c.d (also :: and ::1), ::ffff:a.b.c.d and NAT64 64:ff9b::a.b.c.d
+        // reach the IPv4 address inside them.
+        if groups[0..<5].allSatisfy({ $0 == 0 }) && (groups[5] == 0 || groups[5] == 0xffff) {
+            return isNonGlobalIPv4(embedded)
+        }
+        if groups[0] == 0x64 && groups[1] == 0xff9b && groups[2..<6].allSatisfy({ $0 == 0 }) {
+            return isNonGlobalIPv4(embedded)
+        }
+        return false
     }
 
     /// Four plain decimal octets, or `[]` for any other host that WebKit's URL
