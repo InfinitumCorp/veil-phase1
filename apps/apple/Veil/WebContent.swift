@@ -111,16 +111,29 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDown
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        if navigationAction.shouldPerformDownload {
-            decisionHandler(.download)
-            return
-        }
         guard let url = navigationAction.request.url else {
             decisionHandler(.cancel)
             return
         }
         // targetFrame is nil for a new window, which opens as a tab (main frame).
-        switch model.decideNavigation(url, isMainFrame: navigationAction.targetFrame?.isMainFrame ?? true) {
+        let decision = model.decideNavigation(url, isMainFrame: navigationAction.targetFrame?.isMainFrame ?? true)
+        if navigationAction.shouldPerformDownload {
+            // A download (<a download>) passes the same checks as a page:
+            // https only, no local network, and only while Tor is ready.
+            switch decision {
+            case .allow:
+                decisionHandler(.download)
+            case .cancel:
+                decisionHandler(.cancel)
+            case .redirect(let replacement):
+                decisionHandler(.cancel)
+                webView.startDownload(using: URLRequest(url: replacement)) { [weak self] download in
+                    download.delegate = self
+                }
+            }
+            return
+        }
+        switch decision {
         case .allow:
             decisionHandler(.allow)
         case .cancel:
