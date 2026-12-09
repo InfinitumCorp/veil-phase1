@@ -73,8 +73,7 @@ final class EmbeddedTorClient: ObservableObject {
 
     func stop() async {
         #if os(macOS)
-        process?.terminate()
-        process = nil
+        await terminateProcess()
         #endif
         await daemon.stop()
         receive(TorDaemonUpdate(progress: readiness.progress, summary: VeilCopy.statusError, circuitEstablished: false, threadAlive: false))
@@ -196,10 +195,33 @@ final class EmbeddedTorClient: ObservableObject {
         }
     }
 
+    #if os(macOS)
+    /// Stops the Tor process this client launched and gives it a moment to
+    /// release its SOCKS port, so a restart does not find the port taken.
+    private func terminateProcess() async {
+        guard let old = process else { return }
+        old.terminate()
+        process = nil
+        for _ in 0..<40 where old.isRunning {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+    }
+    #endif
+
     private func launch(_ executable: URL) async {
         #if os(macOS)
+        await terminateProcess()
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("veil-tor-\(UUID().uuidString)", isDirectory: true)
+        // Something already answering on the SOCKS port is not the Tor we
+        // are about to start; adopting it would send pages through an
+        // unknown local proxy. Our tor would also fail to bind and exit.
+        if await Self.portIsOpen(configuration.socksEndpoint) {
+            state = .error
+            socksEndpoint = nil
+            diagnostics = "The bundled Tor client did not start. Browsing stays paused."
+            return
+        }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let plan = TorLaunchPlan.make(configuration: configuration, directory: directory)
