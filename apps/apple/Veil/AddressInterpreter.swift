@@ -136,7 +136,9 @@ enum NavigationPolicy {
 
 enum HostPolicy {
     static func isNonGlobal(_ host: String) -> Bool {
-        let trimmed = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+        var trimmed = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+        // "localhost." and "127.0.0.1." are the same hosts to WebKit.
+        if trimmed.hasSuffix("."), !trimmed.contains(":") { trimmed.removeLast() }
         if trimmed.isEmpty { return true }
         if trimmed == "localhost" || trimmed.hasSuffix(".localhost") || trimmed.hasSuffix(".local") || trimmed.hasSuffix(".localdomain") {
             return true
@@ -173,21 +175,34 @@ enum HostPolicy {
         return [high >> 8, high & 0xff, low >> 8, low & 0xff]
     }
 
-    /// Four decimal octets, or `[]` when a leading zero makes the address
-    /// ambiguous (those are refused). `nil` means this is not an IPv4 address.
+    /// Four plain decimal octets, or `[]` for any other host that WebKit's URL
+    /// parser would still read as IPv4 (2130706433, 127.1, 0x7f.0.0.1,
+    /// 0177.0.0.1 are all 127.0.0.1): those are refused. `nil` means this is
+    /// not an IPv4 address.
     static func parseIPv4(_ host: String) -> [Int]? {
-        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 4 else { return nil }
+        var name = Substring(host)
+        if name.hasSuffix(".") { name = name.dropLast() }
+        let parts = name.split(separator: ".", omittingEmptySubsequences: false)
+        guard let last = parts.last, endsInNumber(last) else { return nil }
+        guard parts.count == 4 else { return [] }
         var octets: [Int] = []
-        var ambiguous = false
         for part in parts {
-            guard !part.isEmpty, part.allSatisfy(\.isNumber), let value = Int(part), (0...255).contains(value) else {
-                return nil
+            guard !part.isEmpty, part.count <= 3, part.allSatisfy({ ("0"..."9").contains($0) }),
+                  let value = Int(part), (0...255).contains(value) else {
+                return []
             }
-            if part.count > 1, part.hasPrefix("0") { ambiguous = true }
+            if part.count > 1, part.hasPrefix("0") { return [] }
             octets.append(value)
         }
-        return ambiguous ? [] : octets
+        return octets
+    }
+
+    /// The URL standard's "ends in a number": the last label is all ASCII
+    /// digits, or 0x followed by hex digits. Such a host is parsed as IPv4.
+    private static func endsInNumber(_ label: Substring) -> Bool {
+        if !label.isEmpty, label.allSatisfy({ ("0"..."9").contains($0) }) { return true }
+        let lower = label.lowercased()
+        return lower.hasPrefix("0x") && lower.dropFirst(2).allSatisfy(\.isHexDigit)
     }
 
     private static func isNonGlobalIPv4(_ octets: [Int]) -> Bool {

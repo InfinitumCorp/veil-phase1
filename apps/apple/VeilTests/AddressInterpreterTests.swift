@@ -106,6 +106,24 @@ final class AddressInterpreterTests: XCTestCase {
         XCTAssertFalse(HostPolicy.isNonGlobal("::ffff:808:808"))
     }
 
+    /// WebKit's URL parser reads all of these as 127.0.0.1 (or another IPv4
+    /// address), so they must not pass as public host names.
+    func testOtherIPv4SpellingsAndTrailingDotsAreNotPublic() throws {
+        for host in ["2130706433", "127.1", "0x7f.0.0.1", "0x7f000001", "0177.0.0.1", "127.0.0.1.",
+                     "localhost.", "printer.local.", "0", "0x", "foo.123", "08.8.8.8", "256.1.1.1"] {
+            XCTAssertTrue(HostPolicy.isNonGlobal(host), host)
+        }
+        for host in ["8.8.8.8", "8.8.8.8.", "example.com", "example.com.", "1password.com", "123.com", "0x.example"] {
+            XCTAssertFalse(HostPolicy.isNonGlobal(host), host)
+        }
+        let (registry, _) = try fixtureRegistry()
+        for input in ["https://2130706433/", "http://127.1/", "https://0x7f.0.0.1/", "https://localhost./"] {
+            guard case .blocked = AddressInterpreter.decide(input, registry: registry, settings: .veilDefault) else {
+                return XCTFail(input)
+            }
+        }
+    }
+
     func testRegistrySortAndHttpsOnly() throws {
         let names = ["+SPCTR™", "ÆTHER™", "/CNDCTR/™", "E(O)N™"]
         XCTAssertEqual(names.sorted { AppRegistry.sortKey($0) < AppRegistry.sortKey($1) }, ["ÆTHER™", "/CNDCTR/™", "E(O)N™", "+SPCTR™"])
