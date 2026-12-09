@@ -76,3 +76,26 @@ test("keys that cannot be fetched again give the sign-in-failed page", async () 
   assert.match(res.body, /keys unavailable \(503\)/);
   noSession(res);
 });
+
+test("a sign-in transaction cookie is never accepted as a session", () => {
+  const auth = cidClient({ issuer, clientId: "app", clientSecret: "s", redirectUri: "https://app.example.test/cb",
+                           secret: "test-secret", fetchImpl: async () => { throw new Error("no network"); } });
+  const start = fakeRes();
+  auth.login({}, start, { query: new URLSearchParams() });
+  const tx = parseCookies(setCookies(start).map(c => c.split(";")[0]).join("; ")).cid_tx;
+  assert.ok(tx);
+  // Same signing key: an attacker can copy their own cid_tx value into app_session.
+  assert.equal(auth.user({ cookies: { app_session: tx } }), null);
+});
+
+test("a session cookie is never accepted as a sign-in transaction", async () => {
+  const { signer } = await import(url.pathToFileURL(path.join(root, "infinitum-common/http.mjs")).href);
+  const auth = cidClient({ issuer, clientId: "app", clientSecret: "s", redirectUri: "https://app.example.test/cb",
+                           secret: "test-secret", fetchImpl: async () => { throw new Error("must not be called"); } });
+  // An old-format session object carrying a state field must not start a token exchange.
+  const forged = signer("test-secret").sign({ sub: "u", state: "s1", nonce: "n", verifier: "v", exp: Date.now() + 60000 });
+  const res = fakeRes();
+  await auth.callback({}, res, { query: new URLSearchParams({ code: "c", state: "s1" }), cookies: { cid_tx: forged } });
+  assert.equal(res.status, 400);
+  assert.match(res.body, /expired or was not started here/);
+});
