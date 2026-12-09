@@ -48,12 +48,14 @@ class Tree:
         return self.path / rel
 
     def read(self, rel: str) -> str:
-        return self.p(rel).read_text(encoding="utf-8")
+        # Bytes, not read_text(): universal newlines would turn an upstream
+        # CRLF file into LF and the patch would rewrite every line.
+        return self.p(rel).read_bytes().decode("utf-8")
 
     def write(self, rel: str, text: str | bytes) -> None:
         f = self.p(rel)
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_bytes(text.encode() if isinstance(text, str) else text)
+        f.write_bytes(text.encode("utf-8") if isinstance(text, str) else text)
 
     def replace(self, rel: str, old: str, new: str) -> None:
         text = self.read(rel)
@@ -68,13 +70,22 @@ class Tree:
     def insert_before(self, rel: str, anchor: str, addition: str) -> None:
         self.replace(rel, anchor, addition + anchor)
 
-    def git(self, *args: str, **kw) -> str:
+    def git(self, *args: str, input: str | None = None) -> str:
+        text_in = input
         env = {**os.environ, "GIT_AUTHOR_NAME": AUTHOR[0], "GIT_AUTHOR_EMAIL": AUTHOR[1],
                "GIT_COMMITTER_NAME": AUTHOR[0], "GIT_COMMITTER_EMAIL": AUTHOR[1],
                # Fixed dates keep regenerated patches byte-identical.
                "GIT_AUTHOR_DATE": "2026-11-06T00:00:00Z", "GIT_COMMITTER_DATE": "2026-11-06T00:00:00Z"}
-        return subprocess.run(["git", "-C", str(self.path), "-c", "commit.gpgSign=false", *args],
-                              capture_output=True, text=True, check=True, env=env, **kw).stdout
+        # No EOL conversion whatever the user's config (Git for Windows sets
+        # core.autocrlf=true): commits hold exactly the bytes written here.
+        return subprocess.run(["git", "-C", str(self.path), "-c", "commit.gpgSign=false",
+                               "-c", "core.autocrlf=false", "-c", "core.safecrlf=false",
+                               "-c", "i18n.commitEncoding=UTF-8", "-c", "i18n.logOutputEncoding=UTF-8", *args],
+                              # UTF-8 bytes both ways, never the locale code page (cp1251 here
+                              # can't encode "Æ", the stdin writer died and git waited forever)
+                              # and no "\n" -> "\r\n" translation of the message on Windows.
+                              input=None if text_in is None else text_in.encode("utf-8"),
+                              capture_output=True, check=True, env=env, timeout=600).stdout.decode("utf-8")
 
     def commit(self, tag: str, subject: str, body: str, reason: str) -> None:
         self.git("add", "-A")
@@ -420,7 +431,7 @@ def cut(tree: Path, out: Path) -> list[Path]:
     for old in out.glob("*.patch"):
         old.unlink()
     names = t.git("format-patch", "--binary", "--no-signature", "--zero-commit", "--full-index",
-                  "-o", str(out), f"{base}..HEAD").split()
+                  "-o", str(out), f"{base}..HEAD").splitlines()
     # Number files as the plan does (0001, 0002, 0003, 0004, 0006).
     paths = []
     for (number, _), name in zip(SERIES, names):

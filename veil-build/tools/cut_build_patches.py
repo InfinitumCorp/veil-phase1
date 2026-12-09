@@ -94,7 +94,7 @@ def cut(tree: Path, out: Path) -> list[Path]:
     for old in out.glob("*.patch"):
         old.unlink()
     names = t.git("format-patch", "--no-signature", "--zero-commit", "--full-index",
-                  "-o", str(out), f"{base}..HEAD").split()
+                  "-o", str(out), f"{base}..HEAD").splitlines()
     paths = [Path(n) for n in names]
     (out / "series").write_text(
         "# VEIL tor-browser-build patch series awaiting review, cut by\n"
