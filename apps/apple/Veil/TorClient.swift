@@ -210,7 +210,17 @@ final class EmbeddedTorClient: ObservableObject {
             process.currentDirectoryURL = directory
             try process.run()
             self.process = process
-            let open = await Self.portIsOpen(configuration.socksEndpoint)
+            // Tor needs a moment to bind its SOCKS port: probe until it
+            // answers, the process exits, or the time runs out.
+            var open = false
+            let deadline = Date().addingTimeInterval(20)
+            while process.isRunning, Date() < deadline {
+                if await Self.portIsOpen(configuration.socksEndpoint) {
+                    open = true
+                    break
+                }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
             guard open, process.isRunning else {
                 process.terminate()
                 self.process = nil
@@ -247,6 +257,11 @@ final class EmbeddedTorClient: ObservableObject {
                     connection.cancel()
                 case .failed, .cancelled:
                     gate.resume(false)
+                case .waiting:
+                    // Refused (nothing listening yet): NWConnection waits
+                    // for a network change instead of failing.
+                    gate.resume(false)
+                    connection.cancel()
                 default:
                     break
                 }
