@@ -1,3 +1,5 @@
 # git apply's binary-patch reader counts raw bytes: a CRLF checkout breaks every patch that carries a PNG/ICO binary block.
 *.patch text eol=lf
 *.patchseries text eol=lf
+# bash refuses CRLF scripts ("command not found" on the carriage return) on Windows checkouts with core.autocrlf=true.
+*.sh text eol=lf
