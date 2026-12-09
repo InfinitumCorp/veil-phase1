@@ -254,6 +254,49 @@ final class TorConfigurationTests: XCTestCase {
         let wrong = claims.merging(["iss": "https://evil.example"]) { $1 }
         XCTAssertThrowsError(try IDTokenClaims.check(wrong, issuer: config.issuerString, clientID: config.clientID, nonce: nonce, nowS: now.timeIntervalSince1970))
     }
+
+    @MainActor
+    func testCumulusRedirectEdgeCases() async throws {
+        let cid: [String: Any] = [
+            "issuer": "https://id.cumulus.example",
+            "authorize_url": "https://id.cumulus.example/authorize",
+            "token_url": "https://id.cumulus.example/token",
+            "client_id": "veil-browser",
+            "redirect_uri": "https://id.cumulus.example/veil/callback",
+        ]
+        let gate = TrafficGate.allowed(TorEndpoint(host: "127.0.0.1", port: 9150))
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let poster = FakePoster()
+        let session = CumulusSession(registryJSON: ["signin": ["cid": cid]], fetcher: poster, now: { now }, random: { "fixed-random-value" })
+
+        // Another port is not the redirect address.
+        XCTAssertFalse(session.isRedirect(URL(string: "https://id.cumulus.example:8443/veil/callback")!))
+        XCTAssertTrue(session.isRedirect(URL(string: "https://id.cumulus.example/veil/callback?x=1")!))
+
+        // A repeated parameter is an error, not a crash.
+        _ = try session.authorizeURL()
+        let doubled = URL(string: "https://id.cumulus.example/veil/callback?code=a&state=fixed-random-value&state=other")!
+        do {
+            _ = try await session.handleRedirect(doubled, gate: gate)
+            XCTFail("repeated state was accepted")
+        } catch {}
+
+        // New Identity while the token request is in flight wins.
+        let claims: [String: Any] = [
+            "iss": "https://id.cumulus.example", "aud": "veil-browser", "sub": "user-1",
+            "exp": Int(now.timeIntervalSince1970) + 3600, "iat": Int(now.timeIntervalSince1970), "nonce": "fixed-random-value",
+        ]
+        poster.result = HTTPResult(status: 200, body: try JSONSerialization.data(withJSONObject: ["id_token": jwt(claims)]))
+        poster.onPost = { session.forget() }
+        _ = try session.authorizeURL()
+        let redirect = URL(string: "https://id.cumulus.example/veil/callback?code=a&state=fixed-random-value")!
+        do {
+            _ = try await session.handleRedirect(redirect, gate: gate)
+            XCTFail("sign-in finished after New Identity")
+        } catch {}
+        XCTAssertNil(session.account)
+        XCTAssertFalse(session.signedIn())
+    }
 }
 
 private func jwt(_ claims: [String: Any]) throws -> String {
@@ -265,8 +308,10 @@ private func jwt(_ claims: [String: Any]) throws -> String {
 private final class FakePoster: FormPosting {
     var result = HTTPResult(status: 200, body: Data())
     var lastURL: URL?
+    var onPost: (@MainActor () -> Void)?
     func post(url: URL, body: String) async throws -> HTTPResult {
         lastURL = url
+        if let onPost { await onPost() }
         return result
     }
 }
