@@ -2,6 +2,7 @@
 import os
 import shutil
 import subprocess
+import tempfile
 
 import pytest
 
@@ -15,14 +16,20 @@ def sh(*cmd, cwd=None, env=None):
 
 
 @pytest.fixture
-def signer(tmp_path):
-    home = tmp_path / "gnupg"
-    home.mkdir(mode=0o700)
-    env = {**os.environ, "GNUPGHOME": str(home)}
-    sh("gpg", "--batch", "--passphrase", "", "--quick-gen-key", "Upstream Test <up@example.test>", "ed25519", "sign", "never", env=env)
-    fpr = [l.split(":")[9] for l in sh("gpg", "--with-colons", "--list-secret-keys", env=env).splitlines()
-           if l.startswith("fpr:")][0]
-    return env, fpr
+def signer():
+    # A short home: gpg-agent's socket lives in it, and pytest's tmp_path can
+    # push the socket path past the OS limit, so the agent never starts.
+    home = tempfile.mkdtemp(prefix="vg")
+    os.chmod(home, 0o700)
+    env = {**os.environ, "GNUPGHOME": ru.gpg_home(home)}
+    try:
+        sh("gpg", "--batch", "--passphrase", "", "--quick-gen-key", "Upstream Test <up@example.test>", "ed25519", "sign", "never", env=env)
+        fpr = [l.split(":")[9] for l in sh("gpg", "--with-colons", "--list-secret-keys", env=env).splitlines()
+               if l.startswith("fpr:")][0]
+        yield env, fpr
+    finally:
+        subprocess.run(["gpgconf", "--kill", "gpg-agent"], env=env, capture_output=True)
+        shutil.rmtree(home, ignore_errors=True)
 
 
 def make_repo(path, tags, env, signed=True, key=None):

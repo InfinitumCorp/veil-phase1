@@ -3,15 +3,17 @@ import os
 import shutil
 import subprocess
 
+from conftest import BASH
+
 
 def run(script, env_extra=None, *args):
     env = {**os.environ, **(env_extra or {})}
-    return subprocess.run(["bash", str(script), *args], capture_output=True, text=True, env=env)
+    return subprocess.run([BASH, str(script), *args], capture_output=True, text=True, env=env)
 
 
 def test_scripts_parse(root):
     for script in ("bootstrap.sh", "build.sh"):
-        assert subprocess.run(["bash", "-n", str(root / "veil-build" / script)]).returncode == 0
+        assert subprocess.run([BASH, "-n", str(root / "veil-build" / script)]).returncode == 0
 
 
 def _copy_with_conf(root, tmp_path, **values):
@@ -77,7 +79,7 @@ def test_shipped_keys_cover_pinned_signers(root, tmp_path):
         import pytest; pytest.skip("needs gpg")
     import resolve_upstream as ru
     fprs = ru.read_conf(root / "veil-build" / "veil.conf")["UPSTREAM_SIGNER_FPRS"].strip('"').split()
-    env = {**os.environ, "GNUPGHOME": str(tmp_path)}
+    env = {**os.environ, "GNUPGHOME": ru.gpg_home(tmp_path)}
     os.chmod(tmp_path, 0o700)
     out = subprocess.run(["gpg", "--batch", "--with-colons", "--show-keys", *map(str, (root / "veil-build" / "keys").glob("*.gpg"))],
                          capture_output=True, text=True, env=env).stdout

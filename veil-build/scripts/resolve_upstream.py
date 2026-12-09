@@ -19,7 +19,9 @@ after checking them against the Tor Project's published signing keys.
 from __future__ import annotations
 
 import argparse
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,6 +29,25 @@ from dataclasses import dataclass
 from pathlib import Path
 
 CONF = Path(__file__).resolve().parents[1] / "veil.conf"
+
+
+def gpg_home(path) -> str:
+    """GNUPGHOME value for `path` that the gpg on PATH can open.
+
+    Git for Windows ships an MSYS gpg. Started from native Windows programs it
+    does not translate a drive-letter path in GNUPGHOME, so it looks for the keyring
+    under the current directory and fails. Hand it the POSIX form instead.
+    """
+    p = str(path)
+    if os.name != "nt":
+        return p
+    gpg = shutil.which("gpg")
+    if not gpg or not Path(gpg).with_name("msys-2.0.dll").exists():
+        return p
+    drive, rest = os.path.splitdrive(os.path.abspath(p))
+    if not drive or len(drive) != 2:
+        return p
+    return "/" + drive[0].lower() + rest.replace("\\", "/")
 
 
 @dataclass
@@ -91,7 +112,7 @@ def tag_signer(url: str, tag: str) -> str | None:
         if not m:
             return None
         packets = subprocess.run(["gpg", "--list-packets"], input=m.group(0), capture_output=True, text=True,
-                                 env={"GNUPGHOME": d, "PATH": "/usr/bin:/bin:/usr/local/bin"}).stdout
+                                 env={"GNUPGHOME": gpg_home(d), "PATH": "/usr/bin:/bin:/usr/local/bin"}).stdout
         fpr = re.search(r"issuer fpr v\d ([0-9A-F]{40})", packets)
         if fpr:
             return fpr.group(1)

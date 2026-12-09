@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import BASH
+
 SUBSET = os.environ.get("VEIL_UPSTREAM_SUBSET")
 TBB = os.environ.get("VEIL_UPSTREAM_TBB")
 
@@ -55,7 +57,7 @@ def test_bootstrap_builds_the_veil_branch(root, tmp_path):
                     str(tmp_path / "keys" / "test.key")], check=True, capture_output=True)
 
     out = tmp_path / "out"
-    r = subprocess.run(["bash", str(work / "veil-build" / "bootstrap.sh"), "--work-dir", str(out),
+    r = subprocess.run([BASH, str(work / "veil-build" / "bootstrap.sh"), "--work-dir", str(out),
                         "--skip-verify", "--pending"], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
 
@@ -83,7 +85,7 @@ def test_bootstrap_builds_the_veil_branch(root, tmp_path):
     assert f"veil_browser_head={head}" in pin and "veil_patches=pending-review" in pin
 
     # Running bootstrap again gives the same branch, not patches applied twice.
-    r2 = subprocess.run(["bash", str(work / "veil-build" / "bootstrap.sh"), "--work-dir", str(out),
+    r2 = subprocess.run([BASH, str(work / "veil-build" / "bootstrap.sh"), "--work-dir", str(out),
                          "--skip-verify", "--pending"], capture_output=True, text=True)
     assert r2.returncode == 0, r2.stdout + r2.stderr
     assert git("rev-parse", "HEAD^{tree}", cwd=tb) == git("rev-parse", f"{head}^{{tree}}", cwd=tb)
@@ -106,7 +108,7 @@ def test_bootstrap_refuses_an_unsigned_registry(root, tmp_path):
     (work / "veil-build" / "veil.conf").write_text(conf)
     sig = work / "veil-chrome" / "registry" / "registry.json.sig"
     sig.unlink(missing_ok=True)
-    r = subprocess.run(["bash", str(work / "veil-build" / "bootstrap.sh"), "--work-dir", str(tmp_path / "out"),
+    r = subprocess.run([BASH, str(work / "veil-build" / "bootstrap.sh"), "--work-dir", str(tmp_path / "out"),
                         "--skip-verify", "--pending"], capture_output=True, text=True)
     assert r.returncode != 0
     assert "not signed by a VEIL key" in r.stderr

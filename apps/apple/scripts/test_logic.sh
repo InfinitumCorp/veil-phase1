@@ -29,6 +29,13 @@ VERSION="6.4.2"
 CACHE="${HOME}/.cache/veil-swift-${VERSION}"
 SWIFT="${CACHE}/usr/bin/swift"
 if [[ ! -x "$SWIFT" ]]; then
+  # The fallback toolchain is an Ubuntu build. Anywhere else (macOS without
+  # Xcode tools, Windows Git Bash/MSYS) it cannot run, so do not spend ~1 GB
+  # of download and disk on it.
+  if [[ "$(uname -s)" != "Linux" ]]; then
+    echo "No swift on PATH. Install Swift ${VERSION} (or Xcode command line tools) to run the logic tests on $(uname -s)." >&2
+    exit 1
+  fi
   ARCH="$(uname -m)"
   case "$ARCH" in
     x86_64)
