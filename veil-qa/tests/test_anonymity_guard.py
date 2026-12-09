@@ -15,7 +15,7 @@ def test_browser_modules(root, suite):
 
 
 def test_guard_is_installed_and_started_first(root):
-    patch = next((root / "veil-browser" / "patches" / "pending").glob("0003-*.patch")).read_text()
+    patch = next((root / "veil-browser" / "patches" / "pending").glob("0003-*.patch")).read_text(encoding="utf-8")
     assert "VEIL-Tag: network" in patch
     assert "+++ b/browser/components/veil/VeilAnonymityGuard.sys.mjs" in patch
     # Started in _beforeUIStartup, before VeilBrowser and before any window.
@@ -23,7 +23,7 @@ def test_guard_is_installed_and_started_first(root):
     glue = "\n".join(added)
     assert ').VeilAnonymityGuard.init();' in glue
     # The patch is what the browser build installs, so it has to be the source.
-    src = (root / "veil-browser" / "src" / "VeilAnonymityGuard.sys.mjs").read_text()
+    src = (root / "veil-browser" / "src" / "VeilAnonymityGuard.sys.mjs").read_text(encoding="utf-8")
     start = patch.index("+++ b/browser/components/veil/VeilAnonymityGuard.sys.mjs\n")
     body = []
     for line in patch[start:].splitlines()[1:]:

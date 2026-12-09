@@ -20,10 +20,10 @@ def _copy_with_conf(root, tmp_path, **values):
     copy = tmp_path / "veil"
     shutil.copytree(root / "veil-build", copy / "veil-build")
     conf = copy / "veil-build" / "veil.conf"
-    lines = conf.read_text().splitlines()
+    lines = conf.read_text(encoding="utf-8").splitlines()
     for k, v in values.items():
         lines = [f"{k}={v}" if l.startswith(f"{k}=") else l for l in lines]
-    conf.write_text("\n".join(lines) + "\n")
+    conf.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return copy
 
 
@@ -59,7 +59,7 @@ def test_build_rejects_unknown_channel(root, tmp_path):
 
 
 def test_pin_names_tor_browser_16(root):
-    conf = (root / "veil-build" / "veil.conf").read_text()
+    conf = (root / "veil-build" / "veil.conf").read_text(encoding="utf-8")
     assert "TOR_BROWSER_VERSION=16.0" in conf
     assert "TOR_BROWSER_ESR=153.6.0esr" in conf
 

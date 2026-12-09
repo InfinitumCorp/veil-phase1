@@ -51,7 +51,7 @@ def make_conf(tmp_path, build_url, browser_url):
         "TOR_BROWSER_VERSION=16.0\nTOR_BROWSER_ESR=153.6.0esr\n"
         f"TOR_BROWSER_BUILD_URL={build_url}\nTOR_BROWSER_URL={browser_url}\n"
         "TOR_BROWSER_BUILD_TAG=CHANGE-ME-run-resolve_upstream\nTOR_BROWSER_TAG=CHANGE-ME-run-resolve_upstream\n"
-        "UPSTREAM_SIGNER_FPRS=\n")
+        "UPSTREAM_SIGNER_FPRS=\n", encoding="utf-8")
     return conf
 
 
@@ -83,10 +83,10 @@ def test_resolves_tags_reports_signer_and_writes_only_trusted(tmp_path, signer, 
         assert "TOR_BROWSER_BUILD_TAG=tbb-16.0-build2" in out
         assert "TOR_BROWSER_TAG=tor-browser-153.6.0esr-16.0-1-build3" in out
         assert f"signer  {fpr}" in out
-        assert "CHANGE-ME" in conf.read_text()                      # report only
+        assert "CHANGE-ME" in conf.read_text(encoding="utf-8")                      # report only
 
         assert ru.main(["--conf", str(conf), "--write", "--trust", "0" * 40]) == 1   # signer not trusted
-        assert "CHANGE-ME" in conf.read_text()
+        assert "CHANGE-ME" in conf.read_text(encoding="utf-8")
 
         assert ru.main(["--conf", str(conf), "--write", "--trust", fpr]) == 0
         values = ru.read_conf(conf)
@@ -102,7 +102,7 @@ def test_refuses_to_write_unsigned_tags(tmp_path, signer):
     conf = make_conf(tmp_path, make_repo(tmp_path / "build.git", BUILD_TAGS, env, signed=False),
                      make_repo(tmp_path / "browser.git", BROWSER_TAGS, env, signed=False))
     assert ru.main(["--conf", str(conf), "--write"]) == 1
-    assert "CHANGE-ME" in conf.read_text()
+    assert "CHANGE-ME" in conf.read_text(encoding="utf-8")
 
 
 def test_missing_release_tag_is_an_error(tmp_path, signer):

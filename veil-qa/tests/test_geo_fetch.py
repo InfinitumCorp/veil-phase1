@@ -22,7 +22,7 @@ ROUTE_TOKENS = ("network.proxy", "failover_direct", "dns.lookup", "node:dns", "o
 
 
 def test_lockfile_pins_the_v2fly_releases(root):
-    lock = json.loads((root / "veil-browser/data/geo/geo-lock.json").read_text())
+    lock = json.loads((root / "veil-browser/data/geo/geo-lock.json").read_text(encoding="utf-8"))
     assert lock["cache_dir"] == "veil-browser/data/geo/cache"
     geoip, geosite = lock["datasets"]
     assert geoip["project"] == "v2fly/geoip"
@@ -143,7 +143,7 @@ def test_forbidden_sources_and_hosts_are_refused():
 
 
 def test_notices_attribute_both_datasets(root):
-    text = (root / "THIRD_PARTY_NOTICES").read_text()
+    text = (root / "THIRD_PARTY_NOTICES").read_text(encoding="utf-8")
     for needle in (
         "v2fly/geoip", "v2fly/domain-list-community", GEOIP_SHA, GEOSITE_SHA,
         "CC-BY-SA-4.0", "CC-BY-4.0", "MIT License", "Copyright (c) 2018-2019 V2Ray",
@@ -157,19 +157,19 @@ def test_notices_attribute_both_datasets(root):
 
 
 def test_settings_switch_is_off_and_local(root):
-    page = (root / "veil-prototype/static/index.html").read_text()
+    page = (root / "veil-prototype/static/index.html").read_text(encoding="utf-8")
     assert 'id="geosite-extra"' in page
     assert "Block extra ad and tracker domains" in page
     start = page.index('id="geosite-extra"')
     tag = page[page.rfind("<input", 0, start):page.find(">", start) + 1]
     assert "checked" not in tag
-    shell = (root / "veil-prototype/static/shell.js").read_text()
+    shell = (root / "veil-prototype/static/shell.js").read_text(encoding="utf-8")
     assert "readExtraBlocking(localStorage)" in shell
     assert "if (navigationBlocked(url)) return;" in shell
     assert "fetch(LOCAL_GEOSITE_PATH)" in shell
     assert "github.com" not in shell
     assert "dns.lookup" not in shell
-    server = (root / "veil-prototype/server.mjs").read_text()
+    server = (root / "veil-prototype/server.mjs").read_text(encoding="utf-8")
     assert "geoip.dat" in server and "geosite.dat" in server
     assert "https://github.com" not in server
 
@@ -181,7 +181,7 @@ def test_product_code_does_not_route_on_geo_data(root):
         for path in base.rglob("*"):
             if path.suffix not in {".mjs", ".js", ".py"} or not path.is_file():
                 continue
-            text = path.read_text(errors="replace")
+            text = path.read_text(errors="replace", encoding="utf-8")
             if not any(mark in text for mark in ("VeilGeoData", "geoip.dat", "geosite.dat", "parseGeoSite")):
                 continue
             # The fetch script is the maintainer downloader. It must not describe a route.

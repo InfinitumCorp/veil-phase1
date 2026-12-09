@@ -67,7 +67,7 @@ def sha256_file(path: Path) -> str:
 
 def read_pin(path: Path) -> dict:
     pin = {}
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         if "=" in line:
             k, v = line.split("=", 1)
             pin[k.strip()] = v.strip()
@@ -107,7 +107,7 @@ def sign(manifest: dict, key: Ed25519PrivateKey) -> dict:
 
 
 def load_channel_key(channels_path: Path, channel: str) -> Ed25519PublicKey:
-    cfg = json.loads(channels_path.read_text())
+    cfg = json.loads(channels_path.read_text(encoding="utf-8"))
     try:
         rel = cfg["channels"][channel]["manifest_key"]
     except KeyError:
@@ -170,17 +170,17 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "create":
             m = create(args.channel, args.version, args.target, args.artifacts, args.pin)
-            args.out.write_text(json.dumps(m, indent=2) + "\n")
+            args.out.write_text(json.dumps(m, indent=2) + "\n", encoding="utf-8", newline="\n")
             print(f"wrote {args.out} ({len(m['artifacts'])} artifacts, unsigned)")
         elif args.cmd == "sign":
             key = serialization.load_pem_private_key(args.key.read_bytes(), password=None)
             if not isinstance(key, Ed25519PrivateKey):
                 raise ManifestError("not an Ed25519 private key")
-            m = sign(json.loads(args.manifest.read_text()), key)
-            args.manifest.write_text(json.dumps(m, indent=2) + "\n")
+            m = sign(json.loads(args.manifest.read_text(encoding="utf-8")), key)
+            args.manifest.write_text(json.dumps(m, indent=2) + "\n", encoding="utf-8", newline="\n")
             print(f"signed {args.manifest}")
         else:
-            m = json.loads(args.manifest.read_text())
+            m = json.loads(args.manifest.read_text(encoding="utf-8"))
             verify(m, args.channels, args.artifacts, args.installed)
             print(f"ok: {m['channel']} {m['version']} for {m['target']}, signature valid")
         return 0

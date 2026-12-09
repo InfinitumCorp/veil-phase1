@@ -40,14 +40,14 @@ def test_bootstrap_builds_the_veil_branch(root, tmp_path):
     # "Upstream" tor-browser: the verified subset, tagged like the real release.
     browser = tmp_path / "tor-browser.git"
     git("clone", "-q", "--bare", "-b", "upstream", SUBSET, str(browser))
-    conf = (work / "veil-build" / "veil.conf").read_text()
+    conf = (work / "veil-build" / "veil.conf").read_text(encoding="utf-8")
     tag = next(l.split("=", 1)[1] for l in conf.splitlines() if l.startswith("TOR_BROWSER_TAG="))
     git("tag", tag, "upstream", cwd=browser)
     conf = "\n".join(
         f"TOR_BROWSER_URL=file://{browser}" if l.startswith("TOR_BROWSER_URL=") else
         f"TOR_BROWSER_BUILD_URL=file://{Path(TBB).resolve()}" if l.startswith("TOR_BROWSER_BUILD_URL=") else l
         for l in conf.splitlines()) + "\n"
-    (work / "veil-build" / "veil.conf").write_text(conf)
+    (work / "veil-build" / "veil.conf").write_text(conf, encoding="utf-8")
 
     # A throwaway key signs the app registry.
     tool = work / "veil-chrome" / "tools" / "registry_tool.py"
@@ -74,14 +74,14 @@ def test_bootstrap_builds_the_veil_branch(root, tmp_path):
     assert (tb / "browser/components/veil/content/generated/registry.json").is_file()
     head = git("rev-parse", "HEAD", cwd=tb).strip()
 
-    local = (out / "tor-browser-build" / "rbm.local.conf").read_text()
+    local = (out / "tor-browser-build" / "rbm.local.conf").read_text(encoding="utf-8")
     assert f"veil_browser_commit: '{head}'" in local
     assert f"veil_browser_git_url: '{tb}'" in local
-    cfg = (out / "tor-browser-build" / "projects" / "firefox" / "config").read_text()
+    cfg = (out / "tor-browser-build" / "projects" / "firefox" / "config").read_text(encoding="utf-8")
     assert "git_hash: '[% c(\"var/veil_browser_commit\") %]'" in cfg
     assert "update.veil.invalid" in cfg and "aus1.torproject.org" not in cfg
 
-    pin = (out / "pin.lock").read_text()
+    pin = (out / "pin.lock").read_text(encoding="utf-8")
     assert f"veil_browser_head={head}" in pin and "veil_patches=pending-review" in pin
 
     # Running bootstrap again gives the same branch, not patches applied twice.
@@ -98,14 +98,14 @@ def test_bootstrap_refuses_an_unsigned_registry(root, tmp_path):
         shutil.copytree(root / part, work / part, ignore=ignore)
     browser = tmp_path / "tor-browser.git"
     git("clone", "-q", "--bare", "-b", "upstream", SUBSET, str(browser))
-    conf = (work / "veil-build" / "veil.conf").read_text()
+    conf = (work / "veil-build" / "veil.conf").read_text(encoding="utf-8")
     tag = next(l.split("=", 1)[1] for l in conf.splitlines() if l.startswith("TOR_BROWSER_TAG="))
     git("tag", tag, "upstream", cwd=browser)
     conf = "\n".join(
         f"TOR_BROWSER_URL=file://{browser}" if l.startswith("TOR_BROWSER_URL=") else
         f"TOR_BROWSER_BUILD_URL=file://{Path(TBB).resolve()}" if l.startswith("TOR_BROWSER_BUILD_URL=") else l
         for l in conf.splitlines()) + "\n"
-    (work / "veil-build" / "veil.conf").write_text(conf)
+    (work / "veil-build" / "veil.conf").write_text(conf, encoding="utf-8")
     sig = work / "veil-chrome" / "registry" / "registry.json.sig"
     sig.unlink(missing_ok=True)
     r = subprocess.run([BASH, str(work / "veil-build" / "bootstrap.sh"), "--work-dir", str(tmp_path / "out"),
