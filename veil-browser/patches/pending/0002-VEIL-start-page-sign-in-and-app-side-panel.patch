@@ -33,7 +33,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  .../veil/AboutVeilHomeChild.sys.mjs           |   9 +
  .../veil/AboutVeilHomeParent.sys.mjs          |  85 +++++
  browser/components/veil/VeilAppPanel.sys.mjs  | 120 +++++++
- browser/components/veil/VeilBrowser.sys.mjs   | 131 +++++++
+ browser/components/veil/VeilBrowser.sys.mjs   | 141 +++++++
  browser/components/veil/VeilCumulusID.sys.mjs | 242 ++++++++++++
  browser/components/veil/VeilSidePanel.sys.mjs |  62 ++++
  browser/components/veil/VeilSignIn.sys.mjs    | 105 ++++++
@@ -50,7 +50,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/jar.mn                |  16 +
  browser/components/veil/moz.build             |  18 +
  .../modules/RemotePageAccessManager.sys.mjs   |  16 +
- 29 files changed, 1729 insertions(+), 2 deletions(-)
+ 29 files changed, 1739 insertions(+), 2 deletions(-)
  create mode 100644 browser/components/veil/AboutVeilHomeChild.sys.mjs
  create mode 100644 browser/components/veil/AboutVeilHomeParent.sys.mjs
  create mode 100644 browser/components/veil/VeilAppPanel.sys.mjs
@@ -453,10 +453,10 @@ index 0000000000000000000000000000000000000000..fb86d57bfdbfc45199d01e80f0a7e3c9
 +}
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..121cae28860aa63c84ec92bfba39d7cc565e80d7
+index 0000000000000000000000000000000000000000..2603b79bd5bbd5ce17afdc98c9d5471d715a45e5
 --- /dev/null
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,141 @@
 +/* VEIL browser hub: wires VEIL's modules into Tor Browser (patches 0002-0006).
 + *
 + * Called from Tor Browser (patch 0002):
@@ -477,6 +477,7 @@ index 0000000000000000000000000000000000000000..121cae28860aa63c84ec92bfba39d7cc
 +const lazy = {};
 +ChromeUtils.defineESModuleGetters(lazy, {
 +  AppPanel: "moz-src:///browser/components/veil/VeilAppPanel.sys.mjs",
++  appEntry: "moz-src:///browser/components/veil/VeilAppPanel.sys.mjs",
 +  CumulusID: "moz-src:///browser/components/veil/VeilCumulusID.sys.mjs",
 +  VeilSignIn: "moz-src:///browser/components/veil/VeilSignIn.sys.mjs",
 +  createSidePanel: "moz-src:///browser/components/veil/VeilSidePanel.sys.mjs",
@@ -555,9 +556,16 @@ index 0000000000000000000000000000000000000000..121cae28860aa63c84ec92bfba39d7cc
 +    const side = lazy.createSidePanel(win, {
 +      onClose: () => appPanel.close(),
 +      onOpenInTab: () => {
-+        const app = registry.apps.find(a => a.id === appPanel.openId);
++        // The same checked address the panel loads (https, no credentials):
++        // a trusted tab must never open an unchecked registry value.
++        let entry = null;
++        try {
++          entry = lazy.appEntry(registry, appPanel.openId);
++        } catch (err) {
++          console.error("VEIL: app can't be opened in a tab.", err);
++        }
 +        appPanel.close();
-+        if (app) win.gBrowser.selectedTab = win.gBrowser.addTrustedTab(app.url);
++        if (entry) win.gBrowser.selectedTab = win.gBrowser.addTrustedTab(entry.url);
 +      },
 +      onResize: px => appPanel.resize(px),
 +    });
@@ -567,9 +575,11 @@ index 0000000000000000000000000000000000000000..121cae28860aa63c84ec92bfba39d7cc
 +    // The "Anonymous" chip: anonymous unless signed in to Cumulus://ID.
 +    const chip = win.document.getElementById("veil-anonymous-chip");
 +    if (chip) {
++      // VeilSignIn always sends an object; only signedIn says who is signed in.
 +      const unsubscribe = lazy.VeilSignIn.subscribe(account => {
-+        chip.textContent = account ? "Signed in" : "Anonymous";
-+        chip.toggleAttribute("signed-in", !!account);
++        const signedIn = account?.signedIn === true;
++        chip.textContent = signedIn ? "Signed in" : "Anonymous";
++        chip.toggleAttribute("signed-in", signedIn);
 +      });
 +      win.addEventListener("unload", unsubscribe, { once: true });
 +    }

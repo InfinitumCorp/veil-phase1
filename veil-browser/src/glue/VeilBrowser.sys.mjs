@@ -21,6 +21,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
   VeilAnonymityGuard: "moz-src:///browser/components/veil/VeilAnonymityGuard.sys.mjs",
   VeilVpn: "moz-src:///browser/components/veil/VeilVpn.sys.mjs",
   AppPanel: "moz-src:///browser/components/veil/VeilAppPanel.sys.mjs",
+  appEntry: "moz-src:///browser/components/veil/VeilAppPanel.sys.mjs",
   CumulusID: "moz-src:///browser/components/veil/VeilCumulusID.sys.mjs",
   VeilSignIn: "moz-src:///browser/components/veil/VeilSignIn.sys.mjs",
   createSidePanel: "moz-src:///browser/components/veil/VeilSidePanel.sys.mjs",
@@ -101,9 +102,16 @@ export const VeilBrowser = {
     const side = lazy.createSidePanel(win, {
       onClose: () => appPanel.close(),
       onOpenInTab: () => {
-        const app = registry.apps.find(a => a.id === appPanel.openId);
+        // The same checked address the panel loads (https, no credentials):
+        // a trusted tab must never open an unchecked registry value.
+        let entry = null;
+        try {
+          entry = lazy.appEntry(registry, appPanel.openId);
+        } catch (err) {
+          console.error("VEIL: app can't be opened in a tab.", err);
+        }
         appPanel.close();
-        if (app) win.gBrowser.selectedTab = win.gBrowser.addTrustedTab(app.url);
+        if (entry) win.gBrowser.selectedTab = win.gBrowser.addTrustedTab(entry.url);
       },
       onResize: px => appPanel.resize(px),
     });
@@ -113,9 +121,11 @@ export const VeilBrowser = {
     // The "Anonymous" chip: anonymous unless signed in to Cumulus://ID.
     const chip = win.document.getElementById("veil-anonymous-chip");
     if (chip) {
+      // VeilSignIn always sends an object; only signedIn says who is signed in.
       const unsubscribe = lazy.VeilSignIn.subscribe(account => {
-        chip.textContent = account ? "Signed in" : "Anonymous";
-        chip.toggleAttribute("signed-in", !!account);
+        const signedIn = account?.signedIn === true;
+        chip.textContent = signedIn ? "Signed in" : "Anonymous";
+        chip.toggleAttribute("signed-in", signedIn);
       });
       win.addEventListener("unload", unsubscribe, { once: true });
     }

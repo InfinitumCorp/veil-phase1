@@ -261,7 +261,7 @@ index 0000000000000000000000000000000000000000..00000000000000000000000000000000
 +  },
 +};
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
-index 121cae28860aa63c84ec92bfba39d7cc565e80d7..9ed20b4c26e300d38efebe198bc4cde665fd8f0a 100644
+index 2603b79bd5bbd5ce17afdc98c9d5471d715a45e5..72eaeebf963df93f80cf557e412be7f5e67ebb93 100644
 --- a/browser/components/veil/VeilBrowser.sys.mjs
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
 @@ -17,6 +17,7 @@
@@ -270,9 +270,9 @@ index 121cae28860aa63c84ec92bfba39d7cc565e80d7..9ed20b4c26e300d38efebe198bc4cde6
  ChromeUtils.defineESModuleGetters(lazy, {
 +  VeilAnonymityGuard: "moz-src:///browser/components/veil/VeilAnonymityGuard.sys.mjs",
    AppPanel: "moz-src:///browser/components/veil/VeilAppPanel.sys.mjs",
+   appEntry: "moz-src:///browser/components/veil/VeilAppPanel.sys.mjs",
    CumulusID: "moz-src:///browser/components/veil/VeilCumulusID.sys.mjs",
-   VeilSignIn: "moz-src:///browser/components/veil/VeilSignIn.sys.mjs",
-@@ -78,6 +79,7 @@ export const VeilBrowser = {
+@@ -79,6 +80,7 @@ export const VeilBrowser = {
  
    init() {
      registry = loadRegistry();
