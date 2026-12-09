@@ -169,9 +169,15 @@ export function signer(secret) {
 export function persistentSecret(dataDir, name) {
   fs.mkdirSync(dataDir, { recursive: true });
   const file = path.join(dataDir, name);
-  try { return fs.readFileSync(file, "utf8").trim(); } catch { /* create below */ }
+  let existing = "";
+  try { existing = fs.readFileSync(file, "utf8").trim(); } catch { /* create below */ }
+  // A file cut short by a crash or a full disk must not become the key:
+  // an empty or short secret would let anyone sign sessions.
+  if (existing.length >= 32) return existing;
   const s = crypto.randomBytes(32).toString("base64url");
-  fs.writeFileSync(file, s, { mode: 0o600 });
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, s, { mode: 0o600 });
+  fs.renameSync(tmp, file);
   return s;
 }
 
@@ -179,7 +185,22 @@ export function persistentSecret(dataDir, name) {
 export function jsonStore(file, initial) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   let data;
-  try { data = JSON.parse(fs.readFileSync(file, "utf8")); } catch { data = structuredClone(initial); }
+  let text = null;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    if (e.code !== "ENOENT") throw new Error(`${file} cannot be read (${e.code}); not starting with an empty store`);
+  }
+  if (text === null) {
+    data = structuredClone(initial);
+  } else {
+    // A damaged store is not replaced by an empty one: the next save would
+    // erase every account in it. Stop and let the operator restore it.
+    try { data = JSON.parse(text); } catch { data = null; }
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      throw new Error(`${file} is not a valid JSON store; restore it from backup or move it aside`);
+    }
+  }
   return {
     get: () => data,
     save() {

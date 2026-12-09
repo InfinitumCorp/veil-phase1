@@ -1,12 +1,14 @@
 // Tests for infinitum-common/http.mjs, run with `node --test`.
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import url from "node:url";
 
 const root = path.join(path.dirname(url.fileURLToPath(import.meta.url)), "../../..");
-const { createApp, send, signer, readBody, json } = await import(url.pathToFileURL(path.join(root, "infinitum-common/http.mjs")).href);
+const { createApp, send, signer, readBody, json, jsonStore, persistentSecret } = await import(url.pathToFileURL(path.join(root, "infinitum-common/http.mjs")).href);
 
 /** Send one raw request line (Node's client would refuse these) and return the response text. */
 function rawRequest(port, target) {
@@ -78,4 +80,35 @@ test("a JSON body must be an object: null, numbers and arrays are a 400, not a h
     assert.deepEqual(await ok.json(), { name: "a" });
     assert.equal((await post("")).status, 200);       // empty body reads as {}
   } finally { await new Promise(r => server.close(r)); }
+});
+
+test("a damaged JSON store stops the service instead of being replaced by an empty one", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "veil-store-"));
+  try {
+    const file = path.join(dir, "users.json");
+    const fresh = jsonStore(file, { users: {} });          // missing file: start empty
+    fresh.get().users.a = { name: "A" };
+    fresh.save();
+    assert.deepEqual(jsonStore(file, { users: {} }).get(), { users: { a: { name: "A" } } });
+    for (const damaged of ['{"users": {"a":', "", "null", "[]"]) {
+      fs.writeFileSync(file, damaged);
+      assert.throws(() => jsonStore(file, { users: {} }), /not a valid JSON store/, JSON.stringify(damaged));
+      assert.equal(fs.readFileSync(file, "utf8"), damaged);  // left as it was for the operator
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("an empty or truncated secret file is replaced, never used as the key", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "veil-secret-"));
+  try {
+    const first = persistentSecret(dir, "cookie.key");
+    assert.ok(first.length >= 32);
+    assert.equal(persistentSecret(dir, "cookie.key"), first);   // survives restarts
+    for (const cut of ["", " \n", "abc"]) {
+      fs.writeFileSync(path.join(dir, "cookie.key"), cut);
+      const next = persistentSecret(dir, "cookie.key");
+      assert.ok(next.length >= 32, JSON.stringify(cut));
+      assert.equal(fs.readFileSync(path.join(dir, "cookie.key"), "utf8"), next);
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
