@@ -77,11 +77,16 @@ export async function pkceChallenge(verifier, crypto = globalThis.crypto) {
 export function decodeIdToken(jwt) {
   const parts = typeof jwt === "string" ? jwt.split(".") : [];
   if (parts.length !== 3) throw new CumulusIDError("ID token is malformed");
+  let claims;
   try {
-    return JSON.parse(b64urlDecode(parts[1]));
+    claims = JSON.parse(b64urlDecode(parts[1]));
   } catch {
     throw new CumulusIDError("ID token payload is unreadable");
   }
+  if (!claims || typeof claims !== "object" || Array.isArray(claims)) {
+    throw new CumulusIDError("ID token payload is not a claims object");
+  }
+  return claims;
 }
 
 /**
@@ -113,6 +118,7 @@ export class CumulusID {
     this.crypto = crypto;
     this.pending = null;
     this.session = null;      // { sub, name, idToken, accessToken, expiresAt } in memory only
+    this.generation = 0;      // bumped by forget(): a sign-in started before it must not land after it
   }
 
   get enabled() {
@@ -162,6 +168,12 @@ export class CumulusID {
     this.pending = null;                       // one use only, success or failure
     if (!pending) throw new CumulusIDError("no sign-in was started");
     if (this.now() - pending.startedAt > PENDING_TTL_MS) throw new CumulusIDError("sign-in took too long; try again");
+    const generation = this.generation;
+    const stillCurrent = () => {
+      // New Identity (or Sign Out) while the token request was in flight:
+      // the old account must not come back into the new identity.
+      if (this.generation !== generation) throw new CumulusIDError("sign-in was cancelled by New Identity");
+    };
 
     const params = new URL(address).searchParams;
     if (params.get("state") !== pending.state) throw new CumulusIDError("sign-in state does not match");
@@ -182,8 +194,15 @@ export class CumulusID {
       credentials: "omit",
       referrerPolicy: "no-referrer",
     });
+    stillCurrent();
     if (!response.ok) throw new CumulusIDError(`token request failed (${response.status})`);
-    const tokens = await response.json();
+    let tokens;
+    try {
+      tokens = await response.json();
+    } catch {
+      throw new CumulusIDError("token response is unreadable");
+    }
+    stillCurrent();
     if (!tokens || typeof tokens.id_token !== "string") throw new CumulusIDError("no ID token returned");
 
     const claims = decodeIdToken(tokens.id_token);
@@ -208,6 +227,7 @@ export class CumulusID {
 
   /** Sign out, and New Identity: forget everything. */
   forget() {
+    this.generation += 1;
     this.pending = null;
     this.session = null;
   }

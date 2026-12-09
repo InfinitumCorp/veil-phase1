@@ -34,7 +34,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  .../veil/AboutVeilHomeParent.sys.mjs          |  85 +++++
  browser/components/veil/VeilAppPanel.sys.mjs  | 120 +++++++
  browser/components/veil/VeilBrowser.sys.mjs   | 118 +++++++
- browser/components/veil/VeilCumulusID.sys.mjs | 214 ++++++++++++
+ browser/components/veil/VeilCumulusID.sys.mjs | 234 ++++++++++++
  browser/components/veil/VeilSidePanel.sys.mjs |  62 ++++
  browser/components/veil/VeilSignIn.sys.mjs    | 101 ++++++
  .../veil/content/generated/.gitignore         |   3 +
@@ -50,7 +50,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/jar.mn                |  16 +
  browser/components/veil/moz.build             |  18 +
  .../modules/RemotePageAccessManager.sys.mjs   |  16 +
- 29 files changed, 1684 insertions(+), 2 deletions(-)
+ 29 files changed, 1704 insertions(+), 2 deletions(-)
  create mode 100644 browser/components/veil/AboutVeilHomeChild.sys.mjs
  create mode 100644 browser/components/veil/AboutVeilHomeParent.sys.mjs
  create mode 100644 browser/components/veil/VeilAppPanel.sys.mjs
@@ -580,7 +580,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..fb2c7887f652eba45d4a04c5f0fa0f845aa43134
 --- /dev/null
 +++ b/browser/components/veil/VeilCumulusID.sys.mjs
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,234 @@
 +/* VEIL sign-in with Cumulus://ID.
 + *
 + * "Sign In" on the start page runs a standard OpenID Connect sign-in
@@ -660,11 +660,16 @@ index 0000000000000000000000000000000000000000..fb2c7887f652eba45d4a04c5f0fa0f84
 +export function decodeIdToken(jwt) {
 +  const parts = typeof jwt === "string" ? jwt.split(".") : [];
 +  if (parts.length !== 3) throw new CumulusIDError("ID token is malformed");
++  let claims;
 +  try {
-+    return JSON.parse(b64urlDecode(parts[1]));
++    claims = JSON.parse(b64urlDecode(parts[1]));
 +  } catch {
 +    throw new CumulusIDError("ID token payload is unreadable");
 +  }
++  if (!claims || typeof claims !== "object" || Array.isArray(claims)) {
++    throw new CumulusIDError("ID token payload is not a claims object");
++  }
++  return claims;
 +}
 +
 +/**
@@ -696,6 +701,7 @@ index 0000000000000000000000000000000000000000..fb2c7887f652eba45d4a04c5f0fa0f84
 +    this.crypto = crypto;
 +    this.pending = null;
 +    this.session = null;      // { sub, name, idToken, accessToken, expiresAt } in memory only
++    this.generation = 0;      // bumped by forget(): a sign-in started before it must not land after it
 +  }
 +
 +  get enabled() {
@@ -745,6 +751,12 @@ index 0000000000000000000000000000000000000000..fb2c7887f652eba45d4a04c5f0fa0f84
 +    this.pending = null;                       // one use only, success or failure
 +    if (!pending) throw new CumulusIDError("no sign-in was started");
 +    if (this.now() - pending.startedAt > PENDING_TTL_MS) throw new CumulusIDError("sign-in took too long; try again");
++    const generation = this.generation;
++    const stillCurrent = () => {
++      // New Identity (or Sign Out) while the token request was in flight:
++      // the old account must not come back into the new identity.
++      if (this.generation !== generation) throw new CumulusIDError("sign-in was cancelled by New Identity");
++    };
 +
 +    const params = new URL(address).searchParams;
 +    if (params.get("state") !== pending.state) throw new CumulusIDError("sign-in state does not match");
@@ -765,8 +777,15 @@ index 0000000000000000000000000000000000000000..fb2c7887f652eba45d4a04c5f0fa0f84
 +      credentials: "omit",
 +      referrerPolicy: "no-referrer",
 +    });
++    stillCurrent();
 +    if (!response.ok) throw new CumulusIDError(`token request failed (${response.status})`);
-+    const tokens = await response.json();
++    let tokens;
++    try {
++      tokens = await response.json();
++    } catch {
++      throw new CumulusIDError("token response is unreadable");
++    }
++    stillCurrent();
 +    if (!tokens || typeof tokens.id_token !== "string") throw new CumulusIDError("no ID token returned");
 +
 +    const claims = decodeIdToken(tokens.id_token);
@@ -791,6 +810,7 @@ index 0000000000000000000000000000000000000000..fb2c7887f652eba45d4a04c5f0fa0f84
 +
 +  /** Sign out, and New Identity: forget everything. */
 +  forget() {
++    this.generation += 1;
 +    this.pending = null;
 +    this.session = null;
 +  }

@@ -166,3 +166,34 @@ test("unsafe Cumulus://ID settings are refused", () => {
   assert.throws(() => readConfig({ signin: { cid: { ...CID, client_id: "" } } }), CumulusIDError);
   assert.equal(readConfig({ signin: {} }), null);
 });
+
+test("New Identity while the token request is in flight keeps the old account out", async () => {
+  let release;
+  const gate = new Promise(r => { release = r; });
+  let nonce;
+  const fetch = async () => {
+    await gate;
+    return { ok: true, status: 200, json: async () => ({ id_token: jwt({
+      iss: CID.issuer, aud: CID.client_id, sub: "user-1", name: "Ada", exp: Math.floor(NOW / 1000) + 3600, nonce }) }) };
+  };
+  const client = new CumulusID({ registry: REGISTRY, openTab: () => {}, fetch, now: () => NOW });
+  const q = new URL(await client.start()).searchParams;
+  nonce = q.get("nonce");
+  const pending = client.handleRedirect(`${CID.redirect_uri}?code=abc&state=${q.get("state")}`);
+  client.forget();                                     // New Identity
+  release();
+  await assert.rejects(pending, err => err instanceof CumulusIDError && /New Identity/.test(err.message));
+  assert.equal(client.signedIn(), false);
+  assert.equal(client.session, null);
+});
+
+test("an unreadable token response or a non-object payload is a CumulusIDError", async () => {
+  for (const json of [async () => { throw new SyntaxError("Unexpected token <"); },
+                      async () => ({ id_token: `${b64url("{}")}.${b64url("null")}.sig` })]) {
+    const client = new CumulusID({ registry: REGISTRY, openTab: () => {}, now: () => NOW,
+                                   fetch: async () => ({ ok: true, status: 200, json }) });
+    const q = new URL(await client.start()).searchParams;
+    await assert.rejects(client.handleRedirect(`${CID.redirect_uri}?code=abc&state=${q.get("state")}`),
+                         err => err instanceof CumulusIDError);
+  }
+});
