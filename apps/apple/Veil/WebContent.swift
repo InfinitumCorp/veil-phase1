@@ -225,6 +225,18 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDown
         completionHandler(destination)
     }
 
+    /// A download follows server redirects on its own, outside
+    /// decidePolicyFor; each hop must pass the same checks as a page. Not a
+    /// main-frame navigation, so a hop to the sign-in redirect address is
+    /// refused and never handled as a sign-in.
+    func download(_ download: WKDownload, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, decisionHandler: @escaping (WKDownload.RedirectPolicy) -> Void) {
+        guard let url = request.url, model.decideNavigation(url, isMainFrame: false) == .allow else {
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
     func downloadDidFinish(_ download: WKDownload) {
         if let id = downloads[ObjectIdentifier(download)] {
             model.updateDownload(id, state: .finished)
