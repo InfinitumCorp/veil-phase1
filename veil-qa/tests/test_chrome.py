@@ -172,6 +172,26 @@ def test_unsafe_registry_urls_are_refused():
     assert registry_tool.validate(bad)
 
 
+@pytest.mark.parametrize("url", [
+    "https://", "https:///path", "https://user:pw@x.example/", "https://x.example\\@evil.example/",
+    "https://x.example/\n", "https://x.example/\t", "https://x.example/`", "https://x.example:99999/",
+])
+def test_registry_urls_need_a_host_and_no_credentials_or_control_chars(url):
+    reg = {"schema": 1, "version": 1, "apps": [{"id": "x", "name": "X", "summary": "s", "url": url}]}
+    assert any("url" in e for e in registry_tool.validate(reg)), url
+
+
+@pytest.mark.parametrize("app_id", ["x\n", "X", "", "a" * 33])
+def test_registry_app_ids_are_matched_in_full(app_id):
+    reg = {"schema": 1, "version": 1, "apps": [{"id": app_id, "name": "X", "summary": "s", "url": "https://x.example"}]}
+    assert any(".id invalid" in e for e in registry_tool.validate(reg)), repr(app_id)
+
+
+def test_shipped_registry_still_validates(root):
+    reg = json.loads((root / "veil-chrome" / "registry" / "registry.json").read_text(encoding="utf-8"))
+    assert registry_tool.validate(reg) == []
+
+
 def test_release_keys_dir_holds_no_dev_keys(root):
     keys = root / "veil-chrome" / "registry" / "keys"
     assert not list(keys.glob("dev*.pub"))

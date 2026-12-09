@@ -20,13 +20,14 @@ import re
 import sys
 import unicodedata
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey, Ed25519PublicKey)
 
-ID_RE = re.compile(r"^[a-z0-9-]{1,32}$")
+ID_RE = re.compile(r"[a-z0-9-]{1,32}")
 
 
 def canonical(obj) -> bytes:
@@ -43,7 +44,19 @@ def sort_key(name: str) -> str:
 
 
 def plain_https(url) -> bool:
-    return isinstance(url, str) and url.startswith("https://") and not any(c in url for c in "\"'<> ")
+    """An https:// address with a host, no user:password@, and nothing that
+    could break out of an attribute or be read differently by another URL
+    parser (quotes, angle brackets, backslash, backtick, spaces, control chars)."""
+    if not isinstance(url, str) or not url.startswith("https://"):
+        return False
+    if any(c in url for c in "\"'<>\\`") or any(ord(c) <= 0x20 or ord(c) == 0x7F for c in url):
+        return False
+    try:
+        parts = urlsplit(url)
+        parts.port  # raises ValueError for a port outside 0-65535
+    except ValueError:
+        return False
+    return bool(parts.hostname) and parts.username is None and parts.password is None
 
 
 def validate(reg: dict) -> list[str]:
@@ -93,7 +106,7 @@ def validate(reg: dict) -> list[str]:
         extra = set(app) - {"id", "mark", "name", "summary", "url", "panel", "footer"}
         if extra:
             errors.append(f"{where} has unknown fields: {sorted(extra)}")
-        if not ID_RE.match(str(app.get("id", ""))):
+        if not ID_RE.fullmatch(str(app.get("id", ""))):
             errors.append(f"{where}.id invalid")
         elif app["id"] in seen:
             errors.append(f"{where}.id duplicate '{app['id']}'")
