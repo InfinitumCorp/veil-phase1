@@ -165,7 +165,7 @@ def apply(patch_dir: Path, checkout: Path, pending: bool = False) -> int:
             # "…:1: patch does not apply" falls back to plain --unidiff-zero. A shallow clone
             # also lacks the patch's blobs, which is the same fallback.
             result = subprocess.run(["git", "-C", str(checkout), "apply", "--unidiff-zero", "--3way", str(attempt)],
-                                    capture_output=True, text=True)
+                                    capture_output=True, text=True, encoding="utf-8", errors="replace")
             if result.returncode != 0:
                 # Hunk headers with a drifted line number: merge by content instead.
                 stale = re.search(r"failed: (\S+):(\d+): patch does not apply", result.stderr)
@@ -175,7 +175,7 @@ def apply(patch_dir: Path, checkout: Path, pending: bool = False) -> int:
                     if actual is not None:
                         fixed = _renumber(attempt, target, wanted - actual)
                         result = subprocess.run(["git", "-C", str(checkout), "apply", "--unidiff-zero", "--3way", str(fixed)],
-                                                capture_output=True, text=True)
+                                                capture_output=True, text=True, encoding="utf-8", errors="replace")
             if result.returncode != 0:
                 print(f"apply: {path.name} did not apply; rebase it onto the new upstream", file=sys.stderr)
                 sys.stderr.write(result.stderr)

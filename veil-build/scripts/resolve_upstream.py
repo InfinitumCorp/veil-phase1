@@ -77,7 +77,7 @@ def tag_patterns(version: str, esr: str) -> dict[str, re.Pattern]:
 
 def ls_remote_tags(url: str) -> dict[str, str]:
     """Tag name -> commit it points at (peeled for annotated tags)."""
-    out = subprocess.run(["git", "ls-remote", "--tags", url], capture_output=True, text=True, check=True).stdout
+    out = subprocess.run(["git", "ls-remote", "--tags", url], capture_output=True, text=True, encoding="utf-8", errors="replace", check=True).stdout
     tags: dict[str, str] = {}
     for line in out.splitlines():
         sha, ref = line.split("\t", 1)
@@ -104,14 +104,14 @@ def tag_signer(url: str, tag: str) -> str | None:
         git = ["git", "-C", d]
         subprocess.run(["git", "init", "-q", d], check=True)
         r = subprocess.run(git + ["fetch", "-q", "--no-tags", "--depth=1", "--filter=tree:0", url,
-                                  f"refs/tags/{tag}:refs/tags/{tag}"], capture_output=True, text=True)
+                                  f"refs/tags/{tag}:refs/tags/{tag}"], capture_output=True, text=True, encoding="utf-8", errors="replace")
         if r.returncode != 0:
             raise RuntimeError(f"could not fetch {tag}: {r.stderr.strip()}")
-        body = subprocess.run(git + ["cat-file", "tag", tag], capture_output=True, text=True).stdout
+        body = subprocess.run(git + ["cat-file", "tag", tag], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
         m = re.search(r"-----BEGIN PGP SIGNATURE-----.*?-----END PGP SIGNATURE-----", body, re.S)
         if not m:
             return None
-        packets = subprocess.run(["gpg", "--list-packets"], input=m.group(0), capture_output=True, text=True,
+        packets = subprocess.run(["gpg", "--list-packets"], input=m.group(0), capture_output=True, text=True, encoding="utf-8", errors="replace",
                                  env={"GNUPGHOME": gpg_home(d), "PATH": "/usr/bin:/bin:/usr/local/bin"}).stdout
         fpr = re.search(r"issuer fpr v\d ([0-9A-F]{40})", packets)
         if fpr:
