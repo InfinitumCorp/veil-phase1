@@ -35,12 +35,21 @@ const panels = new WeakMap();      // window -> AppPanel
 let registry = { apps: [] };
 let cumulusId = null;
 
+// Never throws: a missing or damaged registry must not stop init() before the
+// protections it starts. VEIL then runs with no apps and says so in the console.
 function loadRegistry() {
-  const xhr = new XMLHttpRequest();          // chrome:// is local and synchronous-safe at startup
-  xhr.open("GET", REGISTRY_URL, false);
-  xhr.overrideMimeType("application/json");
-  xhr.send();
-  return JSON.parse(xhr.responseText);
+  try {
+    const xhr = new XMLHttpRequest();        // chrome:// is local and synchronous-safe at startup
+    xhr.open("GET", REGISTRY_URL, false);
+    xhr.overrideMimeType("application/json");
+    xhr.send();
+    const parsed = JSON.parse(xhr.responseText);
+    if (!Array.isArray(parsed?.apps)) throw new Error("registry has no apps list");
+    return parsed;
+  } catch (err) {
+    console.error("VEIL: app registry not loaded; running without apps.", err);
+    return { apps: [] };
+  }
 }
 
 /** Catch the Cumulus://ID redirect before the request leaves the browser. */

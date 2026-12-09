@@ -33,7 +33,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  .../veil/AboutVeilHomeChild.sys.mjs           |   9 +
  .../veil/AboutVeilHomeParent.sys.mjs          |  85 +++++
  browser/components/veil/VeilAppPanel.sys.mjs  | 120 +++++++
- browser/components/veil/VeilBrowser.sys.mjs   | 118 +++++++
+ browser/components/veil/VeilBrowser.sys.mjs   | 127 +++++++
  browser/components/veil/VeilCumulusID.sys.mjs | 234 ++++++++++++
  browser/components/veil/VeilSidePanel.sys.mjs |  62 ++++
  browser/components/veil/VeilSignIn.sys.mjs    | 101 ++++++
@@ -50,7 +50,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/jar.mn                |  16 +
  browser/components/veil/moz.build             |  18 +
  .../modules/RemotePageAccessManager.sys.mjs   |  16 +
- 29 files changed, 1704 insertions(+), 2 deletions(-)
+ 29 files changed, 1713 insertions(+), 2 deletions(-)
  create mode 100644 browser/components/veil/AboutVeilHomeChild.sys.mjs
  create mode 100644 browser/components/veil/AboutVeilHomeParent.sys.mjs
  create mode 100644 browser/components/veil/VeilAppPanel.sys.mjs
@@ -453,10 +453,10 @@ index 0000000000000000000000000000000000000000..fb86d57bfdbfc45199d01e80f0a7e3c9
 +}
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ed5f98e7bc4c3cfdff0cfe6132fe5e834411f26d
+index 0000000000000000000000000000000000000000..1b2f7bd9c7adf3e24b1aec72f50677991b4755ed
 --- /dev/null
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,127 @@
 +/* VEIL browser hub: wires VEIL's modules into Tor Browser (patches 0002-0006).
 + *
 + * Called from Tor Browser (patch 0002):
@@ -491,12 +491,21 @@ index 0000000000000000000000000000000000000000..ed5f98e7bc4c3cfdff0cfe6132fe5e83
 +let registry = { apps: [] };
 +let cumulusId = null;
 +
++// Never throws: a missing or damaged registry must not stop init() before the
++// protections it starts. VEIL then runs with no apps and says so in the console.
 +function loadRegistry() {
-+  const xhr = new XMLHttpRequest();          // chrome:// is local and synchronous-safe at startup
-+  xhr.open("GET", REGISTRY_URL, false);
-+  xhr.overrideMimeType("application/json");
-+  xhr.send();
-+  return JSON.parse(xhr.responseText);
++  try {
++    const xhr = new XMLHttpRequest();        // chrome:// is local and synchronous-safe at startup
++    xhr.open("GET", REGISTRY_URL, false);
++    xhr.overrideMimeType("application/json");
++    xhr.send();
++    const parsed = JSON.parse(xhr.responseText);
++    if (!Array.isArray(parsed?.apps)) throw new Error("registry has no apps list");
++    return parsed;
++  } catch (err) {
++    console.error("VEIL: app registry not loaded; running without apps.", err);
++    return { apps: [] };
++  }
 +}
 +
 +/** Catch the Cumulus://ID redirect before the request leaves the browser. */

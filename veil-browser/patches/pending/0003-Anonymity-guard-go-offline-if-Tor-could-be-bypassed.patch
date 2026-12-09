@@ -261,7 +261,7 @@ index 0000000000000000000000000000000000000000..00000000000000000000000000000000
 +  },
 +};
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
-index ed5f98e7bc4c3cfdff0cfe6132fe5e834411f26d..355695a166b12450f12776cdc2e41107f8053294 100644
+index 1b2f7bd9c7adf3e24b1aec72f50677991b4755ed..943c6df681936d71f4fa75da988695eb0f83e481 100644
 --- a/browser/components/veil/VeilBrowser.sys.mjs
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
 @@ -17,6 +17,7 @@
@@ -272,7 +272,7 @@ index ed5f98e7bc4c3cfdff0cfe6132fe5e834411f26d..355695a166b12450f12776cdc2e41107
    AppPanel: "moz-src:///browser/components/veil/VeilAppPanel.sys.mjs",
    CumulusID: "moz-src:///browser/components/veil/VeilCumulusID.sys.mjs",
    VeilSignIn: "moz-src:///browser/components/veil/VeilSignIn.sys.mjs",
-@@ -65,6 +66,7 @@ export const VeilBrowser = {
+@@ -74,6 +75,7 @@ export const VeilBrowser = {
  
    init() {
      registry = loadRegistry();
