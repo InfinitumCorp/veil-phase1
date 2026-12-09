@@ -67,22 +67,36 @@ export function tokenMatches(given, expected) {
   return crypto.timingSafeEqual(a, b);
 }
 
+/**
+ * Sliding-window limiter: at most `max` accepted requests per key in any
+ * `windowMs`. Refused requests are not recorded, so a client that keeps
+ * flooding holds at most `max` timestamps (not one per request, which made
+ * every further request slower) and is let in again once its window clears.
+ */
+export function createRateLimiter({ windowMs, max }, now = Date.now) {
+  const hits = new Map();
+  let lastSweep = now();
+  const limited = key => {
+    const t = now();
+    if (t - lastSweep > windowMs) {                    // forget clients idle for a whole window
+      lastSweep = t;
+      for (const [k, list] of hits) if (!list.some(h => t - h < windowMs)) hits.delete(k);
+    }
+    const list = (hits.get(key) || []).filter(h => t - h < windowMs);
+    hits.set(key, list);
+    if (list.length >= max) return true;
+    list.push(t);
+    return false;
+  };
+  limited.tracked = key => (hits.get(key) || []).length;
+  limited.keys = () => hits.size;
+  return limited;
+}
+
 export function createScalvs({ publicUrl, issuer, clientSecret, dataDir, frameAncestors,
                                apiKey = process.env.ANTHROPIC_API_KEY, model = process.env.SCALVS_MODEL || "claude-sonnet-5-5",
                                serviceToken = process.env.SCALVS_SERVICE_TOKEN || "", fetchImpl = fetch }) {
-  const hits = new Map();
-  let lastSweep = Date.now();
-  const limited = key => {
-    const now = Date.now();
-    if (now - lastSweep > RATE.windowMs) {             // forget clients idle for a whole window
-      lastSweep = now;
-      for (const [k, list] of hits) if (!list.some(t => now - t < RATE.windowMs)) hits.delete(k);
-    }
-    const list = (hits.get(key) || []).filter(t => now - t < RATE.windowMs);
-    list.push(now);
-    hits.set(key, list);
-    return list.length > RATE.max;
-  };
+  const limited = createRateLimiter(RATE);
 
   return createInfinitumApp({
     name: "scalvs", publicUrl, issuer, clientId: "scalvs", clientSecret, dataDir, frameAncestors,

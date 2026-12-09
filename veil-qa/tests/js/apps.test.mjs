@@ -9,7 +9,7 @@ import url from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "../../..");
-const { createScalvs, cleanMessages, askModel, tokenMatches } = await import(url.pathToFileURL(path.join(root, "apps/scalvs/server.mjs")).href);
+const { createScalvs, cleanMessages, askModel, tokenMatches, createRateLimiter } = await import(url.pathToFileURL(path.join(root, "apps/scalvs/server.mjs")).href);
 const { createConductor } = await import(url.pathToFileURL(path.join(root, "apps/cndctr/server.mjs")).href);
 const { listen } = await import(url.pathToFileURL(path.join(root, "infinitum-common/http.mjs")).href);
 
@@ -61,6 +61,20 @@ test("the SCALVS.ai server answers anonymous questions and refuses non-JSON post
     const me = await (await fetch(`http://127.0.0.1:${port}/api/me`)).json();
     assert.equal(me.user, null);
   } finally { server.close(); }
+});
+
+test("the SCALVS.ai rate limit holds at most max timestamps per client, however hard it floods", () => {
+  let clock = 1_000_000;
+  const limited = createRateLimiter({ windowMs: 60_000, max: 20 }, () => clock);
+  for (let i = 0; i < 20; i++) assert.equal(limited("a"), false, `request ${i + 1}`);
+  for (let i = 0; i < 5000; i++) assert.equal(limited("a"), true);
+  assert.equal(limited.tracked("a"), 20);            // refused requests are not stored
+  assert.equal(limited("b"), false);                 // other clients are unaffected
+  clock += 60_000;
+  assert.equal(limited("a"), false);                 // a full window later, "a" may ask again
+  clock += 120_000;
+  limited("c");
+  assert.equal(limited.keys(), 1);                   // idle clients are forgotten
 });
 
 // ---- /CNDCTR/ ----
