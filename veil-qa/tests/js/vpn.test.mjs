@@ -840,3 +840,61 @@ test("closing the bridge ends live tunnel sessions, not just the listener", asyn
     closeAll([proxy, ...binder.servers]);
   }
 });
+
+test("a VPN socket write larger than the output pipe waits for room instead of dropping bytes", async () => {
+  // Stand-ins for the XPCOM pieces xpcomConnection uses: an output pipe that
+  // takes at most ROOM bytes until the "socket" drains it.
+  const WOULD_BLOCK = 0x80470007;
+  const ROOM = 1000;
+  const received = [];
+  let pending = 0;
+  let waiter = null;
+  const output = {
+    writeFrom(src, count) {
+      const n = Math.min(count, ROOM - pending);
+      if (n <= 0) throw Object.assign(new Error("would block"), { result: WOULD_BLOCK });
+      received.push(...src.take(n));
+      pending += n;
+      return n;
+    },
+    asyncWait(cb) { waiter = cb; },
+  };
+  const drain = () => { pending = 0; const cb = waiter; waiter = null; cb?.onOutputStreamReady(output); };
+  const saved = { Cc: globalThis.Cc, Ci: globalThis.Ci, Cr: globalThis.Cr, Services: globalThis.Services };
+  globalThis.Ci = { nsIAsyncInputStream: "in", nsIAsyncOutputStream: "out", nsIBinaryInputStream: "bin", nsIArrayBufferInputStream: "ab" };
+  globalThis.Cr = { NS_BASE_STREAM_WOULD_BLOCK: WOULD_BLOCK, NS_OK: 0 };
+  globalThis.Services = { tm: { currentThread: {} } };
+  globalThis.Cc = {
+    "@mozilla.org/binaryinputstream;1": { createInstance: () => ({ setInputStream() {} }) },
+    "@mozilla.org/io/arraybuffer-input-stream;1": { createInstance: () => {
+      let data = null, pos = 0;
+      return {
+        setData(buf, off, len) { data = new Uint8Array(buf, off, len); pos = 0; },
+        take(n) { const out = data.subarray(pos, pos + n); pos += n; return out; },
+      };
+    } },
+  };
+  try {
+    const transport = {
+      openInputStream: () => ({ QueryInterface: () => ({ asyncWait() {} }) }),
+      openOutputStream: () => ({ QueryInterface: () => output }),
+      close() {},
+    };
+    const conn = vpn.xpcomConnection(transport);
+    const first = Uint8Array.from({ length: 2500 }, (_, i) => i % 251);
+    const second = Uint8Array.from({ length: 300 }, (_, i) => 255 - (i % 7));
+    let firstDone = false, secondDone = false;
+    const a = conn.write(first).then(() => { firstDone = true; });
+    const b = conn.write(second).then(() => { secondDone = true; });
+    first.fill(0);                                    // the caller may reuse its buffer at once
+    await new Promise(r => setImmediate(r));
+    assert.equal(received.length, ROOM);
+    assert.equal(firstDone, false);
+    while (!(firstDone && secondDone)) { drain(); await new Promise(r => setImmediate(r)); }
+    await Promise.all([a, b]);
+    const expected = [...Array.from({ length: 2500 }, (_, i) => i % 251), ...Array.from({ length: 300 }, (_, i) => 255 - (i % 7))];
+    assert.deepEqual(received, expected);              // every byte, in order, nothing twice
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+});

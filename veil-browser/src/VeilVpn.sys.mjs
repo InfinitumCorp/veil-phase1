@@ -523,7 +523,8 @@ function firefoxListen({ host, port, loopbackOnly, onConnection }) {
   return { port: socket.port, close() { try { socket.close(); } catch { /* already closed */ } } };
 }
 
-function xpcomConnection(transport) {
+/** @internal Exported for tests, which stand in for the XPCOM streams. */
+export function xpcomConnection(transport) {
   const { Cc, Ci, Cr, Services } = globalThis;
   const input = transport.openInputStream(0, 0, 0).QueryInterface(Ci.nsIAsyncInputStream);
   const output = transport.openOutputStream(0, 0, 0).QueryInterface(Ci.nsIAsyncOutputStream);
@@ -554,6 +555,39 @@ function xpcomConnection(transport) {
     },
   };
   input.asyncWait(pump, 0, 0, Services.tm.currentThread);
+  // The transport's output is a non-blocking pipe of a few dozen KB. A write
+  // bigger than the room left (an upload faster than the far side reads)
+  // used to throw half-way with no record of what went out, dropping bytes
+  // from the stream. writeFrom reports how much it took; the rest waits until
+  // the pipe has room again, which also slows the sender to the socket's pace.
+  let writing = Promise.resolve();
+  function writeAll(bytes) {
+    if (!bytes.length) return Promise.resolve();
+    const src = Cc["@mozilla.org/io/arraybuffer-input-stream;1"].createInstance(Ci.nsIArrayBufferInputStream);
+    src.setData(bytes.buffer, bytes.byteOffset, bytes.length);
+    let left = bytes.length;
+    return new Promise((resolve, reject) => {
+      const waitForRoom = () => {
+        try {
+          output.asyncWait({ onOutputStreamReady: step }, 0, 0, Services.tm.currentThread);
+        } catch (err) { reject(err); }
+      };
+      const step = () => {
+        try {
+          while (left > 0) {
+            const n = output.writeFrom(src, left);
+            if (!(n > 0)) { waitForRoom(); return; }
+            left -= n;
+          }
+          resolve();
+        } catch (err) {
+          if (err?.result === Cr.NS_BASE_STREAM_WOULD_BLOCK) waitForRoom();
+          else reject(err);
+        }
+      };
+      step();
+    });
+  }
   function wake() {
     while (waiters.length && (buf.length || eof)) waiters.shift()();
   }
@@ -576,10 +610,12 @@ function xpcomConnection(transport) {
       });
     },
     write(bytes) {
-      const raw = Cc["@mozilla.org/binaryoutputstream;1"].createInstance(Ci.nsIBinaryOutputStream);
-      raw.setOutputStream(output);
-      raw.writeByteArray([...bytes], bytes.length);
-      return Promise.resolve();
+      // Writes go one at a time, each finished before the next starts. The
+      // bytes are copied now: the caller may reuse its buffer at once.
+      const copy = Uint8Array.from(bytes);
+      const done = writing.then(() => writeAll(copy));
+      writing = done.catch(() => {});
+      return done;
     },
     close() {
       try { transport.close(Cr.NS_OK); } catch { /* already closed */ }
