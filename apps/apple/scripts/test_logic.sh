@@ -49,12 +49,18 @@ if [[ ! -x "$SWIFT" ]]; then
       exit 1
       ;;
   esac
-  mkdir -p "$CACHE" "$(dirname "$CACHE")"
   TMP="$(mktemp -d)"
   trap 'rm -rf "$TMP"' EXIT
   echo "Downloading Swift ${VERSION} for the logic tests"
   curl -fL --retry 3 -o "$TMP/swift.tar.gz" "$URL"
-  tar -xzf "$TMP/swift.tar.gz" -C "$CACHE" --strip-components=1
+  # Unpack beside the download and move into place only when complete: an
+  # interrupted unpack must not leave a half toolchain that later runs use.
+  mkdir -p "$TMP/swift"
+  tar -xzf "$TMP/swift.tar.gz" -C "$TMP/swift" --strip-components=1
+  rm -f "$TMP/swift.tar.gz"
+  mkdir -p "$(dirname "$CACHE")"
+  rm -rf "$CACHE"
+  mv "$TMP/swift" "$CACHE"
 fi
 
 "$SWIFT" test --package-path "$PACKAGE"
