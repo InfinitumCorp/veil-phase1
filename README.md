@@ -50,6 +50,11 @@ Needs Node 22 or newer and nothing else. In the prototype:
 - **Sign In:** creates or uses a Cumulus://ID; the apps then sign in with one click.
 - **SCALVS.ai** needs a model to answer: set `ANTHROPIC_API_KEY` before `make demo`.
   Without one it says so instead of answering.
+- **Data:** each service keeps its accounts and keys in its data folder
+  (`CID_DATA`, `CNDCTR_DATA`, `SCALVS_DATA`; default `data/` next to each
+  server). A damaged
+  `users.json` / `accounts.json` stops the service with an error instead of
+  being replaced by an empty one; restore it from a backup or move it aside.
 
 The prototype runs on this machine without Tor. In VEIL, every connection goes over Tor.
 
