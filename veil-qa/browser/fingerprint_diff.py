@@ -30,6 +30,11 @@ HERE = Path(__file__).resolve().parent
 # security reviewer signs off: every entry is a way to tell VEIL users apart.
 IGNORE: dict[str, str] = {}
 
+# Top-level signals collector.html always reports. A result without them means
+# the collector didn't run (or the browser blocked it), which is never a pass.
+REQUIRED = ("userAgent", "timezone", "screen", "canvas", "webgl", "fonts", "apis",
+            "mediaQueries", "timerResolutionMs")
+
 
 def serve_collector() -> tuple[http.server.ThreadingHTTPServer, str]:
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(HERE))
@@ -61,7 +66,8 @@ def collect(binary: Path, profile: Path | None, url: str) -> dict:
 
 def flatten(obj, prefix="") -> dict:
     out = {}
-    if isinstance(obj, dict):
+    # An empty object is a value of its own ({} differs from "missing").
+    if isinstance(obj, dict) and (obj or not prefix):
         for k, v in obj.items():
             out.update(flatten(v, f"{prefix}{k}."))
     else:
@@ -80,6 +86,21 @@ def diff(veil: dict, upstream: dict) -> list[dict]:
     return problems
 
 
+def incomplete(fp, who: str) -> list[dict]:
+    """Problems that make a collector result unusable as evidence."""
+    if not isinstance(fp, dict):
+        return [{"signal": "(result)", who: f"collector returned {type(fp).__name__}, not an object"}]
+    return [{"signal": key, who: "(missing)"} for key in REQUIRED if key not in fp]
+
+
+def report(veil, upstream) -> dict:
+    problems = incomplete(veil, "veil") + incomplete(upstream, "upstream")
+    if not problems:
+        problems = diff(veil, upstream)
+    return {"identical": not problems, "differences": problems,
+            "veil": veil, "upstream": upstream, "ignored": IGNORE}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--veil", type=Path, required=True)
@@ -96,13 +117,12 @@ def main(argv=None) -> int:
     finally:
         server.shutdown()
 
-    problems = diff(veil, upstream)
-    report = {"identical": not problems, "differences": problems,
-              "veil": veil, "upstream": upstream, "ignored": IGNORE}
+    result = report(veil, upstream)
+    problems = result["differences"]
     if args.out:
-        args.out.write_text(json.dumps(report, indent=2), encoding="utf-8", newline="\n")
+        args.out.write_text(json.dumps(result, indent=2), encoding="utf-8", newline="\n")
     for p in problems:
-        print(f"DIFFERS {p['signal']}: veil={p['veil']!r} upstream={p['upstream']!r}")
+        print(f"DIFFERS {p['signal']}: veil={p.get('veil')!r} upstream={p.get('upstream')!r}")
     print("IDENTICAL to upstream Tor Browser" if not problems
           else f"FAIL: {len(problems)} signal(s) let a site tell VEIL apart")
     return 0 if not problems else 1

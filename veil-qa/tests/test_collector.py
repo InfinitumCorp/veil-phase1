@@ -43,3 +43,25 @@ def test_diff_flags_every_difference(root):
     problems = fingerprint_diff.diff(a, b)
     assert [p["signal"] for p in problems] == ["apis.webrtc"]
     assert fingerprint_diff.diff(a, a) == []
+
+
+FULL = {"userAgent": "x", "timezone": "UTC", "screen": [1000, 1000], "canvas": "0" * 64, "webgl": {},
+        "fonts": [], "apis": {"webrtc": "undefined"}, "mediaQueries": {}, "timerResolutionMs": 100}
+
+
+@pytest.mark.parametrize("bad", [None, {}, [], "done", {k: v for k, v in FULL.items() if k != "canvas"}])
+def test_missing_or_partial_results_never_pass_the_gate(root, bad):
+    # A collector that never ran (or a browser that returned nothing) must not
+    # read as "identical": two empty results have no differences.
+    sys.path.insert(0, str(root / "veil-qa" / "browser"))
+    import fingerprint_diff
+    assert fingerprint_diff.incomplete(bad, "veil")
+    report = fingerprint_diff.report(bad, bad)
+    assert report["identical"] is False
+    assert fingerprint_diff.report(FULL, FULL)["identical"] is True
+
+
+def test_empty_object_vs_missing_signal_is_a_difference(root):
+    sys.path.insert(0, str(root / "veil-qa" / "browser"))
+    import fingerprint_diff
+    assert [p["signal"] for p in fingerprint_diff.diff({"webgl": {}}, {})] == ["webgl"]
