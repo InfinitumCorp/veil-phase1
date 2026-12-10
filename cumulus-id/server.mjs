@@ -237,6 +237,9 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     if (client.type === "public" && !params.code_challenge) return back("invalid_request");
     if (params.code_challenge && params.code_challenge_method !== "S256") return back("invalid_request");
     if (params.code_challenge && !/^[A-Za-z0-9_-]{43}$/.test(params.code_challenge)) return back("invalid_request");
+    // prompt is a space-separated list (OIDC Core 3.1.2.1); "none" may not be combined.
+    const prompts = String(params.prompt || "").split(" ").filter(Boolean);
+    if (prompts.includes("none") && prompts.length > 1) return back("invalid_request");
     return { params, client };
   }
 
@@ -321,7 +324,10 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       if (checked.error && !checked.redirectable) return html(res, 400, layout("Error", `<h1>Can't sign in</h1><p>${escapeHtml(checked.error)}</p>`)[0]);
       if (checked.error) return errorRedirect(res, checked.params, checked.error);
       const user = currentUser(ctx);
-      if (user && checked.params.prompt !== "login") return issueCode(res, checked.params, user);
+      const prompts = String(checked.params.prompt || "").split(" ");
+      if (user && !prompts.includes("login")) return issueCode(res, checked.params, user);
+      // prompt=none: the app is checking silently and no page may be shown.
+      if (prompts.includes("none")) return errorRedirect(res, checked.params, "login_required");
       const reqBlob = box.sign({ params: checked.params, exp: Date.now() + REQUEST_TTL_MS });
       signInPage(res, ctx, { req: reqBlob, appName: checked.client.name });
     } },

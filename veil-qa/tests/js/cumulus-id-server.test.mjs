@@ -271,3 +271,32 @@ test("a client list that would fail open or fail later stops the server from sta
                 /type must be/);
   assert.equal(fs.existsSync(badDir), false);                  // refused before writing keys or secrets
 });
+
+test("prompt=none never shows a page, and prompt is a space-separated list", async () => {
+  const auth = extra => `${issuer}/authorize?${new URLSearchParams({ response_type: "code", client_id: "scalvs",
+    redirect_uri: APP_CB, scope: "openid", state: "st", ...extra })}`;
+  const b = browser();
+
+  // Not signed in: an app checking silently gets login_required, not a sign-in page.
+  let r = await b.go(auth({ prompt: "none" }));
+  assert.equal(r.status, 303);
+  let loc = new URL(r.headers.get("location"));
+  assert.equal(loc.origin + loc.pathname, APP_CB);
+  assert.equal(loc.searchParams.get("error"), "login_required");
+  assert.equal(loc.searchParams.get("state"), "st");
+
+  // Signed in: prompt=none issues a code straight away.
+  await register(b, { email: "silent@example.com" });
+  r = await b.go(auth({ prompt: "none" }));
+  loc = new URL(r.headers.get("location"));
+  assert.ok(loc.searchParams.get("code"));
+
+  // "login consent" still asks for the password again.
+  r = await b.go(auth({ prompt: "login consent" }));
+  assert.equal(r.status, 200);
+  assert.match(await r.text(), /name="password"/);
+
+  // none together with anything else is invalid.
+  r = await b.go(auth({ prompt: "none login" }));
+  assert.equal(new URL(r.headers.get("location")).searchParams.get("error"), "invalid_request");
+});
