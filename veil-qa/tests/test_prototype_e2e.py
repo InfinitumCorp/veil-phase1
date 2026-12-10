@@ -5,6 +5,7 @@ browser: start page, Mail and Apps, @commands, Cumulus://ID sign-in for VEIL
 and for an app (single sign-on), /CNDCTR/ scheduling and New identity.
 """
 import json
+import os
 import shutil
 import socket
 import subprocess
@@ -12,12 +13,11 @@ import time
 
 import pytest
 
+from conftest import browser_path
+
 
 def _browser():
-    for name in ("google-chrome", "chromium", "chromium-browser"):
-        if shutil.which(name):
-            return shutil.which(name)
-    return None
+    return browser_path()
 
 
 def _free_port():
@@ -29,11 +29,16 @@ def _free_port():
 @pytest.fixture
 def demo(root, tmp_path):
     ports = {k: _free_port() for k in ("cid", "scalvs", "cndctr", "veil")}
-    script = (f'import("{root}/veil-prototype/run-demo.mjs").then(m => m.startDemo('
+    # import() takes a URL: a bare C:\ path is not one, so pass a file:// URL.
+    demo_url = (root / "veil-prototype" / "run-demo.mjs").as_uri()
+    script = (f'import({json.dumps(demo_url)}).then(m => m.startDemo('
               f'{{dataDir: {json.dumps(str(tmp_path))}, ports: {json.dumps(ports)}, quiet: true}}))'
               '.then(() => console.log("ready"))')
+    env = {"PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": str(tmp_path)}
+    if os.name == "nt":  # Windows processes need these to start at all
+        env.update({k: os.environ[k] for k in ("SYSTEMROOT", "PATH", "TEMP", "TMP") if k in os.environ})
     proc = subprocess.Popen(["node", "-e", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                            env={"PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": str(tmp_path)})
+                            encoding="utf-8", env=env)
     line = proc.stdout.readline()
     assert "ready" in line, line + proc.stdout.read()
     yield f"http://localhost:{ports['veil']}"

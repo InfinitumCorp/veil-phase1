@@ -95,6 +95,55 @@ final class AddressInterpreterTests: XCTestCase {
         XCTAssertTrue(HostPolicy.isNonGlobal("0177.0.0.1"))
     }
 
+    func testPublicHostNamesStartingLikeIPv6PrefixesAreAllowed() {
+        for host in ["fdroid.org", "fcbarcelona.com", "fc2.com", "fe80.example", "fd.example"] {
+            XCTAssertFalse(HostPolicy.isNonGlobal(host), host)
+        }
+        for host in ["[fd12:3456::1]", "fc00::1", "fe80::1", "febf::1", "::", "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:c0a8:101"] {
+            XCTAssertTrue(HostPolicy.isNonGlobal(host), host)
+        }
+        XCTAssertFalse(HostPolicy.isNonGlobal("2001:4860:4860::8888"))
+        XCTAssertFalse(HostPolicy.isNonGlobal("::ffff:808:808"))
+    }
+
+    /// Every spelling of a local IPv6 address is local: [0::1] is ::1, and
+    /// IPv4-compatible / NAT64 forms reach the IPv4 address inside them.
+    func testOtherIPv6SpellingsAreNotPublic() throws {
+        for host in ["[0::1]", "::0:1", "0000::0001", "0:0:0:0:0:0:0:0", "::127.0.0.1", "0::ffff:7f00:1",
+                     "::ffff:10.0.0.1", "64:ff9b::7f00:1", "64:ff9b::192.168.0.1", "fe80::1%en0", "ff02::1",
+                     "fec0::1", "FD00::1", "1::2::3", ":::", "::1:2:3:4:5:6:7:8", "1:2:3:4:5:6:7", "gggg::1", "::ffff:1.2.3"] {
+            XCTAssertTrue(HostPolicy.isNonGlobal(host), host)
+        }
+        for host in ["2606:4700::1111", "64:ff9b::808:808", "::ffff:8.8.8.8", "1:2:3:4:5:6:7:8", "2001:db8:0:0:0:0:102:304"] {
+            XCTAssertFalse(HostPolicy.isNonGlobal(host), host)
+        }
+        XCTAssertEqual(HostPolicy.parseIPv6("::ffff:1.2.3.4"), [0, 0, 0, 0, 0, 0xffff, 0x0102, 0x0304])
+        let (registry, _) = try fixtureRegistry()
+        for input in ["https://[0::1]/", "https://[::0:1]:8080/", "http://[::ffff:127.0.0.1]/"] {
+            guard case .blocked = AddressInterpreter.decide(input, registry: registry, settings: .veilDefault) else {
+                return XCTFail(input)
+            }
+        }
+    }
+
+    /// WebKit's URL parser reads all of these as 127.0.0.1 (or another IPv4
+    /// address), so they must not pass as public host names.
+    func testOtherIPv4SpellingsAndTrailingDotsAreNotPublic() throws {
+        for host in ["2130706433", "127.1", "0x7f.0.0.1", "0x7f000001", "0177.0.0.1", "127.0.0.1.",
+                     "localhost.", "printer.local.", "0", "0x", "foo.123", "08.8.8.8", "256.1.1.1"] {
+            XCTAssertTrue(HostPolicy.isNonGlobal(host), host)
+        }
+        for host in ["8.8.8.8", "8.8.8.8.", "example.com", "example.com.", "1password.com", "123.com", "0x.example"] {
+            XCTAssertFalse(HostPolicy.isNonGlobal(host), host)
+        }
+        let (registry, _) = try fixtureRegistry()
+        for input in ["https://2130706433/", "http://127.1/", "https://0x7f.0.0.1/", "https://localhost./"] {
+            guard case .blocked = AddressInterpreter.decide(input, registry: registry, settings: .veilDefault) else {
+                return XCTFail(input)
+            }
+        }
+    }
+
     func testRegistrySortAndHttpsOnly() throws {
         let names = ["+SPCTR™", "ÆTHER™", "/CNDCTR/™", "E(O)N™"]
         XCTAssertEqual(names.sorted { AppRegistry.sortKey($0) < AppRegistry.sortKey($1) }, ["ÆTHER™", "/CNDCTR/™", "E(O)N™", "+SPCTR™"])

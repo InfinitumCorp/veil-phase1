@@ -11,11 +11,14 @@ format-patch output whose commit message carries VEIL trailers (see README).
 from __future__ import annotations
 
 import argparse
+import email.utils
+import os
 import re
 import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass, field
+from email import message_from_string, policy
 from pathlib import Path
 
 TAGS = {"branding", "chrome", "workspace", "update", "network", "fingerprint", "content"}
@@ -43,7 +46,7 @@ def read_series(patch_dir: Path) -> list[Path]:
     if not series.is_file():
         raise FileNotFoundError(f"{series} not found")
     entries = []
-    for raw in series.read_text().splitlines():
+    for raw in series.read_text(encoding="utf-8").splitlines():
         line = raw.split("#", 1)[0].strip()
         if line:
             entries.append(patch_dir / line)
@@ -52,7 +55,7 @@ def read_series(patch_dir: Path) -> list[Path]:
 
 def parse_patch(path: Path, pending: bool = False) -> PatchInfo:
     info = PatchInfo(path)
-    text = path.read_text(errors="replace")
+    text = path.read_text(errors="replace", encoding="utf-8")
     header = text.split("\n---\n", 1)[0]  # commit message part only
 
     m = SUBJECT_RE.search(header)
@@ -153,9 +156,13 @@ def apply(patch_dir: Path, checkout: Path, pending: bool = False) -> int:
     if lint(patch_dir, pending) != 0:
         print("apply: refusing to apply a series that fails lint", file=sys.stderr)
         return 1
-    # Apply the working-tree changes first: it never rewrites content (so binary and
-    # whitespace-exact hunks survive), then make one commit per patch with its message.
-    subjects = []
+    # Each patch is applied to the working tree (git apply never rewrites content, so
+    # binary and whitespace-exact hunks survive), then committed on its own with its
+    # subject. Author, author date and committer date come from the patch itself, so
+    # every builder gets the same commit ids (they are recorded in pin.lock and
+    # compared by compare_builds.py).
+    start = subprocess.run(["git", "-C", str(checkout), "rev-parse", "HEAD"],
+                           capture_output=True, text=True).stdout.strip()
     with tempfile.TemporaryDirectory(prefix="veil-patches-") as tmp:
         for path in read_series(patch_dir):
             print(f"==> git apply {path.name}")
@@ -165,7 +172,7 @@ def apply(patch_dir: Path, checkout: Path, pending: bool = False) -> int:
             # "…:1: patch does not apply" falls back to plain --unidiff-zero. A shallow clone
             # also lacks the patch's blobs, which is the same fallback.
             result = subprocess.run(["git", "-C", str(checkout), "apply", "--unidiff-zero", "--3way", str(attempt)],
-                                    capture_output=True, text=True)
+                                    capture_output=True, text=True, encoding="utf-8", errors="replace")
             if result.returncode != 0:
                 # Hunk headers with a drifted line number: merge by content instead.
                 stale = re.search(r"failed: (\S+):(\d+): patch does not apply", result.stderr)
@@ -175,17 +182,39 @@ def apply(patch_dir: Path, checkout: Path, pending: bool = False) -> int:
                     if actual is not None:
                         fixed = _renumber(attempt, target, wanted - actual)
                         result = subprocess.run(["git", "-C", str(checkout), "apply", "--unidiff-zero", "--3way", str(fixed)],
-                                                capture_output=True, text=True)
+                                                capture_output=True, text=True, encoding="utf-8", errors="replace")
             if result.returncode != 0:
                 print(f"apply: {path.name} did not apply; rebase it onto the new upstream", file=sys.stderr)
                 sys.stderr.write(result.stderr)
-                subprocess.run(["git", "-C", str(checkout), "reset", "-q", "--hard", "HEAD"])
+                # Leave the checkout as it was before the series, not half-applied.
+                subprocess.run(["git", "-C", str(checkout), "reset", "-q", "--hard", start or "HEAD"])
                 return 1
-            subjects.append(_subject(path))
             subprocess.run(["git", "-C", str(checkout), "add", "-A"], check=True)
-    for subject in subjects:
-        subprocess.run(["git", "-C", str(checkout), "commit", "-qm", subject], check=True)
+            subprocess.run(["git", "-C", str(checkout), "-c", "commit.gpgSign=false", "commit", "-q",
+                            "--allow-empty", "-m", _subject(path)], check=True, env=_commit_env(path))
     return 0
+
+
+def _commit_env(path: Path) -> dict[str, str]:
+    """Environment for committing `path`: its From:/Date: as author, and the same date as
+    committer date, so the commit id depends only on the tree, the parent and the patch."""
+    text = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+    msg = message_from_string(text.split("\n\n", 1)[0] + "\n\n", policy=policy.default)
+    name, addr = email.utils.parseaddr(str(msg.get("From", "")))
+    env = dict(os.environ)
+    env["GIT_AUTHOR_NAME"] = name or "VEIL"
+    env["GIT_AUTHOR_EMAIL"] = addr or "veil@veil.invalid"
+    env.setdefault("GIT_COMMITTER_NAME", "VEIL bootstrap")
+    env.setdefault("GIT_COMMITTER_EMAIL", "bootstrap@veil.invalid")
+    date = str(msg.get("Date", "")).strip()
+    try:
+        stamp = email.utils.parsedate_to_datetime(date)
+    except (TypeError, ValueError):
+        stamp = None
+    # A patch without a usable date gets a fixed one: still the same on every builder.
+    when = f"{int(stamp.timestamp())} {stamp.strftime('%z')}" if stamp and stamp.tzinfo else "946684800 +0000"
+    env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = when
+    return env
 
 
 def _hunk_head(patch: Path, target: str) -> str:
@@ -256,8 +285,8 @@ def new(patch_dir: Path, tag: str, subject: str) -> int:
         "VEIL-Reason: REPLACE with one line on why this is needed\n"
         f"{reviewers}"
         "---\n"
-        "Replace this template with `git format-patch` output for the commit.\n")
-    with (patch_dir / "series").open("a") as fh:
+        "Replace this template with `git format-patch` output for the commit.\n", encoding="utf-8", newline="\n")
+    with (patch_dir / "series").open("a", encoding="utf-8", newline="\n") as fh:
         fh.write(path.name + "\n")
     print(f"created {path} (template: replace with real format-patch output)")
     return 0

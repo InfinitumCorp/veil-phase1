@@ -230,6 +230,15 @@ export async function encodeChunk(session, payload) {
   return concat(await seal(session, len), await seal(session, payload));
 }
 
+/** Seal any amount of data as consecutive chunks of at most 65535 bytes. */
+export async function encodeChunks(session, payload) {
+  const parts = [];
+  for (let at = 0; at < payload.length; at += 65535) {
+    parts.push(await encodeChunk(session, payload.subarray(at, at + 65535)));
+  }
+  return concat(...parts);
+}
+
 export async function readChunk(reader, session) {
   const lenBytes = await open(session, await reader.exact(2 + 16));
   const n = view(lenBytes).getUint16(0);
@@ -319,7 +328,19 @@ async function pump(read, write) {
   }
 }
 
-async function handleClient(client, node, now) {
+/**
+ * Run both directions of a session until either one ends. Tor is the only
+ * client and never half-closes, so one side ending means the session is
+ * over; waiting for the other direction left Tor holding a dead link to its
+ * guard (when the node dropped it) until Tor next wrote. The caller closes
+ * both sockets, which ends the remaining direction; its error is dropped.
+ */
+async function untilEitherEnds(flows) {
+  for (const flow of flows) flow.catch(() => {});
+  await Promise.race(flows);
+}
+
+async function handleClient(client, node, now, open = new Set()) {
   const reader = buffered(client);
   let replied = false;
   const fail = async code => {
@@ -353,8 +374,10 @@ async function handleClient(client, node, now) {
     await fail(0x05);
     return;
   }
+  open.add(upstream);
   const upstreamReader = buffered(upstream);
   const shutdown = () => {
+    open.delete(upstream);
     try { client.close(); } catch { /* already closed */ }
     try { upstream.close(); } catch { /* already closed */ }
   };
@@ -364,7 +387,7 @@ async function handleClient(client, node, now) {
       await readHttpConnect(upstreamReader);
       replied = true;
       await client.write(socksReply(0x00));
-      await Promise.all([
+      await untilEitherEnds([
         pump(() => readPayload(reader), data => upstream.write(data)),
         pump(() => readPayload(upstreamReader), data => client.write(data)),
       ]);
@@ -379,9 +402,9 @@ async function handleClient(client, node, now) {
       const response = readServerHandshake(upstreamReader, node.key, salt, now);
       let serverSession = null;
       let initial = null;
-      await Promise.all([
+      await untilEitherEnds([
         pump(() => readPayload(reader), async data => {
-          await upstream.write(await encodeChunk(handshake.session, data));
+          await upstream.write(await encodeChunks(handshake.session, data));
         }),
         (async () => {
           const opened = await response;
@@ -430,22 +453,37 @@ export async function startBridge({ node, listen, connect, now = () => Date.now(
   const bound = node.transport === "shadowsocks-2022"
     ? { ...node, connect, key: node.key }
     : { ...node, connect };
+  // Every accepted and upstream socket, so close() ends live sessions too:
+  // after New Identity or a fail-closed, nothing keeps using the old tunnel.
+  const open = new Set();
+  let closed = false;
   let listener;
   listener = await listen({
     host: "127.0.0.1",
     port: 0,
     loopbackOnly: true,
     onConnection(conn) {
-      handleClient(conn, bound, now).catch(() => {
+      if (closed) {
         try { conn.close(); } catch { /* already closed */ }
-      });
+        return;
+      }
+      open.add(conn);
+      handleClient(conn, bound, now, open).catch(() => {
+        try { conn.close(); } catch { /* already closed */ }
+      }).finally(() => open.delete(conn));
     },
   });
   if (!listener || listener.port < 1) throw new VpnError("tunnel-down");
   return {
     port: listener.port,
+    get openConnections() { return open.size; },
     close() {
+      closed = true;
       try { listener.close(); } catch { /* already closed */ }
+      for (const conn of [...open]) {
+        try { conn.close(); } catch { /* already closed */ }
+      }
+      open.clear();
     },
   };
 }

@@ -65,3 +65,25 @@ test("running a command opens the panel with the prompt", () => {
   assert.equal(calls.filter(c => c[0] === "hide").length, 0);
   assert.equal(run("not a command", p), null);
 });
+
+test("a long prompt is never cut inside an emoji (the panel address stays encodable)", () => {
+  const input = "@scalvs " + "a".repeat(MAX_PROMPT - 1) + "\u{1F600}tail";
+  const cmd = parse(input);
+  assert.ok(cmd.prompt.length <= MAX_PROMPT);
+  assert.ok(!/[\uD800-\uDBFF]$/.test(cmd.prompt), "prompt ends with half a surrogate pair");
+  assert.doesNotThrow(() => panelUrl("https://scalvs.example/", cmd.prompt));
+  const shown = [];
+  const appPanel = new AppPanel({ registry: REGISTRY, panel: { show: o => shown.push(o), hide() {}, setWidth() {} } });
+  assert.doesNotThrow(() => run(input, appPanel));
+  assert.equal(shown.length, 1);
+});
+
+test("a lone surrogate typed in the address bar doesn't break the command", () => {
+  const cmd = parse("@scalvs hi \uD83D there");
+  assert.doesNotThrow(() => encodeURIComponent(cmd.prompt));
+});
+
+test("a damaged registry entry doesn't break address-bar suggestions", () => {
+  assert.doesNotThrow(() => suggestion("@scalvs hi", { apps: [null, ...REGISTRY.apps] }));
+  assert.ok(suggestion("@scalvs hi", { apps: [null, ...REGISTRY.apps] }));
+});

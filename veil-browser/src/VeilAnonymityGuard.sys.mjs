@@ -47,6 +47,15 @@ export const RULES = Object.freeze([
     why: "DNS lookups must go through Tor",
   },
   {
+    // Since Firefox 128 remote DNS for SOCKS v5 has its own preference
+    // (socks_remote_dns above is SOCKS v4's). Tor's proxy is SOCKS v5, so this
+    // is the one that decides where names are resolved. Unset only on engines
+    // older than the split, where socks_remote_dns covers v5 too.
+    pref: "network.proxy.socks5_remote_dns",
+    ok: v => v === true || v === undefined,
+    why: "DNS lookups must go through Tor (SOCKS v5)",
+  },
+  {
     pref: "network.proxy.failover_direct",
     ok: v => v === false || v === undefined,
     why: "the browser must never fall back to a direct connection",

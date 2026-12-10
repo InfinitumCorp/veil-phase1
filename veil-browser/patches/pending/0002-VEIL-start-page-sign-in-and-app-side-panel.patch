@@ -20,7 +20,6 @@ Cumulus://ID sign-in flow, and the side panel for VEIL's apps.
 
 VEIL-Tag: chrome
 VEIL-Reason: VEIL's start page and apps replace about:tor
-Reviewed-by: Release engineering <release@theinfinitumcorporation.com>
 ---
  browser/app/profile/000-tor-browser.js        |   2 +-
  browser/base/content/browser-init.js          |   5 +
@@ -34,10 +33,10 @@ Reviewed-by: Release engineering <release@theinfinitumcorporation.com>
  .../veil/AboutVeilHomeChild.sys.mjs           |   9 +
  .../veil/AboutVeilHomeParent.sys.mjs          |  85 +++++
  browser/components/veil/VeilAppPanel.sys.mjs  | 120 +++++++
- browser/components/veil/VeilBrowser.sys.mjs   | 118 +++++++
- browser/components/veil/VeilCumulusID.sys.mjs | 214 ++++++++++++
+ browser/components/veil/VeilBrowser.sys.mjs   | 141 +++++++
+ browser/components/veil/VeilCumulusID.sys.mjs | 275 ++++++++++++
  browser/components/veil/VeilSidePanel.sys.mjs |  62 ++++
- browser/components/veil/VeilSignIn.sys.mjs    | 101 ++++++
+ browser/components/veil/VeilSignIn.sys.mjs    | 105 ++++++
  .../veil/content/generated/.gitignore         |   3 +
  .../components/veil/content/home/home.html    |  60 ++++
  browser/components/veil/content/home/home.js  | 178 ++++++++++
@@ -51,7 +50,7 @@ Reviewed-by: Release engineering <release@theinfinitumcorporation.com>
  browser/components/veil/jar.mn                |  16 +
  browser/components/veil/moz.build             |  18 +
  .../modules/RemotePageAccessManager.sys.mjs   |  16 +
- 29 files changed, 1684 insertions(+), 2 deletions(-)
+ 29 files changed, 1772 insertions(+), 2 deletions(-)
  create mode 100644 browser/components/veil/AboutVeilHomeChild.sys.mjs
  create mode 100644 browser/components/veil/AboutVeilHomeParent.sys.mjs
  create mode 100644 browser/components/veil/VeilAppPanel.sys.mjs
@@ -454,10 +453,10 @@ index 0000000000000000000000000000000000000000..fb86d57bfdbfc45199d01e80f0a7e3c9
 +}
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ed5f98e7bc4c3cfdff0cfe6132fe5e834411f26d
+index 0000000000000000000000000000000000000000..2603b79bd5bbd5ce17afdc98c9d5471d715a45e5
 --- /dev/null
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,141 @@
 +/* VEIL browser hub: wires VEIL's modules into Tor Browser (patches 0002-0006).
 + *
 + * Called from Tor Browser (patch 0002):
@@ -478,6 +477,7 @@ index 0000000000000000000000000000000000000000..ed5f98e7bc4c3cfdff0cfe6132fe5e83
 +const lazy = {};
 +ChromeUtils.defineESModuleGetters(lazy, {
 +  AppPanel: "moz-src:///browser/components/veil/VeilAppPanel.sys.mjs",
++  appEntry: "moz-src:///browser/components/veil/VeilAppPanel.sys.mjs",
 +  CumulusID: "moz-src:///browser/components/veil/VeilCumulusID.sys.mjs",
 +  VeilSignIn: "moz-src:///browser/components/veil/VeilSignIn.sys.mjs",
 +  createSidePanel: "moz-src:///browser/components/veil/VeilSidePanel.sys.mjs",
@@ -492,12 +492,21 @@ index 0000000000000000000000000000000000000000..ed5f98e7bc4c3cfdff0cfe6132fe5e83
 +let registry = { apps: [] };
 +let cumulusId = null;
 +
++// Never throws: a missing or damaged registry must not stop init() before the
++// protections it starts. VEIL then runs with no apps and says so in the console.
 +function loadRegistry() {
-+  const xhr = new XMLHttpRequest();          // chrome:// is local and synchronous-safe at startup
-+  xhr.open("GET", REGISTRY_URL, false);
-+  xhr.overrideMimeType("application/json");
-+  xhr.send();
-+  return JSON.parse(xhr.responseText);
++  try {
++    const xhr = new XMLHttpRequest();        // chrome:// is local and synchronous-safe at startup
++    xhr.open("GET", REGISTRY_URL, false);
++    xhr.overrideMimeType("application/json");
++    xhr.send();
++    const parsed = JSON.parse(xhr.responseText);
++    if (!Array.isArray(parsed?.apps)) throw new Error("registry has no apps list");
++    return parsed;
++  } catch (err) {
++    console.error("VEIL: app registry not loaded; running without apps.", err);
++    return { apps: [] };
++  }
 +}
 +
 +/** Catch the Cumulus://ID redirect before the request leaves the browser. */
@@ -508,6 +517,10 @@ index 0000000000000000000000000000000000000000..ed5f98e7bc4c3cfdff0cfe6132fe5e83
 +    const url = channel.URI.spec;
 +    if (!cumulusId.isRedirect(url)) return;
 +    channel.cancel(Cr.NS_BINDING_ABORTED);    // the code never goes to any server
++    // Only a tab's own navigation is a sign-in redirect. A page that loads the
++    // address as an image, script or frame must not finish (or spoil) a
++    // sign-in, and must not get its tab closed.
++    if (channel.loadInfo?.externalContentPolicyType !== Ci.nsIContentPolicy.TYPE_DOCUMENT) return;
 +    const browser = channel.loadInfo?.browsingContext?.top?.embedderElement;
 +    const win = browser?.ownerGlobal;
 +    const tab = win?.gBrowser?.getTabForBrowser(browser);
@@ -543,9 +556,16 @@ index 0000000000000000000000000000000000000000..ed5f98e7bc4c3cfdff0cfe6132fe5e83
 +    const side = lazy.createSidePanel(win, {
 +      onClose: () => appPanel.close(),
 +      onOpenInTab: () => {
-+        const app = registry.apps.find(a => a.id === appPanel.openId);
++        // The same checked address the panel loads (https, no credentials):
++        // a trusted tab must never open an unchecked registry value.
++        let entry = null;
++        try {
++          entry = lazy.appEntry(registry, appPanel.openId);
++        } catch (err) {
++          console.error("VEIL: app can't be opened in a tab.", err);
++        }
 +        appPanel.close();
-+        if (app) win.gBrowser.selectedTab = win.gBrowser.addTrustedTab(app.url);
++        if (entry) win.gBrowser.selectedTab = win.gBrowser.addTrustedTab(entry.url);
 +      },
 +      onResize: px => appPanel.resize(px),
 +    });
@@ -555,9 +575,11 @@ index 0000000000000000000000000000000000000000..ed5f98e7bc4c3cfdff0cfe6132fe5e83
 +    // The "Anonymous" chip: anonymous unless signed in to Cumulus://ID.
 +    const chip = win.document.getElementById("veil-anonymous-chip");
 +    if (chip) {
++      // VeilSignIn always sends an object; only signedIn says who is signed in.
 +      const unsubscribe = lazy.VeilSignIn.subscribe(account => {
-+        chip.textContent = account ? "Signed in" : "Anonymous";
-+        chip.toggleAttribute("signed-in", !!account);
++        const signedIn = account?.signedIn === true;
++        chip.textContent = signedIn ? "Signed in" : "Anonymous";
++        chip.toggleAttribute("signed-in", signedIn);
 +      });
 +      win.addEventListener("unload", unsubscribe, { once: true });
 +    }
@@ -578,10 +600,10 @@ index 0000000000000000000000000000000000000000..ed5f98e7bc4c3cfdff0cfe6132fe5e83
 +};
 diff --git a/browser/components/veil/VeilCumulusID.sys.mjs b/browser/components/veil/VeilCumulusID.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..fb2c7887f652eba45d4a04c5f0fa0f845aa43134
+index 0000000000000000000000000000000000000000..f8cf65dd7d21d3dabc856c8906bebabfd1c6c800
 --- /dev/null
 +++ b/browser/components/veil/VeilCumulusID.sys.mjs
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,275 @@
 +/* VEIL sign-in with Cumulus://ID.
 + *
 + * "Sign In" on the start page runs a standard OpenID Connect sign-in
@@ -661,11 +683,16 @@ index 0000000000000000000000000000000000000000..fb2c7887f652eba45d4a04c5f0fa0f84
 +export function decodeIdToken(jwt) {
 +  const parts = typeof jwt === "string" ? jwt.split(".") : [];
 +  if (parts.length !== 3) throw new CumulusIDError("ID token is malformed");
++  let claims;
 +  try {
-+    return JSON.parse(b64urlDecode(parts[1]));
++    claims = JSON.parse(b64urlDecode(parts[1]));
 +  } catch {
 +    throw new CumulusIDError("ID token payload is unreadable");
 +  }
++  if (!claims || typeof claims !== "object" || Array.isArray(claims)) {
++    throw new CumulusIDError("ID token payload is not a claims object");
++  }
++  return claims;
 +}
 +
 +/**
@@ -684,19 +711,48 @@ index 0000000000000000000000000000000000000000..fb2c7887f652eba45d4a04c5f0fa0f84
 +  if (typeof claims.sub !== "string" || !claims.sub) throw new CumulusIDError("ID token has no subject");
 +}
 +
++// How long the token exchange may take before the sign-in is given up on.
++const TOKEN_TIMEOUT_MS = 60_000;
++
++function timers() {
++  if (typeof globalThis.setTimeout === "function") return globalThis;
++  return globalThis.ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
++}
++
++/** Run work(signal), rejecting (and aborting the signal) after `ms`. */
++async function withDeadline(work, ms) {
++  const { setTimeout, clearTimeout } = timers();
++  const abort = typeof AbortController === "function" ? new AbortController() : null;
++  let timer;
++  const expired = new Promise((_, reject) => {
++    timer = setTimeout(() => {
++      abort?.abort();
++      reject(new CumulusIDError("Cumulus://ID did not answer in time"));
++    }, ms);
++  });
++  try {
++    return await Promise.race([expired, work(abort?.signal)]);
++  } finally {
++    clearTimeout(timer);
++  }
++}
++
 +export class CumulusID {
 +  /**
 +   * deps: { registry, openTab(url, opts), fetch(url, init), now(), crypto }
 +   * fetch must be the browser's own fetch, which goes over Tor.
 +   */
-+  constructor({ registry, openTab, fetch, now = () => Date.now(), crypto = globalThis.crypto, allowLoopbackHttp = false }) {
++  constructor({ registry, openTab, fetch, now = () => Date.now(), crypto = globalThis.crypto, allowLoopbackHttp = false,
++                tokenTimeoutMs = TOKEN_TIMEOUT_MS }) {
 +    this.config = readConfig(registry, { allowLoopbackHttp });
 +    this.openTab = openTab;
 +    this.fetch = fetch;
++    this.tokenTimeoutMs = tokenTimeoutMs;
 +    this.now = now;
 +    this.crypto = crypto;
 +    this.pending = null;
 +    this.session = null;      // { sub, name, idToken, accessToken, expiresAt } in memory only
++    this.generation = 0;      // bumped by forget(): a sign-in started before it must not land after it
 +  }
 +
 +  get enabled() {
@@ -743,31 +799,57 @@ index 0000000000000000000000000000000000000000..fb2c7887f652eba45d4a04c5f0fa0f84
 +  async handleRedirect(address) {
 +    if (!this.isRedirect(address)) throw new CumulusIDError("not the Cumulus://ID redirect address");
 +    const pending = this.pending;
-+    this.pending = null;                       // one use only, success or failure
 +    if (!pending) throw new CumulusIDError("no sign-in was started");
-+    if (this.now() - pending.startedAt > PENDING_TTL_MS) throw new CumulusIDError("sign-in took too long; try again");
++    if (this.now() - pending.startedAt > PENDING_TTL_MS) {
++      this.pending = null;
++      throw new CumulusIDError("sign-in took too long; try again");
++    }
++    // Checked before the sign-in is used up: any page can send a navigation to
++    // the redirect address with a made-up state, and that must not cancel the
++    // sign-in the user is doing in the other tab.
++    if (new URL(address).searchParams.get("state") !== pending.state) {
++      throw new CumulusIDError("sign-in state does not match");
++    }
++    this.pending = null;                       // one use only from here, success or failure
++    const generation = this.generation;
++    const stillCurrent = () => {
++      // New Identity (or Sign Out) while the token request was in flight:
++      // the old account must not come back into the new identity.
++      if (this.generation !== generation) throw new CumulusIDError("sign-in was cancelled by New Identity");
++    };
 +
 +    const params = new URL(address).searchParams;
-+    if (params.get("state") !== pending.state) throw new CumulusIDError("sign-in state does not match");
 +    if (params.get("error")) throw new CumulusIDError(`Cumulus://ID refused sign-in: ${params.get("error")}`);
 +    const code = params.get("code");
 +    if (!code) throw new CumulusIDError("Cumulus://ID returned no code");
 +
-+    const response = await this.fetch(this.config.token_url, {
-+      method: "POST",
-+      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-+      body: new URLSearchParams({
-+        grant_type: "authorization_code",
-+        code,
-+        redirect_uri: this.config.redirect_uri,
-+        client_id: this.config.client_id,
-+        code_verifier: pending.verifier,
-+      }).toString(),
-+      credentials: "omit",
-+      referrerPolicy: "no-referrer",
-+    });
-+    if (!response.ok) throw new CumulusIDError(`token request failed (${response.status})`);
-+    const tokens = await response.json();
++    // One deadline for the whole exchange (over Tor a circuit can stall):
++    // a token endpoint that never answers fails this sign-in instead of
++    // leaving it hanging.
++    const tokens = await withDeadline(async signal => {
++      const response = await this.fetch(this.config.token_url, {
++        method: "POST",
++        headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
++        body: new URLSearchParams({
++          grant_type: "authorization_code",
++          code,
++          redirect_uri: this.config.redirect_uri,
++          client_id: this.config.client_id,
++          code_verifier: pending.verifier,
++        }).toString(),
++        credentials: "omit",
++        referrerPolicy: "no-referrer",
++        ...(signal ? { signal } : {}),
++      });
++      stillCurrent();
++      if (!response.ok) throw new CumulusIDError(`token request failed (${response.status})`);
++      try {
++        return await response.json();
++      } catch {
++        throw new CumulusIDError("token response is unreadable");
++      }
++    }, this.tokenTimeoutMs);
++    stillCurrent();
 +    if (!tokens || typeof tokens.id_token !== "string") throw new CumulusIDError("no ID token returned");
 +
 +    const claims = decodeIdToken(tokens.id_token);
@@ -792,6 +874,7 @@ index 0000000000000000000000000000000000000000..fb2c7887f652eba45d4a04c5f0fa0f84
 +
 +  /** Sign out, and New Identity: forget everything. */
 +  forget() {
++    this.generation += 1;
 +    this.pending = null;
 +    this.session = null;
 +  }
@@ -866,10 +949,10 @@ index 0000000000000000000000000000000000000000..6d7b6e6db6afb5e8b23ce05362d1e318
 +}
 diff --git a/browser/components/veil/VeilSignIn.sys.mjs b/browser/components/veil/VeilSignIn.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ce9b0531a15aa67a21689dff456c4b3f48314f82
+index 0000000000000000000000000000000000000000..84723788b9a5cc85d28259438d94c6525020e30e
 --- /dev/null
 +++ b/browser/components/veil/VeilSignIn.sys.mjs
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,105 @@
 +/* VEIL Sign In: the browser side of the "Sign In" link on the start page.
 + *
 + * VEIL stays anonymous at the network level whether or not the user signs
@@ -942,7 +1025,11 @@ index 0000000000000000000000000000000000000000..ce9b0531a15aa67a21689dff456c4b3f
 +      this.setAccount(account);
 +      return account;
 +    } catch (err) {
-+      this.setAccount({ signedIn: false });
++      // A failed or forged redirect (any page can navigate to the redirect
++      // address) leaves an existing session alone: show what is really held.
++      let still = false;
++      try { still = typeof cumulusId.signedIn === "function" && cumulusId.signedIn() === true; } catch { still = false; }
++      if (!still) this.setAccount({ signedIn: false });
 +      throw err;
 +    }
 +  },

@@ -88,3 +88,9 @@ python3 tools/veil_patches.py lint patches/
 python3 tools/veil_patches.py new patches/ --tag chrome --subject "Add VEIL about:home"
 python3 tools/veil_patches.py apply patches/ ../work/tor-browser
 ```
+
+`apply` makes one commit per patch. The commit takes its author and dates from
+the patch's `From:` and `Date:` headers, so two builders that apply the same
+series to the same upstream get the same commit ids. Those ids are recorded
+in `pin.lock` and compared by `compare_builds.py`. If a patch does not apply,
+the checkout goes back to where it was before the series.

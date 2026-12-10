@@ -151,6 +151,34 @@ test("BLAKE3 matches the published empty-string and abc vectors", () => {
     "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85");
 });
 
+test("BLAKE3 multi-block chunks and the SS2022 subkey match a reference implementation", () => {
+  // Input bytes i % 251, as in BLAKE3's test_vectors.json. Block and chunk
+  // edges (63/64/65, 127/128/129, 1023/1024) exercise the CHUNK_START and
+  // CHUNK_END handling; values from an independent BLAKE3 implementation
+  // that reproduces the published vectors.
+  const hex = bytes => [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
+  const pattern = n => Uint8Array.from({ length: n }, (_, i) => i % 251);
+  const plain = {
+    1: "2d3adedff11b61f14c886e35afa036736dcd87a74d27b5c1510225d0f592e213",
+    63: "e9bc37a594daad83be9470df7f7b3798297c3d834ce80ba85d6e207627b7db7b",
+    64: "4eed7141ea4a5cd4b788606bd23f46e212af9cacebacdc7d1f4c6dc7f2511b98",
+    65: "de1e5fa0be70df6d2be8fffd0e99ceaa8eb6e8c93a63f2d8d1c30ecb6b263dee",
+    127: "d81293fda863f008c09e92fc382a81f5a0b4a1251cba1634016a0f86a6bd640d",
+    128: "f17e570564b26578c33bb7f44643f539624b05df1a76c81f30acd548c44b45ef",
+    129: "683aaae9f3c5ba37eaaf072aed0f9e30bac0865137bae68b1fde4ca2aebdcb12",
+    1023: "10108970eeda3eb932baac1428c7a2163b0e924c9a9e25b35bba72b28f70bd11",
+    1024: "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7",
+  };
+  for (const [n, want] of Object.entries(plain)) assert.equal(hex(blake.blake3(pattern(+n))), want, `length ${n}`);
+  assert.throws(() => blake.blake3(pattern(1025)), /exceeds one chunk/);
+  // derive_key("shadowsocks 2022 session subkey", psk || salt) for AES-128 and AES-256 keys.
+  const subkeys = { 16: "bc32fb8d5205f7b84f9691dfb9f04ff3", 32: "374fca03e4dae7f998fd7e59c1edfcc8e3197f4db1c19ca1671be3b66a92ddda" };
+  for (const [n, want] of Object.entries(subkeys)) {
+    const material = pattern(2 * n);
+    assert.equal(hex(blake.sessionSubkey(material.subarray(0, +n), material.subarray(+n))), want, `${n}-byte key`);
+  }
+});
+
 test("off by default does not touch Tor, sockets, or the directory", async () => {
   const log = [];
   const prefs = memPrefs({ ...LEAK_SAFE });
@@ -326,6 +354,8 @@ test("leak rules refuse WebRTC, direct fallback, and DNS prefetch before any dia
   assert.equal(problems[0].pref, "media.peerconnection.enabled");
   assert.ok(leakProblems(name => ({ ...LEAK_SAFE, "network.proxy.failover_direct": true }[name])).length);
   assert.ok(leakProblems(name => ({ ...LEAK_SAFE, "network.proxy.socks_remote_dns": false }[name])).length);
+  assert.ok(leakProblems(name => ({ ...LEAK_SAFE, "network.proxy.socks5_remote_dns": false }[name])).length);
+  assert.deepEqual(leakProblems(name => ({ ...LEAK_SAFE, "network.proxy.socks5_remote_dns": true }[name])), []);
 });
 
 test("HTTP CONNECT routes through the mock node and does not dial or resolve the destination", async () => {
@@ -696,4 +726,321 @@ test("errors do not contain the credential", () => {
       "veil.vpn.password": secret,
     }[name]),
   }), err => err.code === "host-not-allowed" && !String(err).includes(secret) && !JSON.stringify(err).includes(secret));
+});
+
+test("a block flag left over from the last session is cleared when the VPN is off", async () => {
+  const prefs = memPrefs({ ...LEAK_SAFE, "veil.vpn.blocked": true });
+  const tor = torDouble();
+  const controller = new VeilVpnController({ prefs, tor, listen: async () => { throw new Error("no"); }, connect: async () => { throw new Error("no"); } });
+  await controller.start();
+  assert.equal(prefs.values["veil.vpn.blocked"], false);
+  assert.deepEqual(tor.sets, []);
+});
+
+test("a block flag left over from the last session is cleared once the tunnel is up", async () => {
+  const prefs = memPrefs({ ...LEAK_SAFE, "veil.vpn.enabled": true, "veil.vpn.server": "127.0.0.1", "veil.vpn.port": 9,
+                           "veil.vpn.blocked": true });
+  const tor = torDouble();
+  const binder = listenLoopback([]);
+  const controller = new VeilVpnController({ prefs, tor, allowLoopback: true, listen: spec => binder.listen(spec),
+                                             connect: async () => { throw new VpnError("tunnel-down"); } });
+  try {
+    controller.start();
+    await controller.noteCredential({ username: "veil", password: "from-login" });
+    assert.equal(controller.lastError, null);
+    assert.equal(prefs.values["veil.vpn.blocked"], false);
+  } finally {
+    controller.prefs.write("veil.vpn.enabled", false);
+    await controller.chain;
+    closeAll(binder.servers);
+  }
+});
+
+test("a directory that never answers fails closed instead of stalling the VPN", async () => {
+  const prefs = memPrefs({ ...LEAK_SAFE, "veil.vpn.enabled": true, "veil.vpn.directory": PUBLIC_DIRECTORY });
+  const tor = torDouble();
+  const binder = listenLoopback([]);
+  let signal = null;
+  const controller = new VeilVpnController({
+    prefs, tor, directoryTimeoutMs: 30,
+    fetch: (u, init) => { signal = init.signal; return new Promise(() => {}); },
+    listen: spec => binder.listen(spec),
+    connect: async () => { throw new Error("no"); },
+  });
+  try {
+    await controller.start();
+    assert.equal(controller.lastError, "directory-timeout");
+    assert.equal(prefs.values["veil.vpn.blocked"], true);
+    assert.equal(signal?.aborted, true);
+    assert.equal(tor.current.host, "127.0.0.1");             // sealed: Tor points at a dead loopback port
+  } finally {
+    closeAll(binder.servers);
+  }
+});
+
+test("Shadowsocks 2022 splits writes larger than one chunk", async () => {
+  const key = new Uint8Array(32);
+  crypto.getRandomValues(key);
+  const salt = new Uint8Array(32);
+  crypto.getRandomValues(salt);
+  const now = () => 1_700_000_000_000;
+  const client = await encodeClientHandshake({ key, salt, host: "big.example", port: 443, now });
+  const payload = new Uint8Array(70_000).map((_, i) => i & 0xff);
+  await assert.rejects(encodeChunk(client.session, payload), err => err.code === "bad-chunk");
+  let buf = tunnel.concat(client.bytes, await tunnel.encodeChunks(client.session, payload));
+  const reader = {
+    async exact(n) {
+      if (buf.length < n) throw new VpnError("eof");
+      const out = buf.slice(0, n);
+      buf = buf.slice(n);
+      return out;
+    },
+  };
+  const request = await readClientHandshake(reader, key, now);
+  const first = await readChunk(reader, request.session);
+  const second = await readChunk(reader, request.session);
+  assert.equal(first.length, 65535);
+  assert.equal(second.length, 70_000 - 65535);
+  assert.deepEqual(tunnel.concat(first, second), payload);
+});
+
+test("closing the bridge ends live tunnel sessions, not just the listener", async () => {
+  const proxy = await listenPort(socket => {
+    socket.once("data", () => socket.write("HTTP/1.1 200 Connection Established\r\n\r\n"));
+  });
+  const binder = listenLoopback([]);
+  const connect = async spec => {
+    const socket = net.connect({ host: spec.host, port: spec.port });
+    await once(socket, "connect");
+    return wrap(socket);
+  };
+  const bridge = await startBridge({
+    node: { transport: "http-connect", host: "127.0.0.1", port: proxy.address().port, tls: false,
+            username: "veil", password: "x", connect },
+    listen: spec => binder.listen(spec),
+    connect,
+  });
+  try {
+    const socket = net.connect({ host: "127.0.0.1", port: bridge.port });
+    await once(socket, "connect");
+    const conn = wrap(socket);
+    const reader = buffered(conn);
+    await conn.write(Uint8Array.of(5, 1, 0));
+    await reader.exact(2);
+    const name = text.encode("held.example");
+    await conn.write(tunnel.concat(Uint8Array.of(5, 1, 0, 3, name.length), name, Uint8Array.of(1, 187)));
+    assert.equal((await reader.exact(10))[1], 0);
+    assert.ok(bridge.openConnections >= 1);
+    const closed = once(socket, "close");
+    bridge.close();
+    await closed;
+    assert.equal(bridge.openConnections, 0);
+  } finally {
+    bridge.close();
+    closeAll([proxy, ...binder.servers]);
+  }
+});
+
+test("a VPN socket write larger than the output pipe waits for room instead of dropping bytes", async () => {
+  // Stand-ins for the XPCOM pieces xpcomConnection uses: an output pipe that
+  // takes at most ROOM bytes until the "socket" drains it.
+  const WOULD_BLOCK = 0x80470007;
+  const ROOM = 1000;
+  const received = [];
+  let pending = 0;
+  let waiter = null;
+  const output = {
+    writeFrom(src, count) {
+      const n = Math.min(count, ROOM - pending);
+      if (n <= 0) throw Object.assign(new Error("would block"), { result: WOULD_BLOCK });
+      received.push(...src.take(n));
+      pending += n;
+      return n;
+    },
+    asyncWait(cb) { waiter = cb; },
+  };
+  const drain = () => { pending = 0; const cb = waiter; waiter = null; cb?.onOutputStreamReady(output); };
+  const saved = { Cc: globalThis.Cc, Ci: globalThis.Ci, Cr: globalThis.Cr, Services: globalThis.Services };
+  globalThis.Ci = { nsIAsyncInputStream: "in", nsIAsyncOutputStream: "out", nsIBinaryInputStream: "bin", nsIArrayBufferInputStream: "ab" };
+  globalThis.Cr = { NS_BASE_STREAM_WOULD_BLOCK: WOULD_BLOCK, NS_OK: 0 };
+  globalThis.Services = { tm: { currentThread: {} } };
+  globalThis.Cc = {
+    "@mozilla.org/binaryinputstream;1": { createInstance: () => ({ setInputStream() {} }) },
+    "@mozilla.org/io/arraybuffer-input-stream;1": { createInstance: () => {
+      let data = null, pos = 0;
+      return {
+        setData(buf, off, len) { data = new Uint8Array(buf, off, len); pos = 0; },
+        take(n) { const out = data.subarray(pos, pos + n); pos += n; return out; },
+      };
+    } },
+  };
+  try {
+    const transport = {
+      openInputStream: () => ({ QueryInterface: () => ({ asyncWait() {} }) }),
+      openOutputStream: () => ({ QueryInterface: () => output }),
+      close() {},
+    };
+    const conn = vpn.xpcomConnection(transport);
+    const first = Uint8Array.from({ length: 2500 }, (_, i) => i % 251);
+    const second = Uint8Array.from({ length: 300 }, (_, i) => 255 - (i % 7));
+    let firstDone = false, secondDone = false;
+    const a = conn.write(first).then(() => { firstDone = true; });
+    const b = conn.write(second).then(() => { secondDone = true; });
+    first.fill(0);                                    // the caller may reuse its buffer at once
+    await new Promise(r => setImmediate(r));
+    assert.equal(received.length, ROOM);
+    assert.equal(firstDone, false);
+    while (!(firstDone && secondDone)) { drain(); await new Promise(r => setImmediate(r)); }
+    await Promise.all([a, b]);
+    const expected = [...Array.from({ length: 2500 }, (_, i) => i % 251), ...Array.from({ length: 300 }, (_, i) => 255 - (i % 7))];
+    assert.deepEqual(received, expected);              // every byte, in order, nothing twice
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+});
+
+test("when the node drops a tunnel session, Tor's side is closed at once", async () => {
+  // Tor is the bridge's only client and never half-closes: a session whose
+  // node side has ended is over, and Tor must see that now (not only when it
+  // next writes) so it can build a new circuit.
+  let upstreamSocket = null;
+  const proxy = await listenPort(socket => {
+    upstreamSocket = socket;
+    socket.once("data", () => socket.write("HTTP/1.1 200 Connection Established\r\n\r\n"));
+  });
+  const binder = listenLoopback([]);
+  const connect = async spec => {
+    const socket = net.connect({ host: spec.host, port: spec.port });
+    await once(socket, "connect");
+    return wrap(socket);
+  };
+  const bridge = await startBridge({
+    node: { transport: "http-connect", host: "127.0.0.1", port: proxy.address().port, tls: false,
+            username: "veil", password: "x", connect },
+    listen: spec => binder.listen(spec),
+    connect,
+  });
+  try {
+    const socket = net.connect({ host: "127.0.0.1", port: bridge.port });
+    await once(socket, "connect");
+    const conn = wrap(socket);
+    const reader = buffered(conn);
+    await conn.write(Uint8Array.of(5, 1, 0));
+    await reader.exact(2);
+    const name = text.encode("guard.example");
+    await conn.write(tunnel.concat(Uint8Array.of(5, 1, 0, 3, name.length), name, Uint8Array.of(1, 187)));
+    assert.equal((await reader.exact(10))[1], 0);
+    const closed = once(socket, "close");
+    upstreamSocket.end();
+    const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error("client side left open")), 2000).unref());
+    await Promise.race([closed, timeout]);
+    await new Promise(r => setImmediate(r));
+    assert.equal(bridge.openConnections, 0);
+  } finally {
+    bridge.close();
+    closeAll([proxy, ...binder.servers]);
+  }
+});
+
+test("a VPN socket stops reading at the high-water mark, resumes when read, and notices the end", async () => {
+  const WOULD_BLOCK = 0x80470007;
+  const incoming = [];                      // chunks the "network" has delivered
+  let closed = false;
+  let armed = 0;
+  let callback = null;
+  const input = {
+    available() { return incoming.length ? incoming[0].length : 0; },
+    asyncWait(cb) { armed += 1; callback = cb; },
+  };
+  const binary = {
+    setInputStream() {},
+    readByteArray(n) {
+      if (!incoming.length) {
+        if (closed) throw Object.assign(new Error("short read"), { result: 0x80004005 });
+        throw Object.assign(new Error("would block"), { result: WOULD_BLOCK });
+      }
+      const chunk = incoming.shift();
+      assert.equal(n, chunk.length);
+      return [...chunk];
+    },
+  };
+  const fire = () => { const cb = callback; callback = null; cb.onInputStreamReady(input); };
+  const saved = { Cc: globalThis.Cc, Ci: globalThis.Ci, Cr: globalThis.Cr, Services: globalThis.Services };
+  globalThis.Ci = { nsIAsyncInputStream: "in", nsIAsyncOutputStream: "out", nsIBinaryInputStream: "bin" };
+  globalThis.Cr = { NS_BASE_STREAM_WOULD_BLOCK: WOULD_BLOCK, NS_OK: 0 };
+  globalThis.Services = { tm: { currentThread: {} } };
+  globalThis.Cc = { "@mozilla.org/binaryinputstream;1": { createInstance: () => binary } };
+  try {
+    const conn = vpn.xpcomConnection({
+      openInputStream: () => ({ QueryInterface: () => input }),
+      openOutputStream: () => ({ QueryInterface: () => ({}) }),
+      close() {},
+    });
+    assert.equal(armed, 1);
+    const chunk = new Uint8Array(64 * 1024).fill(7);
+    const perMark = vpn.READ_HIGH_WATER / chunk.length;
+    for (let i = 0; i < perMark; i++) { incoming.push(chunk); fire(); }
+    assert.equal(callback, null, "reading must pause at the high-water mark");
+    assert.equal(armed, perMark);
+    const got = await conn.readSome();
+    assert.equal(got.length, vpn.READ_HIGH_WATER);
+    assert.ok(callback, "taking the data resumes reading");
+    incoming.push(Uint8Array.of(1, 2, 3)); fire();
+    assert.deepEqual([...await conn.readSome()], [1, 2, 3]);
+    fire();                                           // ready, nothing yet: wait again, no end
+    assert.ok(callback);
+    closed = true; fire();                            // ready with nothing available at the end
+    assert.equal(await conn.readSome(), null);
+    assert.equal(callback, null, "a closed socket is not polled again");
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+});
+
+test("an endless server list is refused while it downloads, and the VPN fails closed", async () => {
+  const prefs = memPrefs({ ...LEAK_SAFE, "veil.vpn.enabled": true, "veil.vpn.directory": PUBLIC_DIRECTORY });
+  const tor = torDouble();
+  const binder = listenLoopback([]);
+  let sent = 0, cancelled = false;
+  const endless = new ReadableStream({
+    pull(c) { sent += 65_536; c.enqueue(new Uint8Array(65_536).fill(0x20)); },
+    cancel() { cancelled = true; },
+  });
+  const controller = new VeilVpnController({
+    prefs, tor, directoryTimeoutMs: 5_000,
+    fetch: async () => new Response(endless, { status: 200 }),
+    listen: spec => binder.listen(spec),
+    connect: async () => { throw new Error("no"); },
+  });
+  try {
+    await controller.start();
+    assert.equal(controller.lastError, "directory");
+    assert.equal(prefs.values["veil.vpn.blocked"], true);
+    assert.ok(cancelled, "the download is stopped");
+    assert.ok(sent < 2_000_000, `read ${sent} bytes`);
+    assert.equal(tor.current.host, "127.0.0.1");
+  } finally {
+    closeAll(binder.servers);
+  }
+});
+
+test("a server list that declares an oversized length is refused before reading it", async () => {
+  const prefs = memPrefs({ ...LEAK_SAFE, "veil.vpn.enabled": true, "veil.vpn.directory": PUBLIC_DIRECTORY });
+  const tor = torDouble();
+  const binder = listenLoopback([]);
+  let read = false;
+  const controller = new VeilVpnController({
+    prefs, tor, directoryTimeoutMs: 5_000,
+    fetch: async () => ({ ok: true, headers: new Headers({ "content-length": "50000000" }),
+                          body: null, text: async () => { read = true; return "{}"; } }),
+    listen: spec => binder.listen(spec),
+    connect: async () => { throw new Error("no"); },
+  });
+  try {
+    await controller.start();
+    assert.equal(controller.lastError, "directory");
+    assert.equal(read, false);
+  } finally {
+    closeAll(binder.servers);
+  }
 });

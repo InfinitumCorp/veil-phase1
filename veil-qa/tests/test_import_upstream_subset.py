@@ -42,3 +42,27 @@ def test_rejects_unsafe_paths(tmp_path):
     make_tar(tmp_path / "s.tar", {"../evil": b"x"})
     with pytest.raises(ValueError, match="unsafe"):
         ius.import_subset(tmp_path / "s.tar", tmp_path / "work")
+
+
+def test_crlf_files_and_exec_bits_survive_any_git_config(tmp_path):
+    # Upstream has CRLF files (.bat etc.) and executable scripts. With
+    # core.autocrlf=true (Git for Windows default) git add would rewrite the
+    # CRLF file, and with core.fileMode=false the exec bit would be dropped.
+    files = {"build/run.bat": b"@echo off\r\nexit 0\r\n", "mach": b"#!/bin/sh\necho hi\n"}
+    manifest = [{"path": "build/run.bat", "id": ius.git_blob_id(files["build/run.bat"]), "mode": "100644"},
+                {"path": "mach", "id": ius.git_blob_id(files["mach"]), "mode": "100755"}]
+    make_tar(tmp_path / "s.tar", files, manifest)
+    work = tmp_path / "work"
+    ius.import_subset(tmp_path / "s.tar", work)
+    tree = subprocess.run(["git", "-C", str(work), "ls-tree", "-r", "HEAD"],
+                          capture_output=True, text=True, check=True).stdout
+    entries = {line.split("\t", 1)[1]: line.split()[:3] for line in tree.splitlines()}
+    assert entries["build/run.bat"] == ["100644", "blob", manifest[0]["id"]]
+    assert entries["mach"] == ["100755", "blob", manifest[1]["id"]]
+
+
+@pytest.mark.parametrize("bad", ["a\..\evil", "C:evil", "/abs", "a/../../evil"])
+def test_rejects_windows_style_unsafe_paths(tmp_path, bad):
+    make_tar(tmp_path / "s.tar", {bad: b"x"})
+    with pytest.raises(ValueError, match="unsafe"):
+        ius.import_subset(tmp_path / "s.tar", tmp_path / "work")

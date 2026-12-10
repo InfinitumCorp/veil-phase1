@@ -77,11 +77,16 @@ export async function pkceChallenge(verifier, crypto = globalThis.crypto) {
 export function decodeIdToken(jwt) {
   const parts = typeof jwt === "string" ? jwt.split(".") : [];
   if (parts.length !== 3) throw new CumulusIDError("ID token is malformed");
+  let claims;
   try {
-    return JSON.parse(b64urlDecode(parts[1]));
+    claims = JSON.parse(b64urlDecode(parts[1]));
   } catch {
     throw new CumulusIDError("ID token payload is unreadable");
   }
+  if (!claims || typeof claims !== "object" || Array.isArray(claims)) {
+    throw new CumulusIDError("ID token payload is not a claims object");
+  }
+  return claims;
 }
 
 /**
@@ -100,19 +105,48 @@ export function checkClaims(claims, { issuer, clientId, nonce, nowS }) {
   if (typeof claims.sub !== "string" || !claims.sub) throw new CumulusIDError("ID token has no subject");
 }
 
+// How long the token exchange may take before the sign-in is given up on.
+const TOKEN_TIMEOUT_MS = 60_000;
+
+function timers() {
+  if (typeof globalThis.setTimeout === "function") return globalThis;
+  return globalThis.ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
+}
+
+/** Run work(signal), rejecting (and aborting the signal) after `ms`. */
+async function withDeadline(work, ms) {
+  const { setTimeout, clearTimeout } = timers();
+  const abort = typeof AbortController === "function" ? new AbortController() : null;
+  let timer;
+  const expired = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      abort?.abort();
+      reject(new CumulusIDError("Cumulus://ID did not answer in time"));
+    }, ms);
+  });
+  try {
+    return await Promise.race([expired, work(abort?.signal)]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export class CumulusID {
   /**
    * deps: { registry, openTab(url, opts), fetch(url, init), now(), crypto }
    * fetch must be the browser's own fetch, which goes over Tor.
    */
-  constructor({ registry, openTab, fetch, now = () => Date.now(), crypto = globalThis.crypto, allowLoopbackHttp = false }) {
+  constructor({ registry, openTab, fetch, now = () => Date.now(), crypto = globalThis.crypto, allowLoopbackHttp = false,
+                tokenTimeoutMs = TOKEN_TIMEOUT_MS }) {
     this.config = readConfig(registry, { allowLoopbackHttp });
     this.openTab = openTab;
     this.fetch = fetch;
+    this.tokenTimeoutMs = tokenTimeoutMs;
     this.now = now;
     this.crypto = crypto;
     this.pending = null;
     this.session = null;      // { sub, name, idToken, accessToken, expiresAt } in memory only
+    this.generation = 0;      // bumped by forget(): a sign-in started before it must not land after it
   }
 
   get enabled() {
@@ -159,31 +193,57 @@ export class CumulusID {
   async handleRedirect(address) {
     if (!this.isRedirect(address)) throw new CumulusIDError("not the Cumulus://ID redirect address");
     const pending = this.pending;
-    this.pending = null;                       // one use only, success or failure
     if (!pending) throw new CumulusIDError("no sign-in was started");
-    if (this.now() - pending.startedAt > PENDING_TTL_MS) throw new CumulusIDError("sign-in took too long; try again");
+    if (this.now() - pending.startedAt > PENDING_TTL_MS) {
+      this.pending = null;
+      throw new CumulusIDError("sign-in took too long; try again");
+    }
+    // Checked before the sign-in is used up: any page can send a navigation to
+    // the redirect address with a made-up state, and that must not cancel the
+    // sign-in the user is doing in the other tab.
+    if (new URL(address).searchParams.get("state") !== pending.state) {
+      throw new CumulusIDError("sign-in state does not match");
+    }
+    this.pending = null;                       // one use only from here, success or failure
+    const generation = this.generation;
+    const stillCurrent = () => {
+      // New Identity (or Sign Out) while the token request was in flight:
+      // the old account must not come back into the new identity.
+      if (this.generation !== generation) throw new CumulusIDError("sign-in was cancelled by New Identity");
+    };
 
     const params = new URL(address).searchParams;
-    if (params.get("state") !== pending.state) throw new CumulusIDError("sign-in state does not match");
     if (params.get("error")) throw new CumulusIDError(`Cumulus://ID refused sign-in: ${params.get("error")}`);
     const code = params.get("code");
     if (!code) throw new CumulusIDError("Cumulus://ID returned no code");
 
-    const response = await this.fetch(this.config.token_url, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-      body: new URLSearchParams({
-        grant_type: "authorization_code",
-        code,
-        redirect_uri: this.config.redirect_uri,
-        client_id: this.config.client_id,
-        code_verifier: pending.verifier,
-      }).toString(),
-      credentials: "omit",
-      referrerPolicy: "no-referrer",
-    });
-    if (!response.ok) throw new CumulusIDError(`token request failed (${response.status})`);
-    const tokens = await response.json();
+    // One deadline for the whole exchange (over Tor a circuit can stall):
+    // a token endpoint that never answers fails this sign-in instead of
+    // leaving it hanging.
+    const tokens = await withDeadline(async signal => {
+      const response = await this.fetch(this.config.token_url, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: this.config.redirect_uri,
+          client_id: this.config.client_id,
+          code_verifier: pending.verifier,
+        }).toString(),
+        credentials: "omit",
+        referrerPolicy: "no-referrer",
+        ...(signal ? { signal } : {}),
+      });
+      stillCurrent();
+      if (!response.ok) throw new CumulusIDError(`token request failed (${response.status})`);
+      try {
+        return await response.json();
+      } catch {
+        throw new CumulusIDError("token response is unreadable");
+      }
+    }, this.tokenTimeoutMs);
+    stillCurrent();
     if (!tokens || typeof tokens.id_token !== "string") throw new CumulusIDError("no ID token returned");
 
     const claims = decodeIdToken(tokens.id_token);
@@ -208,6 +268,7 @@ export class CumulusID {
 
   /** Sign out, and New Identity: forget everything. */
   forget() {
+    this.generation += 1;
     this.pending = null;
     this.session = null;
   }

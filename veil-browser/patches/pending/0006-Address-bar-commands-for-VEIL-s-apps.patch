@@ -14,16 +14,15 @@ provider API (async isActive, object-form UrlbarResult).
 
 VEIL-Tag: chrome
 VEIL-Reason: Run VEIL's apps from the address bar without leaking the request
-Reviewed-by: Release engineering <release@theinfinitumcorporation.com>
 ---
  .../urlbar/UrlbarProvidersManager.sys.mjs     |   6 +
- .../components/veil/VeilAppCommands.sys.mjs   |  74 ++++++++++++
- .../veil/VeilUrlbarProvider.sys.mjs           | 111 ++++++++++++++++++
+ .../components/veil/VeilAppCommands.sys.mjs   |  81 +++++++++++++
+ .../veil/VeilUrlbarProvider.sys.mjs           | 120 ++++++++++++++++++
  .../components/veil/content/icons/cndctr.svg  |   1 +
  .../components/veil/content/icons/scalvs.svg  |   1 +
  browser/components/veil/jar.mn                |   2 +
  browser/components/veil/moz.build             |   2 +
- 7 files changed, 197 insertions(+)
+ 7 files changed, 213 insertions(+)
  create mode 100644 browser/components/veil/VeilAppCommands.sys.mjs
  create mode 100644 browser/components/veil/VeilUrlbarProvider.sys.mjs
  create mode 100644 browser/components/veil/content/icons/cndctr.svg
@@ -48,10 +47,10 @@ index 0c3846e5a3855963cceef7442b9a6e7254f9a74e..e3159adab576864558a946fb055b46ec
      module:
 diff --git a/browser/components/veil/VeilAppCommands.sys.mjs b/browser/components/veil/VeilAppCommands.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..d0d127e2b66f927436bf9e518e74cd23389c8150
+index 0000000000000000000000000000000000000000..e4891e3f87e1c4589aa903cc4eb8199861fdb55c
 --- /dev/null
 +++ b/browser/components/veil/VeilAppCommands.sys.mjs
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,81 @@
 +/* VEIL app commands: run /CNDCTR/ and SCALVS.ai from the address bar.
 + *
 + * Typing a command in the address bar opens that app in the side panel
@@ -95,7 +94,14 @@ index 0000000000000000000000000000000000000000..d0d127e2b66f927436bf9e518e74cd23
 +  const word = m[1].toLowerCase();
 +  const id = Object.keys(COMMANDS).find(k => COMMANDS[k].includes(word));
 +  if (!id) return null;
-+  const prompt = (m[2] || "").replace(/\s+/g, " ").trim().slice(0, MAX_PROMPT);
++  // Lone surrogates can't be URL-encoded (encodeURIComponent throws), so
++  // they become U+FFFD; the cut never splits a surrogate pair.
++  let prompt = (m[2] || "").replace(/\s+/g, " ").trim()
++    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "�");
++  if (prompt.length > MAX_PROMPT) {
++    prompt = prompt.slice(0, MAX_PROMPT);
++    if (/[\uD800-\uDBFF]$/.test(prompt)) prompt = prompt.slice(0, -1);
++  }
 +  return { id, prompt };
 +}
 +
@@ -103,7 +109,7 @@ index 0000000000000000000000000000000000000000..d0d127e2b66f927436bf9e518e74cd23
 +export function suggestion(input, registry) {
 +  const cmd = parse(input);
 +  if (!cmd) return null;
-+  const app = (registry && Array.isArray(registry.apps) ? registry.apps : []).find(a => a.id === cmd.id);
++  const app = (registry && Array.isArray(registry.apps) ? registry.apps : []).find(a => a && a.id === cmd.id);
 +  if (!app) return null;
 +  const verb = VERBS[cmd.id] || "Open";
 +  const label = cmd.prompt ? `${verb} ${app.name}: ${cmd.prompt}` : `Open ${app.name}`;
@@ -128,10 +134,10 @@ index 0000000000000000000000000000000000000000..d0d127e2b66f927436bf9e518e74cd23
 +}
 diff --git a/browser/components/veil/VeilUrlbarProvider.sys.mjs b/browser/components/veil/VeilUrlbarProvider.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..bc45ed627901f4ff64b7540fde2108ec46b12c00
+index 0000000000000000000000000000000000000000..cf3c23a9c6067037ef01ab0ea47f56bb2febd8b2
 --- /dev/null
 +++ b/browser/components/veil/VeilUrlbarProvider.sys.mjs
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,120 @@
 +/* VEIL address-bar commands for Firefox's urlbar (patch 0006).
 + *
 + * Typing "@scalvs ..." or "@cndctr ..." (also "@scalus", "@conductor") shows
@@ -184,19 +190,28 @@ index 0000000000000000000000000000000000000000..bc45ed627901f4ff64b7540fde2108ec
 +    return UrlbarUtils.PROVIDER_TYPE.HEURISTIC;
 +  }
 +
-+  #suggestion(queryContext) {
++  /** The typed command, or null. Claimed even if this build lacks the app,
++   * so "@scalvs <private question>" never falls through to suggestions. */
++  #command(queryContext) {
 +    if (queryContext.sapName && queryContext.sapName != "urlbar") {
++      return null;
++    }
++    return VeilAppCommands.parse(queryContext.searchString);
++  }
++
++  #suggestion(queryContext) {
++    if (!this.#command(queryContext)) {
 +      return null;
 +    }
 +    return VeilAppCommands.suggestion(queryContext.searchString, lazy.VeilBrowser.registry);
 +  }
 +
 +  async isActive(queryContext) {
-+    return !!this.#suggestion(queryContext);
++    return !!this.#command(queryContext);
 +  }
 +
 +  getPriority(queryContext) {
-+    return this.#suggestion(queryContext) ? PRIORITY : 0;
++    return this.#command(queryContext) ? PRIORITY : 0;
 +  }
 +
 +  async startQuery(queryContext, addCallback) {

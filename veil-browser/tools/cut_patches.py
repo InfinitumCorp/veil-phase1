@@ -48,12 +48,14 @@ class Tree:
         return self.path / rel
 
     def read(self, rel: str) -> str:
-        return self.p(rel).read_text()
+        # Bytes, not read_text(): universal newlines would turn an upstream
+        # CRLF file into LF and the patch would rewrite every line.
+        return self.p(rel).read_bytes().decode("utf-8")
 
     def write(self, rel: str, text: str | bytes) -> None:
         f = self.p(rel)
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_bytes(text.encode() if isinstance(text, str) else text)
+        f.write_bytes(text.encode("utf-8") if isinstance(text, str) else text)
 
     def replace(self, rel: str, old: str, new: str) -> None:
         text = self.read(rel)
@@ -68,13 +70,22 @@ class Tree:
     def insert_before(self, rel: str, anchor: str, addition: str) -> None:
         self.replace(rel, anchor, addition + anchor)
 
-    def git(self, *args: str, **kw) -> str:
+    def git(self, *args: str, input: str | None = None) -> str:
+        text_in = input
         env = {**os.environ, "GIT_AUTHOR_NAME": AUTHOR[0], "GIT_AUTHOR_EMAIL": AUTHOR[1],
                "GIT_COMMITTER_NAME": AUTHOR[0], "GIT_COMMITTER_EMAIL": AUTHOR[1],
                # Fixed dates keep regenerated patches byte-identical.
                "GIT_AUTHOR_DATE": "2026-11-06T00:00:00Z", "GIT_COMMITTER_DATE": "2026-11-06T00:00:00Z"}
-        return subprocess.run(["git", "-C", str(self.path), "-c", "commit.gpgSign=false", *args],
-                              capture_output=True, text=True, check=True, env=env, **kw).stdout
+        # No EOL conversion whatever the user's config (Git for Windows sets
+        # core.autocrlf=true): commits hold exactly the bytes written here.
+        return subprocess.run(["git", "-C", str(self.path), "-c", "commit.gpgSign=false",
+                               "-c", "core.autocrlf=false", "-c", "core.safecrlf=false",
+                               "-c", "i18n.commitEncoding=UTF-8", "-c", "i18n.logOutputEncoding=UTF-8", *args],
+                              # UTF-8 bytes both ways, never the locale code page (cp1251 here
+                              # can't encode "Æ", the stdin writer died and git waited forever)
+                              # and no "\n" -> "\r\n" translation of the message on Windows.
+                              input=None if text_in is None else text_in.encode("utf-8"),
+                              capture_output=True, check=True, env=env, timeout=600).stdout.decode("utf-8")
 
     def commit(self, tag: str, subject: str, body: str, reason: str) -> None:
         self.git("add", "-A")
@@ -88,7 +99,7 @@ def module_text(name: str, *, without: tuple[str, ...] = ()) -> str:
     """A VEIL module's source; `without` drops lines mentioning those names
     (used to cut VeilBrowser before the guard exists, in patch 0002)."""
     src = (GLUE / name) if (GLUE / name).exists() else (SRC / name)
-    lines = src.read_text().splitlines(keepends=True)
+    lines = src.read_text(encoding="utf-8").splitlines(keepends=True)
     return "".join(l for l in lines if not any(w in l for w in without))
 
 
@@ -133,8 +144,8 @@ def copy_home(t: Tree) -> None:
     for f in ("home/home.html", "home/home.js", "shared/bridge.js", "shared/veil.css",
               # Interface language: runtime and build-time catalogs (infinitum-nexus packages/i18n).
               "i18n/i18n.js", "i18n/i18n.css", "i18n/start.js", "i18n/catalogs.js"):
-        t.write(f"{COMPONENT}/content/{f}", (CHROME / f).read_text())
-    t.write(f"{COMPONENT}/content/veil-browser.css", (GLUE / "veil-browser.css").read_text())
+        t.write(f"{COMPONENT}/content/{f}", (CHROME / f).read_text(encoding="utf-8"))
+    t.write(f"{COMPONENT}/content/veil-browser.css", (GLUE / "veil-browser.css").read_text(encoding="utf-8"))
     t.write(f"{COMPONENT}/content/generated/.gitignore", "# Written by bootstrap.sh; never committed.\n*\n!.gitignore\n")
 
 
@@ -201,7 +212,7 @@ def p0002_chrome(t: Tree) -> None:
 
 """)
 
-    bridge = (CHROME / "shared" / "bridge.js").read_text()
+    bridge = (CHROME / "shared" / "bridge.js").read_text(encoding="utf-8")
     outgoing = re.findall(r'"(VEIL:\w+)"', re.search(r"OUTGOING = new Set\(\[(.*?)\]\)", bridge, re.S).group(1))
     incoming = re.findall(r'"(VEIL:\w+)"', re.search(r"INCOMING = new Set\(\[(.*?)\]\)", bridge, re.S).group(1))
     t.insert_before("toolkit/modules/RemotePageAccessManager.sys.mjs", '    "about:welcome": {\n',
@@ -420,7 +431,7 @@ def cut(tree: Path, out: Path) -> list[Path]:
     for old in out.glob("*.patch"):
         old.unlink()
     names = t.git("format-patch", "--binary", "--no-signature", "--zero-commit", "--full-index",
-                  "-o", str(out), f"{base}..HEAD").split()
+                  "-o", str(out), f"{base}..HEAD").splitlines()
     # Number files as the plan does (0001, 0002, 0003, 0004, 0006).
     paths = []
     for (number, _), name in zip(SERIES, names):
@@ -431,7 +442,7 @@ def cut(tree: Path, out: Path) -> list[Path]:
     (out / "series").write_text(
         "# VEIL patch series awaiting review, cut by veil-browser/tools/cut_patches.py\n"
         f"# against tor-browser {upstream}.\n"
-        "# Apply in order. 0005 [update] is cut once VEIL's MAR certificates exist.\n" + "".join(p.name + "\n" for p in paths))
+        "# Apply in order. 0005 [update] is cut once VEIL's MAR certificates exist.\n" + "".join(p.name + "\n" for p in paths), encoding="utf-8", newline="\n")
     return paths
 
 

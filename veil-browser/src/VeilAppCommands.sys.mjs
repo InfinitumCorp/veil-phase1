@@ -41,7 +41,14 @@ export function parse(input) {
   const word = m[1].toLowerCase();
   const id = Object.keys(COMMANDS).find(k => COMMANDS[k].includes(word));
   if (!id) return null;
-  const prompt = (m[2] || "").replace(/\s+/g, " ").trim().slice(0, MAX_PROMPT);
+  // Lone surrogates can't be URL-encoded (encodeURIComponent throws), so
+  // they become U+FFFD; the cut never splits a surrogate pair.
+  let prompt = (m[2] || "").replace(/\s+/g, " ").trim()
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "�");
+  if (prompt.length > MAX_PROMPT) {
+    prompt = prompt.slice(0, MAX_PROMPT);
+    if (/[\uD800-\uDBFF]$/.test(prompt)) prompt = prompt.slice(0, -1);
+  }
   return { id, prompt };
 }
 
@@ -49,7 +56,7 @@ export function parse(input) {
 export function suggestion(input, registry) {
   const cmd = parse(input);
   if (!cmd) return null;
-  const app = (registry && Array.isArray(registry.apps) ? registry.apps : []).find(a => a.id === cmd.id);
+  const app = (registry && Array.isArray(registry.apps) ? registry.apps : []).find(a => a && a.id === cmd.id);
   if (!app) return null;
   const verb = VERBS[cmd.id] || "Open";
   const label = cmd.prompt ? `${verb} ${app.name}: ${cmd.prompt}` : `Open ${app.name}`;

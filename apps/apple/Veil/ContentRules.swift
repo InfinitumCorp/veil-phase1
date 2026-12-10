@@ -61,12 +61,16 @@ enum ContentRules {
         return list
     }
 
+    /// Anchored at the start of the URL and kept inside the authority
+    /// (before any / ? #): a tracker address that only appears in a path,
+    /// query or fragment (a redirect link, a search) does not block the
+    /// page. A user-info prefix and a trailing dot on the host are matched.
     static func filters(for host: String) -> [String] {
         let escaped = host.replacingOccurrences(of: ".", with: "\\.")
-        let stem = "https?://([^/]*\\.)?\(escaped)"
+        let stem = "^https?://([^/?#]*[.@])?\(escaped)"
         return [
-            stem + "/",
-            stem + "[^A-Za-z0-9.\\-]",
+            stem + "\\.?/",
+            stem + "\\.?[^A-Za-z0-9.\\-]",
         ]
     }
 

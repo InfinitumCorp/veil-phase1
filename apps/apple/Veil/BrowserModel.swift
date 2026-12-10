@@ -359,9 +359,12 @@ final class BrowserModel: ObservableObject {
         }
     }
 
-    func decideNavigation(_ url: URL) -> WebNavigation {
+    func decideNavigation(_ url: URL, isMainFrame: Bool = true) -> WebNavigation {
         if cumulus.isRedirect(url) {
-            Task { await finishSignIn(url) }
+            // Only a tab's own navigation is a sign-in redirect: a frame that
+            // loads the address is cancelled and must not finish (or spoil)
+            // a sign-in. Same rule as VeilBrowser.sys.mjs on desktop.
+            if isMainFrame { Task { await finishSignIn(url) } }
             return .cancel
         }
         switch NavigationPolicy.classify(url, settings: settings) {
@@ -566,13 +569,18 @@ final class BrowserModel: ObservableObject {
             toast = accountName
         } catch let error as CumulusSignInError {
             if case .message(let text) = error { toast = text }
-            cumulus.forget()
-            accountName = nil
+            keepAccountAfterFailedRedirect()
         } catch {
             toast = "Sign-in did not finish."
-            cumulus.forget()
-            accountName = nil
+            keepAccountAfterFailedRedirect()
         }
+    }
+
+    /// Any page can navigate to the redirect address. A failed or forged
+    /// redirect must not sign out the account Cumulus://ID still holds; the
+    /// chip shows what is really held.
+    private func keepAccountAfterFailedRedirect() {
+        if !cumulus.signedIn() { accountName = nil }
     }
 
     private func shouldRemember(_ url: URL) -> Bool {

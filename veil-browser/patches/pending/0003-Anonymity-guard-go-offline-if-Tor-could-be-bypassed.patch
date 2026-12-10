@@ -13,14 +13,12 @@ observe.
 
 VEIL-Tag: network
 VEIL-Reason: VEIL is always anonymous: a weakened Tor setting must stop traffic, not leak it
-Reviewed-by: Security engineering <security@theinfinitumcorporation.com>
-Reviewed-by: Browser engineering <browser@theinfinitumcorporation.com>
 ---
  browser/components/BrowserGlue.sys.mjs        |   6 +
- .../veil/VeilAnonymityGuard.sys.mjs           | 207 ++++++++++++++++++
+ .../veil/VeilAnonymityGuard.sys.mjs           | 216 ++++++++++++++++++
  browser/components/veil/VeilBrowser.sys.mjs   |   2 +
  browser/components/veil/moz.build             |   1 +
- 4 files changed, 216 insertions(+)
+ 4 files changed, 225 insertions(+)
  create mode 100644 browser/components/veil/VeilAnonymityGuard.sys.mjs
 
 diff --git a/browser/components/BrowserGlue.sys.mjs b/browser/components/BrowserGlue.sys.mjs
@@ -45,7 +43,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..0000000000000000000000000000000000000000
 --- /dev/null
 +++ b/browser/components/veil/VeilAnonymityGuard.sys.mjs
-@@ -0,0 +1,207 @@
+@@ -0,0 +1,216 @@
 +/* VEIL anonymity guard: VEIL is always anonymous.
 + *
 + * VEIL has one workspace and every connection goes over Tor. This module
@@ -93,6 +91,15 @@ index 0000000000000000000000000000000000000000..00000000000000000000000000000000
 +    pref: "network.proxy.socks_remote_dns",
 +    ok: v => v === true,
 +    why: "DNS lookups must go through Tor",
++  },
++  {
++    // Since Firefox 128 remote DNS for SOCKS v5 has its own preference
++    // (socks_remote_dns above is SOCKS v4's). Tor's proxy is SOCKS v5, so this
++    // is the one that decides where names are resolved. Unset only on engines
++    // older than the split, where socks_remote_dns covers v5 too.
++    pref: "network.proxy.socks5_remote_dns",
++    ok: v => v === true || v === undefined,
++    why: "DNS lookups must go through Tor (SOCKS v5)",
 +  },
 +  {
 +    pref: "network.proxy.failover_direct",
@@ -254,7 +261,7 @@ index 0000000000000000000000000000000000000000..00000000000000000000000000000000
 +  },
 +};
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
-index ed5f98e7bc4c3cfdff0cfe6132fe5e834411f26d..355695a166b12450f12776cdc2e41107f8053294 100644
+index 2603b79bd5bbd5ce17afdc98c9d5471d715a45e5..72eaeebf963df93f80cf557e412be7f5e67ebb93 100644
 --- a/browser/components/veil/VeilBrowser.sys.mjs
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
 @@ -17,6 +17,7 @@
@@ -263,9 +270,9 @@ index ed5f98e7bc4c3cfdff0cfe6132fe5e834411f26d..355695a166b12450f12776cdc2e41107
  ChromeUtils.defineESModuleGetters(lazy, {
 +  VeilAnonymityGuard: "moz-src:///browser/components/veil/VeilAnonymityGuard.sys.mjs",
    AppPanel: "moz-src:///browser/components/veil/VeilAppPanel.sys.mjs",
+   appEntry: "moz-src:///browser/components/veil/VeilAppPanel.sys.mjs",
    CumulusID: "moz-src:///browser/components/veil/VeilCumulusID.sys.mjs",
-   VeilSignIn: "moz-src:///browser/components/veil/VeilSignIn.sys.mjs",
-@@ -65,6 +66,7 @@ export const VeilBrowser = {
+@@ -79,6 +80,7 @@ export const VeilBrowser = {
  
    init() {
      registry = loadRegistry();

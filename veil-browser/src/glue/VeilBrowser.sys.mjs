@@ -21,6 +21,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
   VeilAnonymityGuard: "moz-src:///browser/components/veil/VeilAnonymityGuard.sys.mjs",
   VeilVpn: "moz-src:///browser/components/veil/VeilVpn.sys.mjs",
   AppPanel: "moz-src:///browser/components/veil/VeilAppPanel.sys.mjs",
+  appEntry: "moz-src:///browser/components/veil/VeilAppPanel.sys.mjs",
   CumulusID: "moz-src:///browser/components/veil/VeilCumulusID.sys.mjs",
   VeilSignIn: "moz-src:///browser/components/veil/VeilSignIn.sys.mjs",
   createSidePanel: "moz-src:///browser/components/veil/VeilSidePanel.sys.mjs",
@@ -35,12 +36,21 @@ const panels = new WeakMap();      // window -> AppPanel
 let registry = { apps: [] };
 let cumulusId = null;
 
+// Never throws: a missing or damaged registry must not stop init() before the
+// protections it starts. VEIL then runs with no apps and says so in the console.
 function loadRegistry() {
-  const xhr = new XMLHttpRequest();          // chrome:// is local and synchronous-safe at startup
-  xhr.open("GET", REGISTRY_URL, false);
-  xhr.overrideMimeType("application/json");
-  xhr.send();
-  return JSON.parse(xhr.responseText);
+  try {
+    const xhr = new XMLHttpRequest();        // chrome:// is local and synchronous-safe at startup
+    xhr.open("GET", REGISTRY_URL, false);
+    xhr.overrideMimeType("application/json");
+    xhr.send();
+    const parsed = JSON.parse(xhr.responseText);
+    if (!Array.isArray(parsed?.apps)) throw new Error("registry has no apps list");
+    return parsed;
+  } catch (err) {
+    console.error("VEIL: app registry not loaded; running without apps.", err);
+    return { apps: [] };
+  }
 }
 
 /** Catch the Cumulus://ID redirect before the request leaves the browser. */
@@ -51,6 +61,10 @@ const redirectObserver = {
     const url = channel.URI.spec;
     if (!cumulusId.isRedirect(url)) return;
     channel.cancel(Cr.NS_BINDING_ABORTED);    // the code never goes to any server
+    // Only a tab's own navigation is a sign-in redirect. A page that loads the
+    // address as an image, script or frame must not finish (or spoil) a
+    // sign-in, and must not get its tab closed.
+    if (channel.loadInfo?.externalContentPolicyType !== Ci.nsIContentPolicy.TYPE_DOCUMENT) return;
     const browser = channel.loadInfo?.browsingContext?.top?.embedderElement;
     const win = browser?.ownerGlobal;
     const tab = win?.gBrowser?.getTabForBrowser(browser);
@@ -88,9 +102,16 @@ export const VeilBrowser = {
     const side = lazy.createSidePanel(win, {
       onClose: () => appPanel.close(),
       onOpenInTab: () => {
-        const app = registry.apps.find(a => a.id === appPanel.openId);
+        // The same checked address the panel loads (https, no credentials):
+        // a trusted tab must never open an unchecked registry value.
+        let entry = null;
+        try {
+          entry = lazy.appEntry(registry, appPanel.openId);
+        } catch (err) {
+          console.error("VEIL: app can't be opened in a tab.", err);
+        }
         appPanel.close();
-        if (app) win.gBrowser.selectedTab = win.gBrowser.addTrustedTab(app.url);
+        if (entry) win.gBrowser.selectedTab = win.gBrowser.addTrustedTab(entry.url);
       },
       onResize: px => appPanel.resize(px),
     });
@@ -100,9 +121,11 @@ export const VeilBrowser = {
     // The "Anonymous" chip: anonymous unless signed in to Cumulus://ID.
     const chip = win.document.getElementById("veil-anonymous-chip");
     if (chip) {
+      // VeilSignIn always sends an object; only signedIn says who is signed in.
       const unsubscribe = lazy.VeilSignIn.subscribe(account => {
-        chip.textContent = account ? "Signed in" : "Anonymous";
-        chip.toggleAttribute("signed-in", !!account);
+        const signedIn = account?.signedIn === true;
+        chip.textContent = signedIn ? "Signed in" : "Anonymous";
+        chip.toggleAttribute("signed-in", signedIn);
       });
       win.addEventListener("unload", unsubscribe, { once: true });
     }

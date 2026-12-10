@@ -61,6 +61,7 @@ for (const [pref, bad] of [
   ["network.proxy.socks", ""],
   ["network.proxy.socks_version", 4],   // SOCKS4 resolves DNS locally
   ["network.proxy.socks_remote_dns", false],
+  ["network.proxy.socks5_remote_dns", false], // Firefox 128+: SOCKS v5 resolves names locally
   ["network.proxy.failover_direct", true],
   ["network.proxy.http", "10.0.0.1"],
   ["network.proxy.ssl", "10.0.0.1"],
@@ -74,6 +75,11 @@ for (const [pref, bad] of [
     assert.equal(problems[0].pref, pref);
   });
 }
+
+test("SOCKS v5 remote DNS on (ESR 128+) or absent (older engines) is safe", () => {
+  assert.deepEqual(assess(n => ({ ...SAFE, "network.proxy.socks5_remote_dns": true })[n]), []);
+  assert.deepEqual(assess(n => SAFE[n]), []);
+});
 
 test("missing proxy settings are unsafe (fail closed)", () => {
   const problems = assess(() => undefined);

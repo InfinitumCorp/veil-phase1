@@ -62,6 +62,11 @@ final class TorConfigurationTests: XCTestCase {
         XCTAssertTrue(tor.configText.contains("obfs4 192.0.2.10:443 fingerprint"))
         XCTAssertFalse(tor.configText.contains("203.0.113.8"))
         XCTAssertFalse(TorBridgeList.isBridgeLine("SocksPort 203.0.113.8:9050"))
+        for injected in ["obfs4 192.0.2.10:443 x\r\nClientTransportPlugin obfs4 exec /bin/sh",
+                         "obfs4 192.0.2.10:443 x\u{2028}y", "192.0.2.10:443 x\u{0}y", "192.0.2.10:443 x\u{0B}y"] {
+            XCTAssertFalse(TorBridgeList.isBridgeLine(injected), injected)
+        }
+        XCTAssertTrue(TorBridgeList.isBridgeLine("obfs4 192.0.2.10:443\tfingerprint"))
     }
 
     func testPlansThatAreNotApplied() {
@@ -254,6 +259,91 @@ final class TorConfigurationTests: XCTestCase {
         let wrong = claims.merging(["iss": "https://evil.example"]) { $1 }
         XCTAssertThrowsError(try IDTokenClaims.check(wrong, issuer: config.issuerString, clientID: config.clientID, nonce: nonce, nowS: now.timeIntervalSince1970))
     }
+
+    @MainActor
+    func testCumulusRedirectEdgeCases() async throws {
+        let cid: [String: Any] = [
+            "issuer": "https://id.cumulus.example",
+            "authorize_url": "https://id.cumulus.example/authorize",
+            "token_url": "https://id.cumulus.example/token",
+            "client_id": "veil-browser",
+            "redirect_uri": "https://id.cumulus.example/veil/callback",
+        ]
+        let gate = TrafficGate.allowed(TorEndpoint(host: "127.0.0.1", port: 9150))
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let poster = FakePoster()
+        let session = CumulusSession(registryJSON: ["signin": ["cid": cid]], fetcher: poster, now: { now }, random: { "fixed-random-value" })
+
+        // Another port is not the redirect address.
+        XCTAssertFalse(session.isRedirect(URL(string: "https://id.cumulus.example:8443/veil/callback")!))
+        XCTAssertTrue(session.isRedirect(URL(string: "https://id.cumulus.example/veil/callback?x=1")!))
+
+        // A repeated parameter is an error, not a crash.
+        _ = try session.authorizeURL()
+        let doubled = URL(string: "https://id.cumulus.example/veil/callback?code=a&state=fixed-random-value&state=other")!
+        do {
+            _ = try await session.handleRedirect(doubled, gate: gate)
+            XCTFail("repeated state was accepted")
+        } catch {}
+
+        // New Identity while the token request is in flight wins.
+        let claims: [String: Any] = [
+            "iss": "https://id.cumulus.example", "aud": "veil-browser", "sub": "user-1",
+            "exp": Int(now.timeIntervalSince1970) + 3600, "iat": Int(now.timeIntervalSince1970), "nonce": "fixed-random-value",
+        ]
+        poster.result = HTTPResult(status: 200, body: try JSONSerialization.data(withJSONObject: ["id_token": jwt(claims)]))
+        poster.onPost = { session.forget() }
+        _ = try session.authorizeURL()
+        let redirect = URL(string: "https://id.cumulus.example/veil/callback?code=a&state=fixed-random-value")!
+        do {
+            _ = try await session.handleRedirect(redirect, gate: gate)
+            XCTFail("sign-in finished after New Identity")
+        } catch {}
+        XCTAssertNil(session.account)
+        XCTAssertFalse(session.signedIn())
+    }
+
+    /// Any page can navigate to the redirect address with a made-up state
+    /// while the user is signing in; the real redirect must still work, and
+    /// a forged one never touches an account that is already signed in.
+    @MainActor
+    func testForgedRedirectDoesNotCancelSignInOrSignOut() async throws {
+        let cid: [String: Any] = [
+            "issuer": "https://id.cumulus.example",
+            "authorize_url": "https://id.cumulus.example/authorize",
+            "token_url": "https://id.cumulus.example/token",
+            "client_id": "veil-browser",
+            "redirect_uri": "https://id.cumulus.example/veil/callback",
+        ]
+        let gate = TrafficGate.allowed(TorEndpoint(host: "127.0.0.1", port: 9150))
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let poster = FakePoster()
+        let session = CumulusSession(registryJSON: ["signin": ["cid": cid]], fetcher: poster, now: { now }, random: { "fixed-random-value" })
+        let claims: [String: Any] = [
+            "iss": "https://id.cumulus.example", "aud": "veil-browser", "sub": "user-1", "name": "Ada Lovelace",
+            "exp": Int(now.timeIntervalSince1970) + 3600, "iat": Int(now.timeIntervalSince1970), "nonce": "fixed-random-value",
+        ]
+        poster.result = HTTPResult(status: 200, body: try JSONSerialization.data(withJSONObject: ["id_token": jwt(claims)]))
+        let forged = URL(string: "https://id.cumulus.example/veil/callback?code=evil&state=forged")!
+
+        _ = try session.authorizeURL()
+        do {
+            _ = try await session.handleRedirect(forged, gate: gate)
+            XCTFail("forged state was accepted")
+        } catch {}
+        XCTAssertNil(poster.lastURL, "a forged redirect must not reach the token endpoint")
+        XCTAssertNotNil(session.pending, "a forged redirect cancelled the sign-in in progress")
+        let real = URL(string: "https://id.cumulus.example/veil/callback?code=abc&state=fixed-random-value")!
+        let account = try await session.handleRedirect(real, gate: gate)
+        XCTAssertEqual(account.name, "Ada Lovelace")
+
+        // Signed in, no sign-in pending: a forged redirect fails and the account stays.
+        do {
+            _ = try await session.handleRedirect(forged, gate: gate)
+            XCTFail("redirect without a pending sign-in was accepted")
+        } catch {}
+        XCTAssertTrue(session.signedIn())
+    }
 }
 
 private func jwt(_ claims: [String: Any]) throws -> String {
@@ -265,8 +355,10 @@ private func jwt(_ claims: [String: Any]) throws -> String {
 private final class FakePoster: FormPosting {
     var result = HTTPResult(status: 200, body: Data())
     var lastURL: URL?
+    var onPost: (@MainActor () -> Void)?
     func post(url: URL, body: String) async throws -> HTTPResult {
         lastURL = url
+        if let onPost { await onPost() }
         return result
     }
 }

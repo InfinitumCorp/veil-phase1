@@ -133,6 +133,17 @@ test("a redirect can be used only once", async () => {
   await assert.rejects(s.client.handleRedirect(s.redirect(q)), /no sign-in was started/);
 });
 
+test("a forged redirect does not cancel the sign-in in progress", async () => {
+  // Any page can navigate to the redirect address with a made-up state while
+  // the user is signing in; the real redirect must still work afterwards.
+  const s = setup();
+  const q = await s.begin();
+  await assert.rejects(s.client.handleRedirect(`${CID.redirect_uri}?code=evil&state=forged`), /state/);
+  await assert.rejects(s.client.handleRedirect(`${CID.redirect_uri}?error=access_denied`), /state/);
+  assert.equal(s.requests.length, 0);
+  assert.deepEqual(await s.client.handleRedirect(s.redirect(q)), { signedIn: true, name: "Ada Lovelace" });
+});
+
 test("a failed token request is reported", async () => {
   const s = setup({ tokenStatus: 500 });
   const q = await s.begin();
@@ -165,4 +176,66 @@ test("unsafe Cumulus://ID settings are refused", () => {
   assert.throws(() => readConfig({ signin: { cid: { ...CID, token_url: "http://id.cumulus.example/token" } } }), CumulusIDError);
   assert.throws(() => readConfig({ signin: { cid: { ...CID, client_id: "" } } }), CumulusIDError);
   assert.equal(readConfig({ signin: {} }), null);
+});
+
+test("New Identity while the token request is in flight keeps the old account out", async () => {
+  let release;
+  const gate = new Promise(r => { release = r; });
+  let nonce;
+  const fetch = async () => {
+    await gate;
+    return { ok: true, status: 200, json: async () => ({ id_token: jwt({
+      iss: CID.issuer, aud: CID.client_id, sub: "user-1", name: "Ada", exp: Math.floor(NOW / 1000) + 3600, nonce }) }) };
+  };
+  const client = new CumulusID({ registry: REGISTRY, openTab: () => {}, fetch, now: () => NOW });
+  const q = new URL(await client.start()).searchParams;
+  nonce = q.get("nonce");
+  const pending = client.handleRedirect(`${CID.redirect_uri}?code=abc&state=${q.get("state")}`);
+  client.forget();                                     // New Identity
+  release();
+  await assert.rejects(pending, err => err instanceof CumulusIDError && /New Identity/.test(err.message));
+  assert.equal(client.signedIn(), false);
+  assert.equal(client.session, null);
+});
+
+test("an unreadable token response or a non-object payload is a CumulusIDError", async () => {
+  for (const json of [async () => { throw new SyntaxError("Unexpected token <"); },
+                      async () => ({ id_token: `${b64url("{}")}.${b64url("null")}.sig` })]) {
+    const client = new CumulusID({ registry: REGISTRY, openTab: () => {}, now: () => NOW,
+                                   fetch: async () => ({ ok: true, status: 200, json }) });
+    const q = new URL(await client.start()).searchParams;
+    await assert.rejects(client.handleRedirect(`${CID.redirect_uri}?code=abc&state=${q.get("state")}`),
+                         err => err instanceof CumulusIDError);
+  }
+});
+
+test("a forged redirect while signed in doesn't show the user as signed out", async () => {
+  // Any website can navigate a tab to the redirect address; the session that
+  // Cumulus://ID still holds must stay what the start page shows.
+  const s = setup();
+  const q = await s.begin();
+  await VeilSignIn.finish({ cumulusId: s.client, address: s.redirect(q) });
+  await assert.rejects(VeilSignIn.finish({ cumulusId: s.client, address: `${CID.redirect_uri}?code=evil&state=forged` }),
+                       /no sign-in was started/);
+  assert.ok(s.client.signedIn());
+  assert.deepEqual(VeilSignIn.account(), { signedIn: true, name: "Ada Lovelace" });
+  // A failed sign-in with no session behind it still shows signed out.
+  VeilSignIn.onNewIdentity(s.client);
+  await assert.rejects(VeilSignIn.finish({ cumulusId: s.client, address: `${CID.redirect_uri}?code=x&state=y` }));
+  assert.deepEqual(VeilSignIn.account(), { signedIn: false, name: "" });
+});
+
+test("a token endpoint that never answers fails the sign-in instead of hanging", async () => {
+  let signal;
+  const fetch = (url, init) => new Promise((_, reject) => {
+    signal = init.signal;
+    signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+  });
+  const client = new CumulusID({ registry: REGISTRY, openTab: () => {}, fetch, now: () => NOW, tokenTimeoutMs: 50 });
+  const q = new URL(await client.start()).searchParams;
+  await assert.rejects(client.handleRedirect(`${CID.redirect_uri}?code=abc&state=${q.get("state")}`),
+                       err => err instanceof CumulusIDError && /did not answer in time/.test(err.message));
+  assert.ok(signal?.aborted, "the stalled request is aborted");
+  assert.equal(client.signedIn(), false);
+  assert.equal(client.pending, null);                  // one use only: the redirect can't be replayed
 });

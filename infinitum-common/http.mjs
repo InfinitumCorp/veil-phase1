@@ -49,7 +49,14 @@ export async function readBody(req) {
   const raw = Buffer.concat(chunks).toString("utf8");
   const type = String(req.headers["content-type"] || "").split(";")[0].trim();
   if (type === "application/json") {
-    try { return JSON.parse(raw || "{}"); } catch { throw Object.assign(new Error("bad JSON"), { status: 400 }); }
+    let parsed;
+    try { parsed = JSON.parse(raw || "{}"); } catch { throw Object.assign(new Error("bad JSON"), { status: 400 }); }
+    // Every handler reads fields off the body: null, a number or an array
+    // would be a TypeError (500) instead of a client error.
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw Object.assign(new Error("JSON body must be an object"), { status: 400 });
+    }
+    return parsed;
   }
   if (type === "application/x-www-form-urlencoded") return Object.fromEntries(new URLSearchParams(raw));
   return {};
@@ -71,7 +78,15 @@ export function createApp({ name, csp = DEFAULT_CSP, frameAncestors = "'none'", 
   const headers = baseHeaders({ csp, frameAncestors });
   const server = http.createServer(async (req, res) => {
     for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
-    const url = new URL(req.url, "http://local");
+    let url;
+    try {
+      // Parse as a path only: "//host/x" must not turn "host" into the authority.
+      url = new URL(`http://local${req.url.startsWith("/") ? "" : "/"}${req.url}`);
+    } catch {
+      // An unparsable request target ("//[") must not reject this handler: that
+      // would be an unhandled rejection and take the whole process down.
+      return send(res, 400, "Bad request");
+    }
     const ctx = { url, query: url.searchParams, cookies: parseCookies(req.headers.cookie), params: {} };
     try {
       for (const r of routes) {
@@ -134,7 +149,9 @@ export function signer(secret) {
     },
     verify(token) {
       if (typeof token !== "string") return null;
-      const [v, m] = token.split(".");
+      const parts = token.split(".");
+      if (parts.length !== 2) return null;
+      const [v, m] = parts;
       if (!v || !m) return null;
       const expected = Buffer.from(mac(v));
       const given = Buffer.from(m);
@@ -152,9 +169,15 @@ export function signer(secret) {
 export function persistentSecret(dataDir, name) {
   fs.mkdirSync(dataDir, { recursive: true });
   const file = path.join(dataDir, name);
-  try { return fs.readFileSync(file, "utf8").trim(); } catch { /* create below */ }
+  let existing = "";
+  try { existing = fs.readFileSync(file, "utf8").trim(); } catch { /* create below */ }
+  // A file cut short by a crash or a full disk must not become the key:
+  // an empty or short secret would let anyone sign sessions.
+  if (existing.length >= 32) return existing;
   const s = crypto.randomBytes(32).toString("base64url");
-  fs.writeFileSync(file, s, { mode: 0o600 });
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, s, { mode: 0o600 });
+  fs.renameSync(tmp, file);
   return s;
 }
 
@@ -162,7 +185,22 @@ export function persistentSecret(dataDir, name) {
 export function jsonStore(file, initial) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   let data;
-  try { data = JSON.parse(fs.readFileSync(file, "utf8")); } catch { data = structuredClone(initial); }
+  let text = null;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    if (e.code !== "ENOENT") throw new Error(`${file} cannot be read (${e.code}); not starting with an empty store`);
+  }
+  if (text === null) {
+    data = structuredClone(initial);
+  } else {
+    // A damaged store is not replaced by an empty one: the next save would
+    // erase every account in it. Stop and let the operator restore it.
+    try { data = JSON.parse(text); } catch { data = null; }
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      throw new Error(`${file} is not a valid JSON store; restore it from backup or move it aside`);
+    }
+  }
   return {
     get: () => data,
     save() {

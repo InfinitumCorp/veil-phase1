@@ -111,15 +111,29 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDown
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        if navigationAction.shouldPerformDownload {
-            decisionHandler(.download)
-            return
-        }
         guard let url = navigationAction.request.url else {
             decisionHandler(.cancel)
             return
         }
-        switch model.decideNavigation(url) {
+        // targetFrame is nil for a new window, which opens as a tab (main frame).
+        let decision = model.decideNavigation(url, isMainFrame: navigationAction.targetFrame?.isMainFrame ?? true)
+        if navigationAction.shouldPerformDownload {
+            // A download (<a download>) passes the same checks as a page:
+            // https only, no local network, and only while Tor is ready.
+            switch decision {
+            case .allow:
+                decisionHandler(.download)
+            case .cancel:
+                decisionHandler(.cancel)
+            case .redirect(let replacement):
+                decisionHandler(.cancel)
+                webView.startDownload(using: URLRequest(url: replacement)) { [weak self] download in
+                    download.delegate = self
+                }
+            }
+            return
+        }
+        switch decision {
         case .allow:
             decisionHandler(.allow)
         case .cancel:
@@ -209,6 +223,18 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDown
         downloads[ObjectIdentifier(download)] = item.id
         model.addDownload(item)
         completionHandler(destination)
+    }
+
+    /// A download follows server redirects on its own, outside
+    /// decidePolicyFor; each hop must pass the same checks as a page. Not a
+    /// main-frame navigation, so a hop to the sign-in redirect address is
+    /// refused and never handled as a sign-in.
+    func download(_ download: WKDownload, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, decisionHandler: @escaping (WKDownload.RedirectPolicy) -> Void) {
+        guard let url = request.url, model.decideNavigation(url, isMainFrame: false) == .allow else {
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
     }
 
     func downloadDidFinish(_ download: WKDownload) {

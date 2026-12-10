@@ -18,6 +18,41 @@ export const VEIL_NODE_SUFFIX = ".infinitumveilvpn.app";
 
 /** Observed public directory. Contacted only when veil.vpn.directory is set to it. */
 export const PUBLIC_DIRECTORY = "https://api.infinitumveilvpn.app/v1/servers";
+/** How long the directory may take before the VPN fails closed instead of waiting forever. */
+export const DIRECTORY_TIMEOUT_MS = 20_000;
+/** Largest server list accepted. The download stops as soon as it is passed. */
+export const DIRECTORY_MAX_BYTES = 1_000_000;
+
+/**
+ * The response body as text, read no further than `max` bytes: an oversized
+ * (or endless) server list is refused while it downloads, not after the whole
+ * thing is held in memory.
+ */
+async function readCapped(response, max, abort) {
+  const tooBig = () => {
+    abort?.abort();
+    return new VpnError("directory");
+  };
+  const declared = Number(response.headers?.get?.("content-length"));
+  if (Number.isFinite(declared) && declared > max) throw tooBig();
+  const reader = response.body?.getReader?.();
+  if (!reader || typeof TextDecoder !== "function") return response.text();
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      reader.cancel().catch(() => {});
+      throw tooBig();
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return text + decoder.decode();
+}
+
 /** Node ids the control API publishes, e.g. use2-1. When an id matches, the node host is derivable. */
 const NODE_ID_RE = /^[a-z]{2,6}[0-9]*-[0-9]{1,2}$/;
 
@@ -45,6 +80,8 @@ export const LEAK_RULES = Object.freeze([
   ["network.proxy.socks", v => typeof v === "string" && v.trim() !== "", "Tor's SOCKS proxy must stay configured"],
   ["network.proxy.socks_version", v => v === 5, "SOCKS version must stay 5"],
   ["network.proxy.socks_remote_dns", v => v === true, "DNS must stay inside Tor"],
+  // Firefox 128+ keeps SOCKS v5 remote DNS in its own pref; unset only before the split.
+  ["network.proxy.socks5_remote_dns", v => v === true || v === undefined, "DNS must stay inside Tor (SOCKS v5)"],
   ["network.proxy.failover_direct", v => v !== true, "the browser must not fall back to a direct connection"],
   ["network.proxy.no_proxies_on", v => v === undefined || String(v).trim() === "", "no site may bypass the proxy"],
   ["network.proxy.http", v => v === undefined || v === "", "no HTTP proxy may bypass Tor"],
@@ -260,8 +297,15 @@ export function planEndpoint({ read, directory = null, allowLoopback = false, cr
   };
 }
 
+/** setTimeout in Node and in browser system modules alike. */
+function timers() {
+  if (typeof globalThis.setTimeout === "function") return globalThis;
+  return globalThis.ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
+}
+
 export class VeilVpnController {
-  constructor({ prefs, tor, listen, connect, fetch: fetchImpl = null, allowLoopback = false, now = () => Date.now() }) {
+  constructor({ prefs, tor, listen, connect, fetch: fetchImpl = null, allowLoopback = false, now = () => Date.now(),
+                directoryTimeoutMs = DIRECTORY_TIMEOUT_MS }) {
     this.prefs = prefs;
     this.tor = tor;
     this.listen = listen;
@@ -279,9 +323,14 @@ export class VeilVpnController {
     this.memoryCredential = null;
     this.lastError = null;
     this.silent = false;
+    this.directoryTimeoutMs = directoryTimeoutMs;
   }
 
   start() {
+    // veil.vpn.blocked persists in prefs.js. If the last session ended while
+    // failed closed, that value is ours to clear once the tunnel is up (or the
+    // VPN is off); otherwise the guard would keep VEIL offline for good.
+    if (this.prefs.read(PREF.blocked) === true) this.blockedByUs = true;
     this.prefs.watch("veil.vpn.", () => {
       if (!this.silent) this.kick();
     });
@@ -367,13 +416,30 @@ export class VeilVpnController {
   async #directory(url) {
     assertDirectoryUrl(url);
     if (!this.fetchImpl) throw new VpnError("directory");
-    const response = await this.fetchImpl(url, {
-      redirect: "error",
-      headers: { accept: "application/json" },
+    const { setTimeout, clearTimeout } = timers();
+    const abort = typeof AbortController === "function" ? new AbortController() : null;
+    let timer;
+    const expired = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        abort?.abort();
+        reject(new VpnError("directory-timeout"));
+      }, this.directoryTimeoutMs);
     });
-    if (!response?.ok) throw new VpnError("directory");
-    const body = await response.text();
-    if (typeof body !== "string" || body.length > 1_000_000) throw new VpnError("directory");
+    let body;
+    try {
+      body = await Promise.race([expired, (async () => {
+        const response = await this.fetchImpl(url, {
+          redirect: "error",
+          headers: { accept: "application/json" },
+          ...(abort ? { signal: abort.signal } : {}),
+        });
+        if (!response?.ok) throw new VpnError("directory");
+        return readCapped(response, DIRECTORY_MAX_BYTES, abort);
+      })()]);
+    } finally {
+      clearTimeout(timer);
+    }
+    if (typeof body !== "string" || body.length > DIRECTORY_MAX_BYTES) throw new VpnError("directory");
     return parseServerList(JSON.parse(body), { allowLoopback: this.allowLoopback });
   }
 
@@ -409,7 +475,7 @@ export class VeilVpnController {
   }
 
   async #shutdown() {
-    if (!this.activated && this.savedTor === undefined && !this.bridge && !this.seal) return;
+    if (!this.activated && this.savedTor === undefined && !this.bridge && !this.seal && !this.blockedByUs) return;
     await this.#closeBridge();
     await this.#closeSeal();
     if (this.savedTor !== undefined) {
@@ -489,7 +555,10 @@ function firefoxListen({ host, port, loopbackOnly, onConnection }) {
   return { port: socket.port, close() { try { socket.close(); } catch { /* already closed */ } } };
 }
 
-function xpcomConnection(transport) {
+export const READ_HIGH_WATER = 1 << 20;
+
+/** @internal Exported for tests, which stand in for the XPCOM streams. */
+export function xpcomConnection(transport) {
   const { Cc, Ci, Cr, Services } = globalThis;
   const input = transport.openInputStream(0, 0, 0).QueryInterface(Ci.nsIAsyncInputStream);
   const output = transport.openOutputStream(0, 0, 0).QueryInterface(Ci.nsIAsyncOutputStream);
@@ -497,18 +566,27 @@ function xpcomConnection(transport) {
   binary.setInputStream(input);
   let buf = new Uint8Array(0);
   let eof = false;
+  // Reading stops once this much is waiting for the reader (a download
+  // faster than the other socket takes it) and resumes when it is taken, so
+  // TCP slows the sender instead of the buffer growing without limit.
+  let paused = false;
+  const arm = () => input.asyncWait(pump, 0, 0, Services.tm.currentThread);
   const waiters = [];
   const pump = {
     onInputStreamReady(stream) {
       try {
+        // At end of stream a socket is "ready" with nothing available; a read
+        // then fails (short read), which is how the end is noticed. Re-arming
+        // on 0 would spin on a closed socket.
         const n = stream.available();
-        const bytes = new Uint8Array(binary.readByteArray(n));
+        const bytes = new Uint8Array(binary.readByteArray(n > 0 ? n : 1));
         const merged = new Uint8Array(buf.length + bytes.length);
         merged.set(buf, 0);
         merged.set(bytes, buf.length);
         buf = merged;
         wake();
-        stream.asyncWait(pump, 0, 0, Services.tm.currentThread);
+        if (buf.length >= READ_HIGH_WATER) paused = true;
+        else stream.asyncWait(pump, 0, 0, Services.tm.currentThread);
       } catch (err) {
         if (err?.result === Cr.NS_BASE_STREAM_WOULD_BLOCK) {
           stream.asyncWait(pump, 0, 0, Services.tm.currentThread);
@@ -519,33 +597,67 @@ function xpcomConnection(transport) {
       }
     },
   };
-  input.asyncWait(pump, 0, 0, Services.tm.currentThread);
+  arm();
+  function take() {
+    const out = buf;
+    buf = new Uint8Array(0);
+    if (paused && !eof) {
+      paused = false;
+      arm();
+    }
+    return out;
+  }
+  // The transport's output is a non-blocking pipe of a few dozen KB. A write
+  // bigger than the room left (an upload faster than the far side reads)
+  // used to throw half-way with no record of what went out, dropping bytes
+  // from the stream. writeFrom reports how much it took; the rest waits until
+  // the pipe has room again, which also slows the sender to the socket's pace.
+  let writing = Promise.resolve();
+  function writeAll(bytes) {
+    if (!bytes.length) return Promise.resolve();
+    const src = Cc["@mozilla.org/io/arraybuffer-input-stream;1"].createInstance(Ci.nsIArrayBufferInputStream);
+    src.setData(bytes.buffer, bytes.byteOffset, bytes.length);
+    let left = bytes.length;
+    return new Promise((resolve, reject) => {
+      const waitForRoom = () => {
+        try {
+          output.asyncWait({ onOutputStreamReady: step }, 0, 0, Services.tm.currentThread);
+        } catch (err) { reject(err); }
+      };
+      const step = () => {
+        try {
+          while (left > 0) {
+            const n = output.writeFrom(src, left);
+            if (!(n > 0)) { waitForRoom(); return; }
+            left -= n;
+          }
+          resolve();
+        } catch (err) {
+          if (err?.result === Cr.NS_BASE_STREAM_WOULD_BLOCK) waitForRoom();
+          else reject(err);
+        }
+      };
+      step();
+    });
+  }
   function wake() {
     while (waiters.length && (buf.length || eof)) waiters.shift()();
   }
   return {
     readSome() {
-      if (buf.length) {
-        const out = buf;
-        buf = new Uint8Array(0);
-        return Promise.resolve(out);
-      }
+      if (buf.length) return Promise.resolve(take());
       if (eof) return Promise.resolve(null);
       return new Promise(resolve => {
-        waiters.push(() => {
-          if (buf.length) {
-            const out = buf;
-            buf = new Uint8Array(0);
-            resolve(out);
-          } else resolve(null);
-        });
+        waiters.push(() => resolve(buf.length ? take() : null));
       });
     },
     write(bytes) {
-      const raw = Cc["@mozilla.org/binaryoutputstream;1"].createInstance(Ci.nsIBinaryOutputStream);
-      raw.setOutputStream(output);
-      raw.writeByteArray([...bytes], bytes.length);
-      return Promise.resolve();
+      // Writes go one at a time, each finished before the next starts. The
+      // bytes are copied now: the caller may reuse its buffer at once.
+      const copy = Uint8Array.from(bytes);
+      const done = writing.then(() => writeAll(copy));
+      writing = done.catch(() => {});
+      return done;
     },
     close() {
       try { transport.close(Cr.NS_OK); } catch { /* already closed */ }
@@ -553,34 +665,50 @@ function xpcomConnection(transport) {
   };
 }
 
+// The DNS override that pins a node name to its published address is global.
+// Count its users so one connection finishing cannot unpin it while another
+// is still connecting (which would let that one resolve the name normally).
+const pins = new Map();
+
 async function firefoxConnect({ host, port, tls, servername }) {
   if (!isIpv4(host)) throw new VpnError("need-address");
   const { Cc, Ci, Services } = globalThis;
   const sts = Cc["@mozilla.org/network/socket-transport-service;1"].getService(Ci.nsISocketTransportService);
+  const override = () => Cc["@mozilla.org/network/native-dns-override;1"].getService(Ci.nsINativeDNSResolverOverride);
   let pinned = null;
   if (tls) {
     if (!servername) throw new VpnError("need-servername");
-    const override = Cc["@mozilla.org/network/native-dns-override;1"].getService(Ci.nsINativeDNSResolverOverride);
-    override.addIPOverride(servername, host);
+    const pin = pins.get(servername);
+    if (pin && pin.host !== host) throw new VpnError("tunnel-down");    // another address is pinned right now
+    if (!pin) override().addIPOverride(servername, host);
+    pins.set(servername, { host, users: (pin?.users || 0) + 1 });
     pinned = servername;
   }
+  let transport = null;
+  let timer = null;
   try {
-    const transport = sts.createTransport(tls ? ["ssl"] : [], tls ? servername : host, port, null, null);
+    transport = sts.createTransport(tls ? ["ssl"] : [], tls ? servername : host, port, null, null);
     await new Promise((resolve, reject) => {
       transport.setEventSink({
         onTransportStatus(_t, status) {
           if (status === Ci.nsISocketTransport.STATUS_CONNECTED_TO) resolve();
         },
       }, Services.tm.currentThread);
-      const timer = Cc["@mozilla.org/timer;1"].createInstance(Ci.nsITimer);
+      timer = Cc["@mozilla.org/timer;1"].createInstance(Ci.nsITimer);
       timer.initWithCallback(() => reject(new VpnError("tunnel-down")), 15000, Ci.nsITimer.TYPE_ONE_SHOT);
     });
     return xpcomConnection(transport);
+  } catch (err) {
+    try { transport?.close(globalThis.Cr.NS_ERROR_ABORT); } catch { /* never opened */ }
+    throw err;
   } finally {
+    try { timer?.cancel(); } catch { /* already fired */ }
     if (pinned) {
-      try {
-        Cc["@mozilla.org/network/native-dns-override;1"].getService(Ci.nsINativeDNSResolverOverride).clearHostOverride(pinned);
-      } catch { /* the connected socket already has the address */ }
+      const pin = pins.get(pinned);
+      if (pin && --pin.users <= 0) {
+        pins.delete(pinned);
+        try { override().clearHostOverride(pinned); } catch { /* the connected socket already has the address */ }
+      }
     }
   }
 }

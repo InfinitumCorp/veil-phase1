@@ -28,6 +28,14 @@ final class ContentRulesTests: XCTestCase {
         XCTAssertFalse(ContentRules.blocks(URL(string: "https://notdoubleclick.net/")!))
         XCTAssertFalse(ContentRules.blocks(URL(string: "https://doubleclick.net.evil.com/")!))
         XCTAssertFalse(ContentRules.blocks(URL(string: "https://example.com/?q=doubleclick.net")!))
+        XCTAssertTrue(ContentRules.blocks(URL(string: "https://doubleclick.net:443/x")!))
+        XCTAssertTrue(ContentRules.blocks(URL(string: "https://doubleclick.net./x")!))
+        XCTAssertTrue(ContentRules.blocks(URL(string: "https://u@doubleclick.net/")!))
+        // A tracker address inside a path, query or fragment does not block the page.
+        XCTAssertFalse(ContentRules.blocks(URL(string: "https://example.com/redirect?url=https://segment.com/docs")!))
+        XCTAssertFalse(ContentRules.blocks(URL(string: "https://example.com/a/https://doubleclick.net/")!))
+        XCTAssertFalse(ContentRules.blocks(URL(string: "https://example.com/#https://doubleclick.net/")!))
+        XCTAssertFalse(ContentRules.blocks(URL(string: "https://evil.com?x=.doubleclick.net/")!))
         XCTAssertFalse(ContentRules.blocks(VeilSearch.duckDuckGoOnion))
         XCTAssertFalse(ContentRules.blocks(URL(string: "https://infinitum-corporation.vercel.app/products/veil")!))
     }

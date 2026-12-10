@@ -16,7 +16,11 @@ export function loadSigningKey(dataDir) {
   } catch {
     const { privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
     pem = privateKey.export({ type: "pkcs8", format: "pem" });
-    fs.writeFileSync(file, pem, { mode: 0o600 });
+    // tmp + rename: a crash mid-write must not leave a half key that stops
+    // Cumulus://ID from starting.
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, pem, { mode: 0o600 });
+    fs.renameSync(tmp, file);
   }
   const privateKey = crypto.createPrivateKey(pem);
   const publicKey = crypto.createPublicKey(privateKey);

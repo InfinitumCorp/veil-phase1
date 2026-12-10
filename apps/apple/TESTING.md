@@ -71,3 +71,7 @@ GitHub Actions runs `xcodebuild test` for macOS and an iPhone simulator. That jo
 ## Icons
 
 `apps/apple/scripts/render_icon.py` redraws the app icon from the mark in `veil-browser/branding/src`. It needs Pillow (`pip install pillow`). The PNGs in the asset catalog are already rendered; the script is how to regenerate them.
+
+## Xcode project
+
+`apps/apple/Veil.xcodeproj` is written by `python3 apps/apple/scripts/generate_project.py` (any OS; the output is the same everywhere). After adding or removing a Swift file, run it and commit the result. `veil-qa/tests/test_apple_project.py` fails when the committed project differs from what the script writes.
