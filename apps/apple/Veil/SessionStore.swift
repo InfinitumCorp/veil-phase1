@@ -59,9 +59,13 @@ final class FileSessionPersistence: SessionPersisting {
         write(history, to: historyURL)
     }
 
+    /// Removes browsing data only. The same folder holds Tor's state, with
+    /// its entry guards: deleting that would pick new guards on every launch,
+    /// and would pull the files out from under a running Tor.
     func wipe() {
         guard SessionPaths.isWipeable(directory) else { return }
-        try? fileManager.removeItem(at: directory)
+        try? fileManager.removeItem(at: bookmarksURL)
+        try? fileManager.removeItem(at: historyURL)
     }
 
     private func decode<T: Decodable>(_ type: T.Type, from url: URL) -> T? {
