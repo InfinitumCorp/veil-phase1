@@ -218,14 +218,24 @@ def _commit_env(path: Path) -> dict[str, str]:
 
 
 def _hunk_head(patch: Path, target: str) -> str:
-    """First context line of the first hunk that touches `target`."""
-    in_file = False
+    """First context (or removed) line of the first hunk that touches `target`.
+
+    Only that hunk is read: a hunk with no such line (a pure addition, which
+    --unidiff-zero patches have) gives "", never a line from the next hunk or
+    the next file's "--- a/..." header."""
+    in_file = started = False
     for line in patch.read_text(encoding="utf-8", errors="replace").splitlines():
-        if line.startswith("+++ b/"):
+        if line.startswith("diff --git "):
+            if started:
+                break
+            in_file = False
+        elif line.startswith("+++ b/") and not started:
             in_file = line[6:] == target
         elif in_file and line.startswith("@@"):
+            if started:
+                break
             started = True
-        elif in_file and started and line[:1] in (" ", "-"):
+        elif started and line[:1] in (" ", "-"):
             return line[1:]
     return ""
 

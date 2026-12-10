@@ -149,3 +149,36 @@ def test_apply_leaves_the_checkout_unchanged_when_a_later_patch_fails(tmp_path):
     assert veil_patches.apply(d, checkout) == 1
     assert _log(checkout) == before
     assert (checkout / "f").read_bytes().replace(b"\r\n", b"\n") == b"a\n"
+
+
+TWO_FILES = """\
+diff --git a/a.js b/a.js
+--- a/a.js
++++ b/a.js
+@@ -3,0 +4,1 @@
++added only
+@@ -9,1 +10,1 @@
+-old nine
++new nine
+diff --git a/b.js b/b.js
+--- a/b.js
++++ b/b.js
+@@ -1,1 +1,1 @@
+ b context
+"""
+
+
+def test_hunk_head_reads_only_the_targets_first_hunk(tmp_path):
+    p = tmp_path / "x.patch"
+    p.write_text(TWO_FILES, encoding="utf-8")
+    # a.js's first hunk is a pure addition: no anchor, rather than "old nine"
+    # from its second hunk or "-- a/b.js" from the next file's header.
+    assert veil_patches._hunk_head(p, "a.js") == ""
+    assert veil_patches._hunk_head(p, "b.js") == "b context"
+    assert veil_patches._hunk_head(p, "c.js") == ""
+
+
+def test_hunk_head_does_not_run_into_the_next_files_header(tmp_path):
+    p = tmp_path / "x.patch"
+    p.write_text(TWO_FILES.replace("@@ -9,1 +10,1 @@\n-old nine\n+new nine\n", ""), encoding="utf-8")
+    assert veil_patches._hunk_head(p, "a.js") == ""
