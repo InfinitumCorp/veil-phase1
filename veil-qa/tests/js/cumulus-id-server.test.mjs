@@ -12,7 +12,7 @@ import url from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "../../..");
-const { createCumulusID, validateRegistration, hashPassword, checkPassword } = await import(url.pathToFileURL(path.join(root, "cumulus-id/server.mjs")).href);
+const { createCumulusID, validateRegistration, hashPassword, checkPassword, checkClients } = await import(url.pathToFileURL(path.join(root, "cumulus-id/server.mjs")).href);
 const { CumulusID } = await import(url.pathToFileURL(path.join(root, "veil-browser/src/VeilCumulusID.sys.mjs")).href);
 const { verifyJwt } = await import(url.pathToFileURL(path.join(root, "infinitum-common/jwt.mjs")).href);
 
@@ -241,4 +241,33 @@ test("expired sessions, codes, tokens and old failures are swept", () => {
   assert.ok(!_internal.failures.has("old@example.com"));
   assert.ok(_internal.sessions.has("live-sid"));
   _internal.sessions.delete("live-sid");
+});
+
+test("a client list that would fail open or fail later stops the server from starting", () => {
+  const good = { client_id: "app", type: "confidential", secret: "x", redirect_uris: ["https://app.example/cb"] };
+  checkClients([good, { client_id: "veil", type: "public", redirect_uris: ["http://localhost:1/cb"], allowed_origins: ["http://localhost:1"] }]);
+  const bad = [
+    ["not a list", { clients: "x" }, /must be a list/],
+    ["typo'd type", [{ ...good, type: "Public" }], /type must be/],
+    ["missing type", [{ ...good, type: undefined }], /type must be/],
+    ["confidential, no secret", [{ ...good, secret: "" }], /needs a secret/],
+    ["secret not a string", [{ ...good, secret: 42 }], /needs a secret/],
+    ["no client_id", [{ ...good, client_id: "" }], /needs a client_id/],
+    ["listed twice", [good, good], /listed twice/],
+    ["no redirect_uris", [{ ...good, redirect_uris: undefined }], /redirect_uris/],
+    ["empty redirect_uris", [{ ...good, redirect_uris: [] }], /redirect_uris/],
+    ["relative redirect", [{ ...good, redirect_uris: ["/cb"] }], /bad address/],
+    ["javascript: redirect", [{ ...good, redirect_uris: ["javascript:alert(1)"] }], /bad address/],
+    ["credentials in a redirect", [{ ...good, redirect_uris: ["https://u:p@app.example/cb"] }], /bad address/],
+    ["bad logout address", [{ ...good, post_logout_redirect_uris: [7] }], /bad address/],
+    ["origins not a list", [{ ...good, allowed_origins: "https://app.example" }], /allowed_origins/],
+    ["null entry", [null], /must be an object/],
+  ];
+  for (const [what, clients, message] of bad) {
+    assert.throws(() => checkClients(Array.isArray(clients) ? clients : clients.clients), message, what);
+  }
+  const badDir = path.join(os.tmpdir(), `cid-bad-${process.pid}-${Date.now()}`);
+  assert.throws(() => createCumulusID({ issuer: "http://localhost:1", dataDir: badDir, clients: [{ ...good, type: "Public" }] }),
+                /type must be/);
+  assert.equal(fs.existsSync(badDir), false);                  // refused before writing keys or secrets
 });

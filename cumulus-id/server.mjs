@@ -83,18 +83,54 @@ export function validateRegistration({ name, email, password, confirm }) {
 // ---- the service -----------------------------------------------------------
 
 /**
+ * Refuse to start with a client list that would fail later or, worse, fail
+ * open: a client whose type is neither "public" nor "confidential" (a typo
+ * such as "Public") would get no client authentication at /token and no PKCE
+ * requirement at /authorize.
+ */
+export function checkClients(clients) {
+  if (!Array.isArray(clients)) throw new Error("clients must be a list");
+  const seen = new Set();
+  const urls = (c, field, required) => {
+    const list = c[field];
+    if (list === undefined && !required) return;
+    if (!Array.isArray(list) || (required && !list.length)) {
+      throw new Error(`client ${c.client_id}: ${field} must be a ${required ? "non-empty " : ""}list of addresses`);
+    }
+    for (const u of list) {
+      let parsed = null;
+      try { parsed = new URL(u); } catch { /* reported below */ }
+      if (typeof u !== "string" || !parsed || !/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password) {
+        throw new Error(`client ${c.client_id}: ${field} has a bad address ${JSON.stringify(u)}`);
+      }
+    }
+  };
+  for (const c of clients) {
+    if (!c || typeof c !== "object") throw new Error("each client must be an object");
+    if (typeof c.client_id !== "string" || !c.client_id) throw new Error("each client needs a client_id");
+    if (seen.has(c.client_id)) throw new Error(`client ${c.client_id} is listed twice`);
+    seen.add(c.client_id);
+    if (c.type !== "public" && c.type !== "confidential") {
+      throw new Error(`client ${c.client_id}: type must be "public" or "confidential"`);
+    }
+    if (c.type === "confidential" && (typeof c.secret !== "string" || !c.secret)) throw new Error(`client ${c.client_id} needs a secret`);
+    urls(c, "redirect_uris", true);
+    urls(c, "post_logout_redirect_uris", false);
+    urls(c, "allowed_origins", false);
+  }
+}
+
+/**
  * clients: [{ client_id, name, type: "public"|"confidential", secret?,
  *             redirect_uris: [...], post_logout_redirect_uris?: [...],
  *             allowed_origins?: [...] }]   // CORS for the token endpoint
  */
 export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'none'", secure = issuer.startsWith("https:"), demoBanner = false }) {
+  checkClients(clients);                       // before anything is written to dataDir
   const key = loadSigningKey(dataDir);
   const box = signer(persistentSecret(dataDir, "cookie-secret"));
   const store = jsonStore(path.join(dataDir, "users.json"), { users: {} });
   const clientById = new Map(clients.map(c => [c.client_id, c]));
-  for (const c of clients) {
-    if (c.type === "confidential" && !c.secret) throw new Error(`client ${c.client_id} needs a secret`);
-  }
 
   const sessions = new Map();     // sid -> { sub, exp, authTime }
   const codes = new Map();        // code -> { ... }
