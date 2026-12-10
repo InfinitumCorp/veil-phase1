@@ -148,6 +148,10 @@ python3 "$ROOT/veil-browser/tools/veil_patches.py" apply "${APPLY_FLAGS[@]}" \
 [[ -f "$WORK_DIR/tor-browser/browser/components/veil/VeilAnonymityGuard.sys.mjs" ]] \
   || die "the patch series did not add VEIL's anonymity guard (the reviewed series is incomplete; --pending applies the series awaiting review)"
 
+grep -q 'there is no way to run without Tor' \
+  "$WORK_DIR/tor-browser/toolkit/components/tor-launcher/TorProviderBuilder.sys.mjs" 2>/dev/null \
+  || die "the patch series did not remove TOR_PROVIDER=none (the reviewed series is incomplete; --pending applies the series awaiting review)"
+
 if [[ -d "$BUILD_PATCHES" ]]; then
   echo "==> applying VEIL patch series to tor-browser-build"
   python3 "$ROOT/veil-browser/tools/veil_patches.py" apply "${APPLY_FLAGS[@]}" \

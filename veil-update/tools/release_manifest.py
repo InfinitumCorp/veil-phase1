@@ -136,8 +136,15 @@ def create(channel: str, version: str, target: str, artifacts: Path, pin: Path) 
     beside = artifacts / "pin.lock"
     if not beside.is_file():
         raise ManifestError(f"no pin.lock in {artifacts}; use the directory build.sh wrote")
-    if read_pin(beside) != upstream:
+    built = read_pin(beside)
+    # build.sh adds these two to its copy; work/pin.lock doesn't have them.
+    own = ("channel", "target")
+    if {k: v for k, v in built.items() if k not in own} != {k: v for k, v in upstream.items() if k not in own}:
         raise ManifestError(f"{pin} is not the pin these artifacts were built from ({beside} differs)")
+    for key, wanted in (("channel", channel), ("target", target)):
+        if built.get(key) != wanted:
+            raise ManifestError(f"these artifacts were built for {key} '{built.get(key, 'unrecorded')}', "
+                                f"not '{wanted}' ({beside}; re-run build.sh if it records none)")
     files = sorted(p for p in artifacts.iterdir()
                    if p.is_file() and p.name not in ("sha256sums.txt", "pin.lock"))
     if not files:

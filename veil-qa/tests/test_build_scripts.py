@@ -119,7 +119,7 @@ def test_build_collects_only_this_runs_artifacts(root, tmp_path):
         r = run(root / "veil-build" / "build.sh", env, "linux-x86_64")
         assert r.returncode == 0, r.stderr
         assert _sums(out) == ["veil-release-linux-x86_64.tar.xz"]
-        assert (out / "pin.lock").is_file()
+        assert (out / "pin.lock").read_text(encoding="utf-8").endswith("channel=release\ntarget=linux-x86_64\n")
 
 
 def test_build_collects_only_this_targets_artifacts(root, tmp_path):
@@ -241,6 +241,23 @@ def test_bootstrap_refuses_a_series_without_the_anonymity_guard(root, tmp_path):
     r = run(copy / "veil-build" / "bootstrap.sh", {"WORK_DIR": str(work)}, "--skip-verify")
     assert r.returncode != 0
     assert "did not add VEIL's anonymity guard" in r.stderr, r.stdout + r.stderr
+    assert not (work / "pin.lock").exists()
+
+
+def test_bootstrap_refuses_a_series_that_keeps_the_way_to_turn_tor_off(root, tmp_path):
+    """The guard alone (patch 0003) is not a complete series: without 0004,
+    TOR_PROVIDER=none still starts the browser with no Tor."""
+    copy = _stub_upstreams(root, tmp_path)
+    guard = tmp_path / "tb" / "browser" / "components" / "veil" / "VeilAnonymityGuard.sys.mjs"
+    guard.parent.mkdir(parents=True)
+    guard.write_text("// guard\n", encoding="utf-8")
+    for args in (["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@veil.invalid", "-c", "commit.gpgSign=false",
+                                 "commit", "-qm", "guard"], ["-c", "tag.gpgSign=false", "tag", "-f", "stub-1"]):
+        subprocess.run(["git", "-C", str(tmp_path / "tb"), *args], check=True, capture_output=True)
+    work = tmp_path / "work"
+    r = run(copy / "veil-build" / "bootstrap.sh", {"WORK_DIR": str(work)}, "--skip-verify")
+    assert r.returncode != 0
+    assert "did not remove TOR_PROVIDER=none" in r.stderr, r.stdout + r.stderr
     assert not (work / "pin.lock").exists()
 
 

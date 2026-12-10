@@ -114,7 +114,7 @@ def tag_signer(url: str, tag: str) -> str | None:
         if not m:
             return None
         packets = subprocess.run(["gpg", "--list-packets"], input=m.group(0), capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                 env={"GNUPGHOME": gpg_home(d), "PATH": "/usr/bin:/bin:/usr/local/bin"}).stdout
+                                 env={**os.environ, "GNUPGHOME": gpg_home(d)}).stdout
         fpr = re.search(r"issuer fpr v\d ([0-9A-F]{40})", packets)
         if fpr:
             return fpr.group(1)
