@@ -3,7 +3,6 @@
 Two layers: a static scan of every dashboard source file, and a real
 headless-browser load that records every request the pages make.
 """
-import base64
 import json
 import os
 import re

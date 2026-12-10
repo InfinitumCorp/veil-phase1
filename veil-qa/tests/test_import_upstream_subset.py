@@ -31,7 +31,6 @@ def test_imports_verified_files(tmp_path):
 
 
 def test_rejects_changed_file(tmp_path):
-    files = {"browser/a.js": b"a\n"}
     make_tar(tmp_path / "s.tar", {"browser/a.js": b"tampered\n"},
              [{"path": "browser/a.js", "id": ius.git_blob_id(b"a\n"), "mode": "100644"}])
     with pytest.raises(ValueError, match="hash mismatch"):

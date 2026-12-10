@@ -1,7 +1,6 @@
 """The geo fetch lock, the offline loader policy, and the settings switch."""
 import json
 import subprocess
-from pathlib import Path
 
 import pytest
 

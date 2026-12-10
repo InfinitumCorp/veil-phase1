@@ -1,5 +1,4 @@
 """The fingerprint collector runs and returns every signal the diff relies on."""
-import shutil
 import sys
 
 import pytest
