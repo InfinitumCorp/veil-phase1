@@ -106,6 +106,9 @@ export function createApp({ name, csp = DEFAULT_CSP, frameAncestors = "'none'", 
       const status = err.status || 500;
       if (status >= 500 && log) console.error(`[${name}]`, err);
       if (!res.headersSent) send(res, status, status >= 500 ? "Something went wrong" : err.message);
+      // Half a response cannot be fixed up: cut the connection so the client
+      // sees an error instead of waiting forever for the rest.
+      else if (!res.writableEnded) res.destroy();
     }
   });
   return server;

@@ -124,3 +124,25 @@ test("listen rejects when the port is taken, instead of crashing the process", a
     first.close();
   }
 });
+
+test("a handler that fails after starting its response ends the connection instead of leaving it hanging", async () => {
+  const server = createApp({ name: "t", log: false, routes: [
+    { method: "GET", path: "/half", handler: async (req, res) => {
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.write("partial");
+      throw new Error("late failure");
+    } },
+  ] });
+  await new Promise(r => server.listen(0, "127.0.0.1", r));
+  try {
+    const port = server.address().port;
+    const outcome = await Promise.race([
+      rawRequest(port, "/half").then(() => "closed", () => "closed"),
+      new Promise(r => setTimeout(() => r("hung"), 2000)),
+    ]);
+    assert.equal(outcome, "closed");
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise(r => server.close(r));
+  }
+});
