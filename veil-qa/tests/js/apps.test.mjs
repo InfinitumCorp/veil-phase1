@@ -233,21 +233,46 @@ test("a SCALVS.ai that never answers does not stall /CNDCTR/'s scheduler", async
   assert.equal(acct.activity[0].text, "Reminder: stretch");
 });
 
-test("a task cancelled while an earlier task of the same pass waits on SCALVS.ai does not run", async () => {
+test("a pass saves reminders and notes before it waits on SCALVS.ai, and takes each due task once", async () => {
   let release;
   const gate = new Promise(r => { release = r; });
   const fetchImpl = async () => { await gate; return { ok: true, json: async () => ({ reply: "done" }) }; };
   const { c, acct, clock } = conductor({ scalvsUrl: "http://scalvs.internal", scalvsToken: "svc", fetchImpl });
   await c.run(acct, "in 1 minute ask scalvs what changed?");
-  await c.run(acct, "in 1 minute note do not save me");
+  await c.run(acct, "in 1 minute note buy milk");
+  await c.run(acct, "every day at 9 remind me to plan");
   clock.t += 60_000;
   const pass = c.tick();
   await new Promise(r => setImmediate(r));                     // the pass is now waiting on SCALVS.ai
-  assert.match(await c.run(acct, "cancel 1"), /^Cancelled: save the note/);
+  assert.equal(acct.notes[0]?.text, "buy milk");               // not held up behind the question
+  assert.equal(acct.tasks.length, 1);                          // both due once-tasks were taken
+  assert.match(await c.run(acct, "cancel 1"), /^Cancelled: remind you to plan/);
   release();
   await pass;
-  assert.equal(acct.notes.length, 0);
+  assert.equal(acct.notes.length, 1);
+  assert.equal(acct.activity.filter(a => a.kind === "ask").length, 1);
   assert.equal(acct.tasks.length, 0);
+});
+
+test("one account's slow SCALVS.ai answer does not hold up other accounts' questions", async () => {
+  const gates = new Map();
+  const fetchImpl = async (u, init) => {
+    const who = init.headers["X-On-Behalf-Of"];
+    if (who === "user-1") await new Promise(r => gates.set(who, r));
+    return { ok: true, json: async () => ({ reply: `for ${who}` }) };
+  };
+  const { c, acct, clock } = conductor({ scalvsUrl: "http://scalvs.internal", scalvsToken: "svc", fetchImpl });
+  const other = c.account("user-2");
+  other.tz = "UTC";
+  await c.run(acct, "in 1 minute ask scalvs slow?");
+  await c.run(other, "in 1 minute ask scalvs quick?");
+  clock.t += 60_000;
+  const pass = c.tick();
+  for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
+  assert.equal(other.activity[0]?.text, "SCALVS.ai — quick?\nfor user-2");  // answered while user-1 still waits
+  gates.get("user-1")();
+  await pass;
+  assert.equal(acct.activity[0].text, "SCALVS.ai — slow?\nfor user-1");
 });
 
 test("a command's reply is its own result, even if a scheduled task logged meanwhile", async () => {

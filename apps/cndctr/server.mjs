@@ -21,6 +21,8 @@ const MAX_NOTES = 200;
 // normally arrives first; a SCALVS.ai that stops answering still can't hold the
 // scheduler (one pass at a time) or a command request open forever.
 const SCALVS_TIMEOUT_MS = 100_000;
+// Scheduled questions to SCALVS.ai asked at the same time by one scheduler pass.
+const ASK_CONCURRENCY = 4;
 
 export function createConductor({ publicUrl, issuer, clientSecret, dataDir, frameAncestors,
                                   scalvsUrl = process.env.SCALVS_INTERNAL_URL || "", scalvsToken = process.env.SCALVS_SERVICE_TOKEN || "",
@@ -89,21 +91,33 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
   }
   async function runDue() {
     const t = now();
-    let changed = false;
+    // Take every due task and advance its schedule first, all at once, and
+    // save that: a slow action (or a crash during one) can't make a task run
+    // twice, and nothing is cancelled half-way through being picked.
+    const due = [];
     for (const [sub, acct] of Object.entries(store.get().accounts)) {
       subOf.set(acct, sub);
       for (const task of [...acct.tasks]) {
-        // Cancelled while an earlier task of this pass was running: skip it.
-        if (!acct.tasks.includes(task)) continue;
         if (task.next === null || task.next > t) continue;
-        // Advance the schedule before the (possibly slow) action runs.
         task.next = task.schedule.type === "once" ? null : nextRun(task.schedule, t, acct.tz);
         if (task.next === null) acct.tasks = acct.tasks.filter(x => x !== task);
-        changed = true;
-        await perform(acct, task);
+        due.push({ acct, task });
       }
     }
-    if (changed) store.save();
+    if (!due.length) return;
+    store.save();
+    // Reminders and notes first: they must not wait behind questions to
+    // SCALVS.ai, which can take a minute or more each.
+    for (const { acct, task } of due) if (task.action.type !== "ask") await perform(acct, task);
+    store.save();
+    // Questions a few at a time, so one account's slow answer doesn't hold up
+    // everyone else's, without flooding SCALVS.ai.
+    const asks = due.filter(({ task }) => task.action.type === "ask");
+    const worker = async () => {
+      for (let job = asks.shift(); job; job = asks.shift()) await perform(job.acct, job.task);
+    };
+    await Promise.all(Array.from({ length: Math.min(ASK_CONCURRENCY, asks.length) }, worker));
+    store.save();
   }
   const timer = tickMs ? setInterval(() => tick().catch(err => console.error("[cndctr]", err)), tickMs) : null;
   timer?.unref();
