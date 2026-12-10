@@ -157,14 +157,18 @@
     const box = document.getElementById("bookmarks");
     box.replaceChildren();
     if (!Array.isArray(items)) return;
-    for (const item of items.slice(0, 12)) {
+    // Web addresses only, checked here too: a javascript: or data: link on
+    // this privileged page must never be clickable, even if the browser side
+    // stops filtering.
+    const web = items.filter(item => item && typeof item.url === "string" && /^https?:\/\//i.test(item.url));
+    for (const item of web.slice(0, 12)) {
       // Text only: no favicons, which could trigger fetches or reveal
       // which sites are bookmarked.
       const a = document.createElement("a");
       a.className = "bookmark";
       a.href = item.url;
       a.rel = "noreferrer";
-      a.textContent = item.title || item.url;
+      a.textContent = (typeof item.title === "string" && item.title) || item.url;
       box.append(a);
     }
   });

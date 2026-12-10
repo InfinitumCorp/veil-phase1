@@ -39,7 +39,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/VeilSignIn.sys.mjs    | 111 ++++++
  .../veil/content/generated/.gitignore         |   3 +
  .../components/veil/content/home/home.html    |  60 ++++
- browser/components/veil/content/home/home.js  | 178 ++++++++++
+ browser/components/veil/content/home/home.js  | 182 ++++++++++
  .../components/veil/content/i18n/catalogs.js  |  35 ++
  browser/components/veil/content/i18n/i18n.css |  24 ++
  browser/components/veil/content/i18n/i18n.js  | 322 ++++++++++++++++++
@@ -50,7 +50,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/jar.mn                |  16 +
  browser/components/veil/moz.build             |  18 +
  .../modules/RemotePageAccessManager.sys.mjs   |  16 +
- 29 files changed, 1819 insertions(+), 2 deletions(-)
+ 29 files changed, 1823 insertions(+), 2 deletions(-)
  create mode 100644 browser/components/veil/AboutVeilHomeChild.sys.mjs
  create mode 100644 browser/components/veil/AboutVeilHomeParent.sys.mjs
  create mode 100644 browser/components/veil/VeilAppPanel.sys.mjs
@@ -1161,10 +1161,10 @@ index 0000000000000000000000000000000000000000..1b8df9147466a6f30984240c567af5a1
 +</html>
 diff --git a/browser/components/veil/content/home/home.js b/browser/components/veil/content/home/home.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..db2073f46479cad77b2dac20857ce415d9fe0367
+index 0000000000000000000000000000000000000000..50d3493827acf8f1d59337086701f98566a6b03e
 --- /dev/null
 +++ b/browser/components/veil/content/home/home.js
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,182 @@
 +"use strict";
 +
 +(() => {
@@ -1324,14 +1324,18 @@ index 0000000000000000000000000000000000000000..db2073f46479cad77b2dac20857ce415
 +    const box = document.getElementById("bookmarks");
 +    box.replaceChildren();
 +    if (!Array.isArray(items)) return;
-+    for (const item of items.slice(0, 12)) {
++    // Web addresses only, checked here too: a javascript: or data: link on
++    // this privileged page must never be clickable, even if the browser side
++    // stops filtering.
++    const web = items.filter(item => item && typeof item.url === "string" && /^https?:\/\//i.test(item.url));
++    for (const item of web.slice(0, 12)) {
 +      // Text only: no favicons, which could trigger fetches or reveal
 +      // which sites are bookmarked.
 +      const a = document.createElement("a");
 +      a.className = "bookmark";
 +      a.href = item.url;
 +      a.rel = "noreferrer";
-+      a.textContent = item.title || item.url;
++      a.textContent = (typeof item.title === "string" && item.title) || item.url;
 +      box.append(a);
 +    }
 +  });
