@@ -74,3 +74,19 @@ def test_null_vs_missing_signal_is_a_difference(root):
     problems = fingerprint_diff.diff({"apis": {"webrtc": "x", "battery": None}}, {"apis": {"webrtc": "x"}})
     assert [(p["signal"], p["veil"], p["upstream"]) for p in problems] == [("apis.battery", None, "(missing)")]
     assert fingerprint_diff.diff({"x": None}, {"x": None}) == []
+
+
+def test_collector_server_is_quiet(root, capfd):
+    # The gate's output is its verdict; per-request access logs on stderr
+    # bury it (and Marionette fetches the page several times).
+    import urllib.request
+    sys.path.insert(0, str(root / "veil-qa" / "browser"))
+    import fingerprint_diff
+    server, url = fingerprint_diff.serve_collector()
+    try:
+        with urllib.request.urlopen(url, timeout=10) as r:
+            assert r.status == 200 and b"__veilFingerprint" in r.read()
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert capfd.readouterr().err == ""

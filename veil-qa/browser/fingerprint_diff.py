@@ -36,9 +36,15 @@ REQUIRED = ("userAgent", "timezone", "screen", "canvas", "webgl", "fonts", "apis
             "mediaQueries", "timerResolutionMs")
 
 
+class _QuietHandler(http.server.SimpleHTTPRequestHandler):
+    # Set on the class: an attribute on a functools.partial never reaches the
+    # handler instances, so per-request access logs would bury the verdict.
+    def log_message(self, *args, **kwargs):
+        pass
+
+
 def serve_collector() -> tuple[http.server.ThreadingHTTPServer, str]:
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(HERE))
-    handler.log_message = lambda *a, **k: None
+    handler = functools.partial(_QuietHandler, directory=str(HERE))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_address[1]}/collector.html"
