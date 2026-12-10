@@ -59,6 +59,9 @@ Needs Node 22 or newer and nothing else. In the prototype:
   `users.json` / `accounts.json` (unreadable JSON, or a `users` / `accounts`
   table that isn't an object) stops the service with an error instead of
   being replaced by an empty one; restore it from a backup or move it aside.
+- **Running an app server on its own** (`node apps/scalvs/server.mjs`, `apps/cndctr/server.mjs`):
+  set its Cumulus://ID client secret (`SCALVS_CLIENT_SECRET`, `CNDCTR_CLIENT_SECRET`)
+  first; without it the server refuses to start. `make demo` sets them for you.
 
 The prototype runs on this machine without Tor. In VEIL, every connection goes over Tor.
 

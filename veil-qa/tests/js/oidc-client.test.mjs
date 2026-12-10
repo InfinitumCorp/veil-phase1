@@ -111,3 +111,12 @@ test("a Cumulus://ID that never answers the token request fails the sign-in inst
   assert.match(res.body, /could not be reached/);
   noSession(res);
 });
+
+test("an app without its client secret refuses to start instead of failing every sign-in later", () => {
+  // SCALVS_CLIENT_SECRET / CNDCTR_CLIENT_SECRET unset: the secret was sent as
+  // "undefined" and every sign-in ended in "Token request failed (401)".
+  for (const clientSecret of [undefined, "", 42]) {
+    assert.throws(() => cidClient({ issuer, clientId: "app", clientSecret, redirectUri: "https://app.example.test/cb",
+                                    secret: "test-secret" }), /client secret/);
+  }
+});

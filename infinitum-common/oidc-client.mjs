@@ -23,6 +23,11 @@ const ISSUER_TIMEOUT_MS = 15_000;
 
 export function cidClient({ issuer, clientId, clientSecret, redirectUri, secret, secure = false, fetchImpl = fetch,
                             timeoutMs = ISSUER_TIMEOUT_MS }) {
+  // An unset secret (the app's *_CLIENT_SECRET not configured) would be sent
+  // as "undefined" and every sign-in would fail at the token endpoint.
+  if (typeof clientSecret !== "string" || !clientSecret) {
+    throw new Error(`no client secret for Cumulus://ID client "${clientId}"; set the app's *_CLIENT_SECRET`);
+  }
   const box = signer(secret);
   let jwksCache = null;
 
