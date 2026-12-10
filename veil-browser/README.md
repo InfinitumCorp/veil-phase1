@@ -81,6 +81,11 @@ Set `veil.vpn.enabled` back to `false` to restore the previous Tor upstream
 proxy. A credential passed in memory (rather than a preference) is dropped
 on New Identity.
 
+VEIL writes two preferences of its own so a restart works:
+`veil.vpn.saved_proxy` (the Tor proxy setting the tunnel replaced) and
+`veil.vpn.last_directory` (the last server list that worked, used when the
+list can't be fetched because the tunnel is not up yet).
+
 ## Commands
 
 ```sh
