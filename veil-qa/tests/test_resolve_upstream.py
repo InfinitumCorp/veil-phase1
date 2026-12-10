@@ -117,3 +117,15 @@ def test_missing_release_tag_is_an_error(tmp_path, signer):
     conf = make_conf(tmp_path, make_repo(tmp_path / "build.git", ["tbb-16.0a14-build1"], env, key=fpr),
                      make_repo(tmp_path / "browser.git", BROWSER_TAGS, env, key=fpr))
     assert ru.main(["--conf", str(conf), "--no-signers"]) == 1
+
+
+@pytest.mark.parametrize("fpr", ['x" ; touch /tmp/pwned ; "', "0" * 39, "0" * 41, "G" * 40, "0" * 39 + "\n", "٣" * 40])
+def test_trust_takes_only_hex_fingerprints(tmp_path, fpr, capsys):
+    # veil.conf is sourced by bootstrap.sh: --trust went into it unchecked, so a
+    # quote or newline in the value became shell code there.
+    conf = make_conf(tmp_path, "file:///nonexistent-build.git", "file:///nonexistent-browser.git")
+    before = conf.read_text(encoding="utf-8")
+    assert ru.main(["--conf", str(conf), "--write", "--trust", fpr]) == 2
+    assert "fingerprints" in capsys.readouterr().err
+    assert conf.read_text(encoding="utf-8") == before
+
