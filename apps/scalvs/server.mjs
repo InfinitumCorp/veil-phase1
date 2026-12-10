@@ -148,10 +148,21 @@ export function createScalvs({ publicUrl, issuer, clientSecret, dataDir, frameAn
         const fromService = tokenMatches(req.headers["x-service-token"], serviceToken);   // /CNDCTR/ asking on a user's behalf
         const who = clientKey(req, { user: auth.user(ctx), fromService, trustProxy });
         if (limited(who)) return json(res, 429, { error: "Too many questions. Wait a minute and try again." });
-        const body = await readBody(req);
+        // Errors are JSON with the reason: the panel and /CNDCTR/ show `error`,
+        // and a plain-text body left them with only "Request failed (502)".
+        let body;
+        try { body = await readBody(req); } catch (err) {
+          if (!err.status || err.status >= 500) throw err;
+          return json(res, err.status, { error: err.status === 413 ? "That question is too long." : "Send a JSON object." });
+        }
         const { messages, error } = cleanMessages(body.messages);
         if (error) return json(res, 400, { error });
-        json(res, 200, await askModel(messages, { apiKey, model, fetchImpl }));
+        let answer;
+        try { answer = await askModel(messages, { apiKey, model, fetchImpl }); } catch (err) {
+          if (err.status !== 502) throw err;
+          return json(res, 502, { error: err.message });
+        }
+        json(res, 200, answer);
       } },
     ],
   });

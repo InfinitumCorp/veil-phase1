@@ -368,3 +368,22 @@ test("a damaged task is dropped with a note, and doesn't stop anyone else's task
   assert.equal(errors.length, 2);
   await c.tick();                                                // the scheduler keeps going
 });
+
+test("SCALVS.ai's errors reach the panel and /CNDCTR/ as JSON with the reason, not a bare status", async () => {
+  const fetchImpl = async () => { throw new Error("offline"); };
+  const { server } = createScalvs({ publicUrl: "http://localhost:1", issuer: "http://localhost:2", clientSecret: "x", dataDir: tmp(),
+                                    apiKey: "k", fetchImpl });
+  const port = await listen(server, 0);
+  const post = body => fetch(`http://127.0.0.1:${port}/api/ask`, { method: "POST", headers: { "Content-Type": "application/json" }, body });
+  try {
+    const down = await post(JSON.stringify({ messages: [{ role: "user", content: "hello" }] }));
+    assert.equal(down.status, 502);
+    assert.match((await down.json()).error, /couldn't be reached/);
+    const bad = await post("{not json");
+    assert.equal(bad.status, 400);
+    assert.equal((await bad.json()).error, "Send a JSON object.");
+  } finally {
+    server.close();
+    server.closeAllConnections?.();
+  }
+});
