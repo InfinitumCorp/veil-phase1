@@ -143,6 +143,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-signers", action="store_true", help="skip fetching tag objects")
     a = p.parse_args(argv)
 
+    # veil.conf is sourced by bash: a value with a quote or a newline in it
+    # would run as shell code in bootstrap. Fingerprints are hex, nothing else.
+    trusted = {f.replace(" ", "").upper() for f in a.trust}
+    bad = sorted(f for f in trusted if not re.fullmatch(r"[0-9A-F]{40}|[0-9A-F]{64}", f, re.ASCII))
+    if bad:
+        print("--trust takes full 40-character (or 64-character v5) fingerprints, not: " + " ".join(map(repr, bad)),
+              file=sys.stderr)
+        return 2
+
     conf = read_conf(a.conf)
     version, esr = conf.get("TOR_BROWSER_VERSION"), conf.get("TOR_BROWSER_ESR")
     if not version or not esr:
@@ -164,7 +173,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  signer  {tag.signer or ('(not checked)' if a.no_signers else 'UNSIGNED')}")
 
     signers = {t.signer for t in resolved.values() if t.signer}
-    trusted = {f.replace(" ", "").upper() for f in a.trust}
     if a.write:
         if not a.no_signers and any(t.signer is None for t in resolved.values()):
             print("refusing to write: an upstream tag is unsigned", file=sys.stderr)

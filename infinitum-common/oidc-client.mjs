@@ -20,9 +20,12 @@ const SESSION_TYP = "app_session";
 // Cumulus://ID calls (token exchange, signing keys) are given up on after this,
 // so a stalled issuer fails the sign-in instead of leaving it hanging.
 const ISSUER_TIMEOUT_MS = 15_000;
+// Signing keys are fetched again after this, so a key Cumulus://ID withdraws
+// (rotated out after a leak) stops being trusted without restarting the app.
+const JWKS_TTL_MS = 60 * 60 * 1000;
 
 export function cidClient({ issuer, clientId, clientSecret, redirectUri, secret, secure = false, fetchImpl = fetch,
-                            timeoutMs = ISSUER_TIMEOUT_MS }) {
+                            timeoutMs = ISSUER_TIMEOUT_MS, jwksTtlMs = JWKS_TTL_MS }) {
   // An unset secret (the app's *_CLIENT_SECRET not configured) would be sent
   // as "undefined" and every sign-in would fail at the token endpoint.
   if (typeof clientSecret !== "string" || !clientSecret) {
@@ -30,12 +33,14 @@ export function cidClient({ issuer, clientId, clientSecret, redirectUri, secret,
   }
   const box = signer(secret);
   let jwksCache = null;
+  let jwksFetchedAt = 0;
 
   async function jwks(force = false) {
-    if (!jwksCache || force) {
+    if (!jwksCache || force || Date.now() - jwksFetchedAt >= jwksTtlMs) {
       const r = await fetchImpl(`${issuer}/jwks.json`, { signal: AbortSignal.timeout(timeoutMs) });
       if (!r.ok) throw new Error(`Cumulus://ID keys unavailable (${r.status})`);
       jwksCache = await r.json();
+      jwksFetchedAt = Date.now();
     }
     return jwksCache;
   }

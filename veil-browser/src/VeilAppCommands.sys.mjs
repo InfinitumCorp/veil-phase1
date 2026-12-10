@@ -5,7 +5,7 @@
  *
  *   @scalvs summarize this page      -> SCALVS.ai, prompt "summarize this page"
  *   @scalus what is Tor?             -> same app (spoken name also works)
- *   @cndctr every Monday, export my reports
+ *   @cndctr every Monday, remind me to export my reports
  *   @conductor ...                   -> /CNDCTR/
  *   @scalvs                          -> just opens SCALVS.ai
  *

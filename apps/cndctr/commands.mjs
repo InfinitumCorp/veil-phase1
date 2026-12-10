@@ -8,6 +8,7 @@
 //         every monday [at 9] · every hour|hourly
 // action: remind me to <text> · note <text> · ask scalvs|scalus <question>
 //
+// A comma may follow the when part ("every monday, remind me to ...").
 // Times are the user's local time (an IANA time zone such as Europe/Moscow).
 
 export const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
@@ -20,9 +21,16 @@ export function validTimeZone(tz) {
 }
 
 /** Wall-clock parts of an instant in a time zone. */
+const formatters = new Map();   // one per zone: building one is far slower than using it
+
 export function zonedParts(ms, tz) {
-  const f = new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "numeric",
-    day: "numeric", hour: "numeric", minute: "numeric", weekday: "long" });
+  let f = formatters.get(tz);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "numeric",
+      day: "numeric", hour: "numeric", minute: "numeric", weekday: "long" });
+    if (formatters.size >= 64) formatters.clear();
+    formatters.set(tz, f);
+  }
   const p = Object.fromEntries(f.formatToParts(new Date(ms)).map(x => [x.type, x.value]));
   return { y: +p.year, m: +p.month, d: +p.day, h: +p.hour, mi: +p.minute, weekday: DAYS.indexOf(p.weekday.toLowerCase()) };
 }
@@ -32,13 +40,21 @@ function offsetAt(ms, tz) {
   return Date.UTC(p.y, p.m - 1, p.d, p.h, p.mi) - Math.floor(ms / MS.minute) * MS.minute;
 }
 
-/** The instant a wall-clock time happens in a time zone. */
+/** The instant a wall-clock time happens in a time zone. A time that happens
+ *  twice (clocks go back) is the first of the two. A time the clocks skip
+ *  (spring forward) is read with the offset from before the change, so it
+ *  lands just after it: 02:30 on a 02:00 -> 03:00 night is 03:30, in every
+ *  zone (west of UTC it was 01:30, an hour early). */
 export function zonedToUtc(y, m, d, h, mi, tz) {
   const guess = Date.UTC(y, m - 1, d, h, mi);
-  let t = guess - offsetAt(guess, tz);
-  const again = guess - offsetAt(t, tz);
-  if (again !== t) t = again;
-  return t;
+  const before = offsetAt(guess - MS.day, tz), after = offsetAt(guess + MS.day, tz);
+  const hits = [guess - before, guess - after].filter(t => {
+    const p = zonedParts(t, tz);
+    return p.y === y && p.m === m && p.d === d && p.h === h && p.mi === mi;
+  });
+  if (hits.length) return Math.min(...hits);
+  // Neither offset gives this wall-clock time: the clocks skipped it.
+  return guess - before;
 }
 
 /** Next run strictly after `after` (ms) for a schedule. */
@@ -90,8 +106,8 @@ export function parseTime(text) {
 }
 
 const TIME_RE = String.raw`(noon|midnight|\d{1,2}(?::\d{2})?\s*(?:am|pm)?)`;
-const AT = new RegExp(String.raw`^at\s+${TIME_RE}\s+(.*)$`, "i");
-const AT_TAIL = new RegExp(String.raw`^(?:at\s+${TIME_RE}\s+)?(.*)$`, "i");
+const AT = new RegExp(String.raw`^at\s+${TIME_RE},?\s+(.*)$`, "i");
+const AT_TAIL = new RegExp(String.raw`^(?:at\s+${TIME_RE},?\s+)?(.*)$`, "i");
 
 export function parseAction(text) {
   const t = text.trim().replace(/\s+/g, " ");
@@ -123,18 +139,29 @@ export function parseCommand(input, now, tz) {
   let schedule = null, rest = text;
   const once = at => ({ type: "once", at });
 
-  if ((m = /^now (.+)$/i.exec(text))) {
+  if ((m = /^now,? (.+)$/i.exec(text))) {
     schedule = once(now); rest = m[1];
-  } else if ((m = /^in (\d{1,4}) ?(minutes?|mins?|m|hours?|hrs?|h|days?|d) (.+)$/i.exec(text))) {
-    const unit = m[2][0].toLowerCase() === "m" ? MS.minute : m[2][0].toLowerCase() === "h" ? MS.hour : MS.day;
+  } else if ((m = /^in (\d{1,4}) ?(minutes?|mins?|m|hours?|hrs?|h|days?|d),? (.+)$/i.exec(text))) {
+    const u = m[2][0].toLowerCase();
     const n = +m[1];
     if (n < 1) return { kind: "error", message: "Use a time at least 1 minute from now." };
-    schedule = once(now + n * unit); rest = m[3];
+    if (u === "d") {
+      // Days are calendar days in the user's zone: "in 1 day" at 9:00 is 9:00
+      // tomorrow, also across a daylight-saving change (24 h would be 8:00 or 10:00).
+      const p = zonedParts(now, tz);
+      const day = new Date(Date.UTC(p.y, p.m - 1, p.d + n));
+      const at = zonedToUtc(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), p.h, p.mi, tz)
+        + (now % MS.minute + MS.minute) % MS.minute;
+      schedule = once(at);
+    } else {
+      schedule = once(now + n * (u === "m" ? MS.minute : MS.hour));
+    }
+    rest = m[3];
   } else if ((m = AT.exec(text))) {
     const time = parseTime(m[1]);
     if (!time) return { kind: "error", message: `I don't understand the time "${m[1]}".` };
     schedule = once(nextRun({ type: "daily", time }, now, tz)); rest = m[2];
-  } else if ((m = /^tomorrow (.+)$/i.exec(text))) {
+  } else if ((m = /^tomorrow,? (.+)$/i.exec(text))) {
     const t = AT_TAIL.exec(m[1]);
     const time = t[1] ? parseTime(t[1]) : "09:00";
     if (!time) return { kind: "error", message: `I don't understand the time "${t[1]}".` };
@@ -142,9 +169,9 @@ export function parseCommand(input, now, tz) {
     const day = new Date(Date.UTC(p.y, p.m - 1, p.d + 1));
     const [hh, mm] = time.split(":").map(Number);
     schedule = once(zonedToUtc(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), hh, mm, tz)); rest = t[2];
-  } else if ((m = /^(?:every hour|hourly) (.+)$/i.exec(text))) {
+  } else if ((m = /^(?:every hour|hourly),? (.+)$/i.exec(text))) {
     schedule = { type: "hourly", minute: 0 }; rest = m[1];
-  } else if ((m = /^(?:every day|daily|every weekday|every (sunday|monday|tuesday|wednesday|thursday|friday|saturday)) (.+)$/i.exec(text))) {
+  } else if ((m = /^(?:every day|daily|every weekday|every (sunday|monday|tuesday|wednesday|thursday|friday|saturday)),? (.+)$/i.exec(text))) {
     const t = AT_TAIL.exec(m[2]);
     const time = t[1] ? parseTime(t[1]) : "09:00";
     if (!time) return { kind: "error", message: `I don't understand the time "${t[1]}".` };

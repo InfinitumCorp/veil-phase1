@@ -258,6 +258,13 @@ final class TorConfigurationTests: XCTestCase {
         XCTAssertFalse(session.signedIn())
         let wrong = claims.merging(["iss": "https://evil.example"]) { $1 }
         XCTAssertThrowsError(try IDTokenClaims.check(wrong, issuer: config.issuerString, clientID: config.clientID, nonce: nonce, nowS: now.timeIntervalSince1970))
+        let foreignParties: [[String: Any]] = [["azp": "other"], ["aud": ["other", config.clientID]]]
+        for extra in foreignParties {
+            let foreign = claims.merging(extra) { $1 }
+            XCTAssertThrowsError(try IDTokenClaims.check(foreign, issuer: config.issuerString, clientID: config.clientID, nonce: nonce, nowS: now.timeIntervalSince1970))
+        }
+        let named = claims.merging(["aud": ["other", config.clientID], "azp": config.clientID]) { $1 }
+        XCTAssertNoThrow(try IDTokenClaims.check(named, issuer: config.issuerString, clientID: config.clientID, nonce: nonce, nowS: now.timeIntervalSince1970))
     }
 
     @MainActor

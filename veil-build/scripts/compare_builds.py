@@ -46,8 +46,13 @@ def read_pin(path: Path) -> dict[str, str]:
             if k in pin:
                 raise ValueError(f"{path}:{lineno}: duplicate pin {k}")
             pin[k] = v.strip()
+            # bootstrap.sh writes a value for every key; an empty one (a
+            # rev-parse that failed inside echo) on both sides would "match"
+            # without saying which commit was built.
+            if not pin[k]:
+                raise ValueError(f"{path}:{lineno}: pin {k} has no value")
     # Matching empty pins would prove nothing about what was built.
-    if not any(v for v in pin.values()):
+    if not pin:
         raise ValueError(f"{path}: no pinned values")
     return pin
 

@@ -66,6 +66,15 @@ def test_empty_object_vs_missing_signal_is_a_difference(root):
     assert [p["signal"] for p in fingerprint_diff.diff({"webgl": {}}, {})] == ["webgl"]
 
 
+def test_ignore_covers_a_signal_group_but_not_its_neighbours(root, monkeypatch):
+    sys.path.insert(0, str(root / "veil-qa" / "browser"))
+    import fingerprint_diff
+    monkeypatch.setattr(fingerprint_diff, "IGNORE", {"apis": "test"})
+    a = {"apis": {"webrtc": "undefined"}, "apisX": 1, "screen": [1]}
+    b = {"apis": {"webrtc": "function", "battery": None}, "apisX": 2, "screen": [1]}
+    assert [p["signal"] for p in fingerprint_diff.diff(a, b)] == ["apisX"]
+
+
 def test_null_vs_missing_signal_is_a_difference(root):
     # A site can tell "this API reports null" from "this API isn't there".
     sys.path.insert(0, str(root / "veil-qa" / "browser"))

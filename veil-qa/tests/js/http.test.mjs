@@ -191,3 +191,17 @@ test("/static/ serves files from the static folder only, whatever the path spell
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test("parseCookies keeps the first value of a repeated name and treats __proto__ as a name", async () => {
+  const { parseCookies } = await import(url.pathToFileURL(path.join(root, "infinitum-common/http.mjs")).href);
+  // A browser lists this site's own (more specific / older) cookie first; a
+  // parent-domain cookie planted by a sibling subdomain comes after it.
+  const c = parseCookies("sid=mine; theme=dark; sid=planted; __proto__=x; =empty; bad=%E0%A4%A");
+  assert.equal(c.sid, "mine");
+  assert.equal(c.theme, "dark");
+  assert.equal(c.__proto__, "x");
+  assert.equal(Object.getPrototypeOf(c), null);
+  assert.equal("bad" in c, false);
+  assert.deepEqual(Object.keys(c), ["sid", "theme", "__proto__"]);
+  assert.deepEqual(Object.keys(parseCookies(undefined)), []);
+});

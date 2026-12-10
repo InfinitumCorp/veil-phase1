@@ -70,6 +70,13 @@ def check_channel_version(channel: str, parsed: tuple) -> None:
         raise ManifestError(f"{channel} versions need a -{channel}.N suffix")
 
 
+def check_target(target) -> None:
+    """A platform name such as linux-x86_64: a client compares it with its own,
+    so an empty or non-string target could never be matched (or printed)."""
+    if not isinstance(target, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", target, re.ASCII):
+        raise ManifestError(f"bad target {target!r} (want a platform name such as linux-x86_64)")
+
+
 def canonical(obj) -> bytes:
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
@@ -115,6 +122,7 @@ def create(channel: str, version: str, target: str, artifacts: Path, pin: Path) 
     if channel not in CHANNELS:
         raise ManifestError(f"unknown channel '{channel}'")
     check_channel_version(channel, parse_version(version))
+    check_target(target)
     upstream = read_pin(pin)
     check_provenance(channel, upstream)
     files = sorted(p for p in artifacts.iterdir()
@@ -177,6 +185,7 @@ def verify(manifest: dict, channels_path: Path, artifacts: Path | None = None,
     except InvalidSignature:
         raise ManifestError(f"signature invalid for the {channel} channel key")
 
+    check_target(manifest.get("target"))
     if expected_target is not None and manifest.get("target") != expected_target:
         raise ManifestError(f"manifest is for {manifest.get('target')}, not {expected_target}")
 

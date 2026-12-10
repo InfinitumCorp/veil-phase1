@@ -362,6 +362,25 @@ test("a hand-edited users store: a missing table is created, a broken one stops 
   }
 });
 
+test("signing in again replaces the browser's session; the old session id stops working", async () => {
+  const b = browser();
+  await register(b, { email: "rotate-a@example.com" });
+  const old = b.jar.get("cid_sid");
+  const page = await (await b.go(`${issuer}/login`)).text();
+  const r = await b.post(`${issuer}/login`, { csrf: b.field(page, "csrf"), email: "rotate-a@example.com", password: "correct horse battery" });
+  assert.equal(r.status, 303);
+  assert.notEqual(b.jar.get("cid_sid"), old);
+  assert.match(await (await b.go(`${issuer}/`)).text(), /rotate-a@example\.com/);
+  const replay = browser();
+  replay.jar.set("cid_sid", old);
+  assert.doesNotMatch(await (await replay.go(`${issuer}/`)).text(), /rotate-a@example\.com/);
+  // Registering a second account in the same browser also ends the first session.
+  const first = b.jar.get("cid_sid");
+  await register(b, { email: "rotate-b@example.com" });
+  replay.jar.set("cid_sid", first);
+  assert.doesNotMatch(await (await replay.go(`${issuer}/`)).text(), /rotate-a@example\.com/);
+});
+
 test("sign-out ends the session and returns only to a registered address", async () => {
   const b = browser();
   const r = await register(b, { email: "signout@example.com" });

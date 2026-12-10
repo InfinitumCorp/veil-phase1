@@ -16,11 +16,11 @@ VEIL-Reason: VEIL VPN must be optional, Tor must stay in front of every site, an
 ---
  browser/app/profile/000-tor-browser.js        |   4 +
  browser/components/veil/VeilBrowser.sys.mjs   |   4 +
- browser/components/veil/VeilVpn.sys.mjs       | 806 ++++++++++++++++++
+ browser/components/veil/VeilVpn.sys.mjs       | 815 ++++++++++++++++++
  browser/components/veil/VeilVpnBlake3.sys.mjs | 153 ++++
  browser/components/veil/VeilVpnTunnel.sys.mjs | 497 ++++++++++++
  browser/components/veil/moz.build             |   3 +
- 6 files changed, 1467 insertions(+)
+ 6 files changed, 1476 insertions(+)
  create mode 100644 browser/components/veil/VeilVpn.sys.mjs
  create mode 100644 browser/components/veil/VeilVpnBlake3.sys.mjs
  create mode 100644 browser/components/veil/VeilVpnTunnel.sys.mjs
@@ -76,10 +76,10 @@ index 854b57d4972b8f0b0d5f914c7feb163568c710ed..9b3d6b8cbe887b2b81a9ca371afc67d0
  };
 diff --git a/browser/components/veil/VeilVpn.sys.mjs b/browser/components/veil/VeilVpn.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a99a226fbb9c9fcc037b7d1dc917c6e9debdfd98
+index 0000000000000000000000000000000000000000..f436f4574f4899c077f2d0f3e5eb7373776a88af
 --- /dev/null
 +++ b/browser/components/veil/VeilVpn.sys.mjs
-@@ -0,0 +1,806 @@
+@@ -0,0 +1,815 @@
 +/* Optional VEIL VPN in front of Tor. Off unless veil.vpn.enabled is exactly
 + * true. While it is off this module does not open a socket, fetch a directory,
 + * or change Tor. While it is on, Tor's own upstream proxy is the loopback
@@ -344,7 +344,16 @@ index 0000000000000000000000000000000000000000..a99a226fbb9c9fcc037b7d1dc917c6e9
 +  if (!server && directory) {
 +    const withHost = directory.filter(entry => entry.host);
 +    if (!withHost.length) throw new VpnError("directory-has-no-endpoint");
-+    const choice = chooseTransport(withHost, transport);
++    // Prefer a row the tunnel can dial as listed (a public IPv4 address and
++    // the published port), so a row with no address listed first does not
++    // stop the VPN with need-address while another row is usable.
++    const dialable = withHost.filter(entry => {
++      const to = address || entry.address || (isIpv4(entry.host) ? entry.host : "");
++      if (!isIpv4(to)) return false;
++      if (allowLoopback && to === "127.0.0.1") return true;
++      return isPublicIpv4(to) && (!entry.port || entry.port === PUBLISHED_PORT[entry.transport]);
++    });
++    const choice = chooseTransport(dialable, transport) || chooseTransport(withHost, transport);
 +    if (!choice) throw new VpnError("no-supported-transport");
 +    server = choice.host;
 +    if (!address) address = choice.address;

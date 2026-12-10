@@ -47,7 +47,7 @@ index 0c3846e5a3855963cceef7442b9a6e7254f9a74e..e3159adab576864558a946fb055b46ec
      module:
 diff --git a/browser/components/veil/VeilAppCommands.sys.mjs b/browser/components/veil/VeilAppCommands.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e4891e3f87e1c4589aa903cc4eb8199861fdb55c
+index 0000000000000000000000000000000000000000..46a4f61ace7248febf243093c17e6dc4aa9c805a
 --- /dev/null
 +++ b/browser/components/veil/VeilAppCommands.sys.mjs
 @@ -0,0 +1,81 @@
@@ -58,7 +58,7 @@ index 0000000000000000000000000000000000000000..e4891e3f87e1c4589aa903cc4eb81998
 + *
 + *   @scalvs summarize this page      -> SCALVS.ai, prompt "summarize this page"
 + *   @scalus what is Tor?             -> same app (spoken name also works)
-+ *   @cndctr every Monday, export my reports
++ *   @cndctr every Monday, remind me to export my reports
 + *   @conductor ...                   -> /CNDCTR/
 + *   @scalvs                          -> just opens SCALVS.ai
 + *

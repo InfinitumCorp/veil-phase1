@@ -31,6 +31,18 @@ test("relative times", () => {
   assert.equal(C.parseCommand("in 3 days note x", NOW, TZ).schedule.at, NOW + 3 * 86_400_000);
 });
 
+test("'in N days' keeps the local clock time across a daylight-saving change", () => {
+  const ny = "America/New_York";
+  const before = Date.UTC(2026, 2, 7, 14, 0, 30);           // Sat 2026-03-07 09:00:30 EST; clocks go forward on the 8th
+  const at = C.parseCommand("in 1 day note x", before, ny).schedule.at;
+  assert.equal(local(at, ny), "2026-3-8 9:00 sunday");
+  assert.equal(at, Date.UTC(2026, 2, 8, 13, 0, 30));      // 23 h later, seconds kept
+  const fall = Date.UTC(2026, 9, 31, 13, 0);                // Sat 2026-10-31 09:00 EDT; clocks go back on Nov 1
+  assert.equal(local(C.parseCommand("in 2 days note x", fall, ny).schedule.at, ny), "2026-11-2 9:00 monday");
+  // Hours stay elapsed time.
+  assert.equal(C.parseCommand("in 24 hours note x", before, ny).schedule.at, before + 86_400_000);
+});
+
 test("'at' is the next time that clock time comes round, in the user's zone", () => {
   assert.equal(local(C.parseCommand("at 10pm note x", NOW, TZ).schedule.at), "2026-11-5 22:00 thursday");
   assert.equal(local(C.parseCommand("at 9 note x", NOW, TZ).schedule.at), "2026-11-6 9:00 friday");
@@ -70,6 +82,31 @@ test("daylight-saving time zones keep the wall-clock time", () => {
   }
 });
 
+test("a time skipped by the spring-forward change runs just after it, the same in every zone", () => {
+  // 02:30 doesn't exist in New York on Sun 2025-03-09 (02:00 -> 03:00 EDT), nor
+  // 01:30 in London on Sun 2025-03-30: both run an hour later, never an hour early.
+  const ny = "America/New_York", ldn = "Europe/London", stj = "America/St_Johns";
+  assert.equal(C.zonedToUtc(2025, 3, 9, 2, 30, ny), Date.UTC(2025, 2, 9, 7, 30));    // 03:30 EDT
+  assert.equal(C.zonedToUtc(2025, 3, 30, 1, 30, ldn), Date.UTC(2025, 2, 30, 1, 30)); // 02:30 BST
+  assert.equal(C.zonedToUtc(2025, 3, 9, 2, 30, stj), Date.UTC(2025, 2, 9, 6, 0));    // 03:30 NDT
+  const s = { type: "daily", time: "02:30" };
+  const t = C.nextRun(s, Date.UTC(2025, 2, 8, 12), ny);
+  assert.equal(local(t, ny), "2025-3-9 3:30 sunday");
+  assert.equal(local(C.nextRun(s, t, ny), ny), "2025-3-10 2:30 monday");
+  // Times that exist are unchanged, on both sides of the change.
+  assert.equal(C.zonedToUtc(2025, 3, 9, 1, 30, ny), Date.UTC(2025, 2, 9, 6, 30));
+  assert.equal(C.zonedToUtc(2025, 3, 9, 3, 0, ny), Date.UTC(2025, 2, 9, 7, 0));
+});
+
+test("a time that happens twice when the clocks go back runs at the first of the two", () => {
+  const ny = "America/New_York";                 // Sun 2026-11-01 01:00-02:00 happens twice
+  assert.equal(C.zonedToUtc(2026, 11, 1, 1, 30, ny), Date.UTC(2026, 10, 1, 5, 30)); // 01:30 EDT
+  const s = { type: "daily", time: "01:30" };
+  const first = C.nextRun(s, Date.UTC(2026, 9, 31, 12), ny);
+  assert.equal(first, Date.UTC(2026, 10, 1, 5, 30));
+  assert.equal(local(C.nextRun(s, first, ny), ny), "2026-11-2 1:30 monday");      // not again at 01:30 EST
+});
+
 test("actions", () => {
   assert.deepEqual(C.parseAction("note: buy milk"), { type: "note", text: "buy milk" });
   assert.deepEqual(C.parseAction("ask SCALVS.ai what is Tor?"), { type: "ask", text: "what is Tor?" });
@@ -104,4 +141,22 @@ test("every hour runs at the top of the local hour, also in half- and quarter-ho
   // Whole-hour zones are unchanged, and the result is strictly after.
   assert.equal(C.nextRun(hourly, at(6, 0), "Europe/Moscow"), at(7, 0));
   assert.equal(C.nextRun(hourly, at(6, 59), "UTC"), at(7, 0));
+});
+
+test("a comma may follow the when part", () => {
+  const same = (withComma, without) =>
+    assert.deepEqual(C.parseCommand(withComma, NOW, TZ), C.parseCommand(without, NOW, TZ), withComma);
+  same("every monday, remind me to file reports", "every monday remind me to file reports");
+  same("every monday at 10, note weekly review", "every monday at 10 note weekly review");
+  same("every weekday, note standup", "every weekday note standup");
+  same("daily, note water", "daily note water");
+  same("hourly, note stretch", "hourly note stretch");
+  same("tomorrow, note x", "tomorrow note x");
+  same("tomorrow at 8am, note x", "tomorrow at 8am note x");
+  same("at 6pm, note x", "at 6pm note x");
+  same("in 20 minutes, remind me to stretch", "in 20 minutes remind me to stretch");
+  same("now, note x", "now note x");
+  assert.equal(C.parseCommand("every monday, remind me to x", NOW, TZ).kind, "task");
+  // A comma inside the action text stays in it.
+  assert.equal(C.parseCommand("note milk, eggs", NOW, TZ).action.text, "milk, eggs");
 });

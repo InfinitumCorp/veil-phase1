@@ -103,7 +103,9 @@ enum IDTokenClaims {
         if !audience.contains(clientID) {
             throw CumulusSignInError.message("ID token is not for VEIL")
         }
-        if audience.count > 1 && string(claims["azp"]) != clientID {
+        // Several audiences: azp must name VEIL. One audience: an azp, if
+        // present, must still name VEIL (OIDC Core 3.1.3.7).
+        if (audience.count > 1 || claims["azp"] != nil) && string(claims["azp"]) != clientID {
             throw CumulusSignInError.message("ID token azp is not VEIL")
         }
         guard let exp = number(claims["exp"]) else {

@@ -11,12 +11,17 @@ export function escapeHtml(value) {
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
 
+// A name sent twice keeps its first value, as browsers list the more specific
+// (longer Path, older) cookie first: a cookie a sibling subdomain plants for
+// the parent domain must not replace this site's session. "__proto__" is an
+// ordinary name here (null-prototype object), never the object's prototype.
 export function parseCookies(header) {
-  const out = {};
+  const out = Object.create(null);
   for (const part of String(header || "").split(";")) {
     const i = part.indexOf("=");
     if (i < 1) continue;
     const k = part.slice(0, i).trim();
+    if (!k || Object.hasOwn(out, k)) continue;
     try { out[k] = decodeURIComponent(part.slice(i + 1).trim()); } catch { /* skip bad cookie */ }
   }
   return out;

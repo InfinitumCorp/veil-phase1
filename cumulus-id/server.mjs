@@ -183,7 +183,11 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     return u && typeof u === "object" ? { ...u, authTime: s.authTime } : null;
   }
 
-  function startSession(res, sub) {
+  // A new session replaces the one this browser had: the old id stops working
+  // on the server too (signing in as someone else, or again, must not leave
+  // the previous session valid for its whole lifetime to whoever holds it).
+  function startSession(res, sub, ctx) {
+    if (typeof ctx?.cookies?.cid_sid === "string") sessions.delete(ctx.cookies.cid_sid);
     const sid = randomToken();
     sessions.set(sid, { sub, exp: Date.now() + SESSION_TTL_MS, authTime: Math.floor(Date.now() / 1000) });
     return cookie("cid_sid", sid, { maxAge: SESSION_TTL_MS / 1000, secure });
@@ -369,7 +373,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
         return signInPage(res, ctx, { req: body.req, email, appName, status: 401, error: "That email and password don't match." });
       }
       failures.delete(email);
-      const setCookie = startSession(res, user.id);
+      const setCookie = startSession(res, user.id, ctx);
       resume(res, ctx, body.req, { ...user, authTime: Math.floor(Date.now() / 1000) }, setCookie);
     } },
 
@@ -383,7 +387,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       const user = { id: randomToken(16), email: v.email, name: v.name, password: hashPassword(v.password), created: new Date().toISOString() };
       users()[user.id] = user;
       store.save();
-      const setCookie = startSession(res, user.id);
+      const setCookie = startSession(res, user.id, ctx);
       resume(res, ctx, body.req, { ...user, authTime: Math.floor(Date.now() / 1000) }, setCookie);
     } },
 
