@@ -18,9 +18,9 @@ VEIL-Reason: VEIL VPN must be optional, Tor must stay in front of every site, an
  browser/components/veil/VeilBrowser.sys.mjs   |   4 +
  browser/components/veil/VeilVpn.sys.mjs       | 806 ++++++++++++++++++
  browser/components/veil/VeilVpnBlake3.sys.mjs | 153 ++++
- browser/components/veil/VeilVpnTunnel.sys.mjs | 490 ++++++++++++
+ browser/components/veil/VeilVpnTunnel.sys.mjs | 497 ++++++++++++
  browser/components/veil/moz.build             |   3 +
- 6 files changed, 1460 insertions(+)
+ 6 files changed, 1467 insertions(+)
  create mode 100644 browser/components/veil/VeilVpn.sys.mjs
  create mode 100644 browser/components/veil/VeilVpnBlake3.sys.mjs
  create mode 100644 browser/components/veil/VeilVpnTunnel.sys.mjs
@@ -1047,10 +1047,10 @@ index 0000000000000000000000000000000000000000..fb1d1d54636592dcf7c74465ce4495cf
 +}
 diff --git a/browser/components/veil/VeilVpnTunnel.sys.mjs b/browser/components/veil/VeilVpnTunnel.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..51fafa3140f1fcc56c2094f84d34ffadb1b82359
+index 0000000000000000000000000000000000000000..311d9986cf8c14d802ba39bd15c119262dc70a98
 --- /dev/null
 +++ b/browser/components/veil/VeilVpnTunnel.sys.mjs
-@@ -0,0 +1,490 @@
+@@ -0,0 +1,497 @@
 +/* Local VEIL tunnel. The browser (and Tor in front of it) speaks SOCKS5 to a
 + * loopback listener. Each CONNECT is carried to one VEIL node and nowhere
 + * else: Shadowsocks 2022 (Xray-core 26.11.9, single pre-shared key) or HTTP
@@ -1394,7 +1394,7 @@ index 0000000000000000000000000000000000000000..51fafa3140f1fcc56c2094f84d34ffad
 +  await Promise.race(flows);
 +}
 +
-+async function handleClient(client, node, now, open = new Set()) {
++async function handleClient(client, node, now, open = new Set(), isClosed = () => false) {
 +  const reader = buffered(client);
 +  let replied = false;
 +  const fail = async code => {
@@ -1425,6 +1425,13 @@ index 0000000000000000000000000000000000000000..51fafa3140f1fcc56c2094f84d34ffad
 +      servername: node.servername || null,
 +    });
 +  } catch {
++    await fail(0x05);
++    return;
++  }
++  if (isClosed()) {
++    // The bridge was closed (New Identity, fail-closed) while the node was
++    // being dialed: nothing more may reach the node on this session.
++    try { upstream.close(); } catch { /* already closed */ }
 +    await fail(0x05);
 +    return;
 +  }
@@ -1522,7 +1529,7 @@ index 0000000000000000000000000000000000000000..51fafa3140f1fcc56c2094f84d34ffad
 +        return;
 +      }
 +      open.add(conn);
-+      handleClient(conn, bound, now, open).catch(() => {
++      handleClient(conn, bound, now, open, () => closed).catch(() => {
 +        try { conn.close(); } catch { /* already closed */ }
 +      }).finally(() => open.delete(conn));
 +    },

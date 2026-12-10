@@ -1085,3 +1085,41 @@ test("an HTTP CONNECT reply whose header ends exactly at the 8 KiB limit is acce
   await tunnel.readHttpConnect(readerOf(replyOf(8192)));
   await assert.rejects(tunnel.readHttpConnect(readerOf(replyOf(8193))), e => e.code === "proxy-rejected");
 });
+
+test("a node connection that completes after the bridge closed is closed unused (nothing reaches the node after New Identity)", async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const upstream = { writes: [], closed: false,
+    async readSome() { await gate; return null; },
+    async write(bytes) { this.writes.push(bytes); },
+    close() { this.closed = true; } };
+  let connecting;
+  const connected = new Promise(resolve => { connecting = resolve; });
+  const connect = async () => { connecting(); await gate; return upstream; };
+  const binder = listenLoopback([]);
+  const bridge = await startBridge({
+    node: { transport: "http-connect", host: "127.0.0.1", port: 9, tls: false, username: "veil", password: "x" },
+    listen: spec => binder.listen(spec),
+    connect,
+  });
+  try {
+    const socket = net.connect({ host: "127.0.0.1", port: bridge.port });
+    await once(socket, "connect");
+    const conn = wrap(socket);
+    const reader = buffered(conn);
+    await conn.write(Uint8Array.of(5, 1, 0));
+    await reader.exact(2);
+    const name = text.encode("after.example");
+    await conn.write(tunnel.concat(Uint8Array.of(5, 1, 0, 3, name.length), name, Uint8Array.of(1, 187)));
+    await connected;                                  // the bridge is dialing the node
+    bridge.close();                                   // New Identity
+    release();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(upstream.writes.length, 0);
+    assert.equal(upstream.closed, true);
+    assert.equal(bridge.openConnections, 0);
+  } finally {
+    bridge.close();
+    closeAll(binder.servers);
+  }
+});

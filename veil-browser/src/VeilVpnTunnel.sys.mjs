@@ -341,7 +341,7 @@ async function untilEitherEnds(flows) {
   await Promise.race(flows);
 }
 
-async function handleClient(client, node, now, open = new Set()) {
+async function handleClient(client, node, now, open = new Set(), isClosed = () => false) {
   const reader = buffered(client);
   let replied = false;
   const fail = async code => {
@@ -372,6 +372,13 @@ async function handleClient(client, node, now, open = new Set()) {
       servername: node.servername || null,
     });
   } catch {
+    await fail(0x05);
+    return;
+  }
+  if (isClosed()) {
+    // The bridge was closed (New Identity, fail-closed) while the node was
+    // being dialed: nothing more may reach the node on this session.
+    try { upstream.close(); } catch { /* already closed */ }
     await fail(0x05);
     return;
   }
@@ -469,7 +476,7 @@ export async function startBridge({ node, listen, connect, now = () => Date.now(
         return;
       }
       open.add(conn);
-      handleClient(conn, bound, now, open).catch(() => {
+      handleClient(conn, bound, now, open, () => closed).catch(() => {
         try { conn.close(); } catch { /* already closed */ }
       }).finally(() => open.delete(conn));
     },
