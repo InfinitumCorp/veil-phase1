@@ -144,6 +144,9 @@ def test_veil_prototype_end_to_end(demo):
         page.click("#address")
         page.keyboard.type("@cndctr every weekday at 9 remind me to check the board")
         page.keyboard.press("Enter")
+        # The panel still shows SCALVS.ai (with its own notices) until /CNDCTR/
+        # has loaded: wait for /CNDCTR/'s task list before reading its notice.
+        panel.locator("#tasks").wait_for(state="attached")
         panel.locator(".msg.notice").wait_for()
         panel.locator("#who button").click()                       # signs in right in the panel
         panel.locator("#who >> text=Ada Lovelace").wait_for(timeout=15000)
