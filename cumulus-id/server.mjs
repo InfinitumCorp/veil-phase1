@@ -66,6 +66,17 @@ export function checkPassword(password, stored) {
 // account takes as long as a wrong password.
 const DUMMY_HASH = hashPassword(crypto.randomBytes(16).toString("hex"));
 
+/**
+ * A form body with text fields only. Forms post strings, but a JSON body can
+ * carry objects and arrays: String() of {"toString": 1} throws (a 500), and
+ * ["x"] would pass for "x". Anything that isn't a string becomes "".
+ */
+export function textFields(body) {
+  const out = Object.create(null);
+  for (const [k, v] of Object.entries(body || {})) out[k] = typeof v === "string" ? v : "";
+  return out;
+}
+
 export function validateRegistration({ name, email, password, confirm }) {
   const errors = [];
   name = String(name || "").trim();
@@ -334,7 +345,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
 
     { method: "GET", path: "/login", handler: (req, res, ctx) => signInPage(res, ctx, { req: ctx.query.get("req") || "" }) },
     { method: "POST", path: "/login", handler: async (req, res, ctx) => {
-      const body = await readBody(req);
+      const body = textFields(await readBody(req));
       checkCsrf(ctx, body);
       const email = String(body.email || "").trim().toLowerCase();
       const appName = (() => { const p = box.verify(body.req); return p ? clientById.get(p.params.client_id)?.name : ""; })();
@@ -355,7 +366,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
 
     { method: "GET", path: "/register", handler: (req, res, ctx) => registerPage(res, ctx, { req: ctx.query.get("req") || "" }) },
     { method: "POST", path: "/register", handler: async (req, res, ctx) => {
-      const body = await readBody(req);
+      const body = textFields(await readBody(req));
       checkCsrf(ctx, body);
       const v = validateRegistration(body);
       if (!v.errors.length && findByEmail(v.email)) v.errors.push("There's already a Cumulus://ID for that email. Sign in instead.");
@@ -382,7 +393,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       // RFC 6749 5.2: errors are JSON. The client isn't known yet, so CORS
       // follows the preflight's rule (any client's allowed origin).
       let body;
-      try { body = await readBody(req); } catch (err) {
+      try { body = textFields(await readBody(req)); } catch (err) {
         if (!err.status || err.status >= 500) throw err;
         const origin = req.headers.origin;
         if (origin && clients.some(c => (c.allowed_origins || []).includes(origin))) {

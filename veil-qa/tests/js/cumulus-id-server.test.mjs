@@ -319,3 +319,17 @@ test("a token request whose body can't be read is invalid_request as JSON, reada
     headers: { "Content-Type": "application/json", Origin: "https://evil.example" }, body: "{not json" });
   assert.equal(other.headers.get("access-control-allow-origin"), null);
 });
+
+test("form and token fields that aren't text are client errors, never a 500 or a passing secret", async () => {
+  const post = (p, body, headers = {}) => fetch(`${issuer}${p}`, { method: "POST", redirect: "manual",
+    headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  const odd = { toString: 1 };
+  assert.equal((await post("/login", { csrf: odd, email: odd, password: odd })).status, 400);
+  assert.equal((await post("/register", { csrf: odd, name: odd, email: odd, password: odd })).status, 400);
+  const token = await post("/token", { grant_type: "authorization_code", client_id: "scalvs", client_secret: odd, code_verifier: odd });
+  assert.equal(token.status, 401);
+  assert.equal((await token.json()).error, "invalid_client");
+  // An array holding the secret is not the secret.
+  const array = await post("/token", { grant_type: "x", client_id: "scalvs", client_secret: ["s3cret-for-tests-only"] });
+  assert.equal(array.status, 401);
+});
