@@ -29,11 +29,20 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
                                   tickMs = 10_000, now = () => Date.now(), fetchImpl = fetch,
                                   scalvsTimeoutMs = SCALVS_TIMEOUT_MS }) {
   const store = jsonStore(path.join(dataDir, "accounts.json"), { accounts: {} });
+  // A hand-edited store without an accounts table gets an empty one; one that
+  // isn't an object stops start-up (as a damaged file does), rather than every
+  // request and every scheduler pass failing.
+  if (store.get().accounts === undefined) store.get().accounts = {};
+  const table = store.get().accounts;
+  if (!table || typeof table !== "object" || Array.isArray(table)) {
+    throw new Error(`${path.join(dataDir, "accounts.json")}: "accounts" is not an object; restore it from backup`);
+  }
   const account = sub => {
     const accounts = store.get().accounts;
     // An own property only: a subject such as "__proto__" or "constructor"
     // must get its own account, not Object.prototype or a shared built-in.
-    if (!Object.hasOwn(accounts, sub)) {
+    // (An entry that isn't an account at all, e.g. null, is replaced too.)
+    if (!Object.hasOwn(accounts, sub) || !accounts[sub] || typeof accounts[sub] !== "object" || Array.isArray(accounts[sub])) {
       Object.defineProperty(accounts, sub, { value: { tz: "UTC", tasks: [], notes: [], activity: [] },
                                              enumerable: true, writable: true, configurable: true });
     }
@@ -121,8 +130,8 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     // twice, and nothing is cancelled half-way through being picked.
     const due = [];
     for (const [sub, acct] of Object.entries(store.get().accounts)) {
+      if (!acct || typeof acct !== "object" || !Array.isArray(acct.tasks)) continue;
       subOf.set(acct, sub);
-      if (!acct || !Array.isArray(acct.tasks)) continue;
       for (const task of [...acct.tasks]) {
         if (!task || typeof task !== "object") { acct.tasks = acct.tasks.filter(x => x !== task); continue; }
         if (task.next === null || !(task.next <= t)) continue;

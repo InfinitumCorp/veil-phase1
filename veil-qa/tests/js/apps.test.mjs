@@ -477,3 +477,19 @@ test("a message or command that isn't text is refused as a client error, not a 5
     c.server.closeAllConnections?.();
   }
 });
+
+test("a hand-edited /CNDCTR/ store: a missing table is created, a broken one stops start-up, a null account is replaced", async () => {
+  const make = accounts => {
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, "accounts.json"), JSON.stringify(accounts === undefined ? {} : { accounts }));
+    return () => createConductor({ publicUrl: "http://localhost:1", issuer: "http://localhost:2", clientSecret: "x", dataDir: dir, tickMs: 0 });
+  };
+  assert.throws(make(null), /"accounts" is not an object/);
+  assert.throws(make([]), /"accounts" is not an object/);
+  const fresh = make(undefined)();
+  assert.deepEqual(fresh.account("a").tasks, []);
+  const c = make({ "user-1": null, "user-2": { tz: "UTC", tasks: [], notes: [], activity: [] } })();
+  await c.tick();                                               // a null account doesn't stop the scheduler
+  assert.deepEqual(c.account("user-1").tasks, []);
+  assert.equal(await c.run(c.account("user-1"), "remind me to stretch"), "Reminder: stretch");
+});

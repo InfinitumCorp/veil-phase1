@@ -141,6 +141,14 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
   const key = loadSigningKey(dataDir);
   const box = signer(persistentSecret(dataDir, "cookie-secret"));
   const store = jsonStore(path.join(dataDir, "users.json"), { users: {} });
+  // A hand-edited store without a users table gets an empty one; a users
+  // table that isn't an object stops start-up (as a damaged file does), rather
+  // than every sign-in failing with a 500.
+  if (store.get().users === undefined) store.get().users = {};
+  const table = store.get().users;
+  if (!table || typeof table !== "object" || Array.isArray(table)) {
+    throw new Error(`${path.join(dataDir, "users.json")}: "users" is not an object; restore it from backup`);
+  }
   const clientById = new Map(clients.map(c => [c.client_id, c]));
 
   const sessions = new Map();     // sid -> { sub, exp, authTime }
@@ -164,14 +172,15 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
   }
 
   const users = () => store.get().users;
-  const findByEmail = email => Object.values(users()).find(u => u.email === email) || null;
+  // A damaged entry (null, a number) is skipped, not a TypeError for everyone.
+  const findByEmail = email => Object.values(users()).find(u => u && typeof u === "object" && u.email === email) || null;
 
   // ---- helpers ----
   function currentUser(ctx) {
     const s = sessions.get(ctx.cookies.cid_sid);
     if (!s || s.exp < Date.now()) return null;
-    const u = users()[s.sub];
-    return u ? { ...u, authTime: s.authTime } : null;
+    const u = Object.hasOwn(users(), s.sub) ? users()[s.sub] : null;
+    return u && typeof u === "object" ? { ...u, authTime: s.authTime } : null;
   }
 
   function startSession(res, sub) {

@@ -333,3 +333,31 @@ test("form and token fields that aren't text are client errors, never a 500 or a
   const array = await post("/token", { grant_type: "x", client_id: "scalvs", client_secret: ["s3cret-for-tests-only"] });
   assert.equal(array.status, 401);
 });
+
+test("a hand-edited users store: a missing table is created, a broken one stops start-up, a null entry doesn't break sign-in", async () => {
+  const clients = [{ client_id: "veil-browser", name: "VEIL", type: "public", redirect_uris: [VEIL_CB] }];
+  const make = users => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cid-store-"));
+    fs.writeFileSync(path.join(dir, "users.json"), JSON.stringify(users === undefined ? {} : { users }));
+    return () => createCumulusID({ issuer: "http://localhost:1", dataDir: dir, clients });
+  };
+  assert.throws(make(null), /"users" is not an object/);
+  assert.throws(make("x"), /"users" is not an object/);
+  make(undefined)();
+  const p2 = await freePort();
+  const { server: s2 } = createCumulusID({ issuer: `http://localhost:${p2}`, clients,
+    dataDir: (() => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "cid-store-")); fs.writeFileSync(path.join(d, "users.json"), '{"users":{"broken":null}}'); return d; })() });
+  await new Promise(r => s2.listen(p2, "127.0.0.1", r));
+  try {
+    const page = await fetch(`http://localhost:${p2}/login`);
+    const cookie = page.headers.get("set-cookie").split(";")[0];
+    const csrf = /name="csrf" value="([^"]+)"/.exec(await page.text())[1];
+    const r = await fetch(`http://localhost:${p2}/login`, { method: "POST", redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded", cookie },
+      body: new URLSearchParams({ csrf, email: "nobody@example.com", password: "wrong password!" }).toString() });
+    assert.equal(r.status, 401);
+  } finally {
+    s2.close();
+    s2.closeAllConnections?.();
+  }
+});
