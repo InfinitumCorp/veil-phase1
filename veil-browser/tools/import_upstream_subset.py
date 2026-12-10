@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import tarfile
@@ -40,7 +41,17 @@ def safe_path(path) -> bool:
     if not isinstance(path, str) or not path or any(c in path for c in "\\:\0"):
         return False
     parts = PurePosixPath(path).parts
-    return not path.startswith("/") and ".." not in parts and ".git" not in parts
+    return not path.startswith("/") and ".." not in parts and not any(_names_git_dir(p) for p in parts)
+
+
+def _names_git_dir(part: str) -> bool:
+    """True for every spelling a case-insensitive file system (Windows, macOS)
+    reads as the repository's .git directory: ".GIT", ".git." and ".git "
+    (Windows drops trailing dots and spaces) and the NTFS short name GIT~1.
+    A file written there before `git init` would become the new repository's
+    config or a hook that `git commit` runs."""
+    name = part.rstrip(". ").casefold()
+    return name == ".git" or re.fullmatch(r"git~\d+", name) is not None
 
 
 def load(tar_path: Path) -> tuple[dict, dict[str, bytes]]:
