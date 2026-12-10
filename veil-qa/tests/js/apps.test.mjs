@@ -407,3 +407,27 @@ test("/CNDCTR/'s command errors reach the panel as JSON with the reason, not a b
     c.server.closeAllConnections?.();
   }
 });
+
+test("moving to another time zone moves recurring tasks to the new local time at once", async () => {
+  const { c, acct, clock } = conductor();                      // 21:00 in Moscow
+  c.auth.user = () => ({ sub: "user-1", name: "Test" });
+  await c.run(acct, "every day at 9 remind me to plan the day");
+  await c.run(acct, "in 30 minutes note stretch");
+  const once = acct.tasks[1].next;
+  const port = await listen(c.server, 0);
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/api/command`, { method: "POST", headers: { "Content-Type": "application/json" },
+                                                                 body: JSON.stringify({ text: "list", tz: "Europe/London" }) });
+    assert.equal(r.status, 200);
+  } finally {
+    c.server.close();
+    c.server.closeAllConnections?.();
+  }
+  assert.equal(acct.tz, "Europe/London");
+  // "every day at 9" now means 9:00 in London (UTC+0 in November), not 9:00 Moscow time.
+  assert.equal(acct.tasks[0].next, Date.UTC(2026, 10, 6, 9, 0));
+  assert.equal(acct.tasks[1].next, once);                       // a one-off keeps its moment
+  clock.t = Date.UTC(2026, 10, 6, 6, 0);                         // 9:00 Moscow: nothing yet
+  await c.tick();
+  assert.equal(acct.activity.filter(a => a.kind === "remind").length, 0);
+});

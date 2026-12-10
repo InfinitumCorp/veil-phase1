@@ -141,6 +141,19 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     activity: acct.activity.slice(0, 20),
   });
 
+  // A person whose browser is now in another zone: "every day at 9" means 9
+  // where they are, so recurring tasks move to the new local time straight
+  // away (not one run later). One-off tasks keep their moment; a task already
+  // due is left for the scheduler.
+  function moveZone(acct, tz) {
+    acct.tz = tz;
+    const t = now();
+    for (const task of Array.isArray(acct.tasks) ? acct.tasks : []) {
+      if (!task || task.schedule?.type === "once" || !(task.next > t)) continue;
+      try { task.next = nextRun(task.schedule, t, tz); } catch { /* damaged: the scheduler drops it */ }
+    }
+  }
+
   async function run(acct, text) {
     const c = parseCommand(text, now(), acct.tz);
     if (c.kind === "help") return HELP;
@@ -187,7 +200,7 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
           return json(res, err.status, { error: err.status === 413 ? "That command is too long." : "Send a JSON object." });
         }
         const acct = account(user.sub);
-        if (typeof body.tz === "string" && validTimeZone(body.tz)) acct.tz = body.tz;
+        if (typeof body.tz === "string" && body.tz !== acct.tz && validTimeZone(body.tz)) moveZone(acct, body.tz);
         const reply = await run(acct, String(body.text || ""));
         store.save();
         json(res, 200, { reply, ...view(acct) });
