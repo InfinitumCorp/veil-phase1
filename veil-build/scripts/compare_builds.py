@@ -37,10 +37,15 @@ def read_sums(path: Path) -> dict[str, str]:
 
 def read_pin(path: Path) -> dict[str, str]:
     pin: dict[str, str] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if "=" in line:
             k, v = line.split("=", 1)
-            pin[k.strip()] = v.strip()
+            k = k.strip()
+            # A second value would silently replace the first, so a pin that
+            # names two different sources could still "match".
+            if k in pin:
+                raise ValueError(f"{path}:{lineno}: duplicate pin {k}")
+            pin[k] = v.strip()
     # Matching empty pins would prove nothing about what was built.
     if not any(v for v in pin.values()):
         raise ValueError(f"{path}: no pinned values")

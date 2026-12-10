@@ -65,3 +65,10 @@ def test_non_hex_digest_is_bad_input(tmp_path):
     a = builder(tmp_path, "a", {"x": "z" * 64})
     b = builder(tmp_path, "b", {"x": "z" * 64})
     assert compare_builds.main([str(a), str(b)]) == 2
+
+
+def test_duplicate_pin_is_bad_input(tmp_path):
+    # The later value would hide the earlier one: A pins abc123 *and* def456.
+    a = builder(tmp_path, "a", {"x": H1}, pin=PIN + "tor_browser_commit=def456\n")
+    b = builder(tmp_path, "b", {"x": H1}, pin=PIN.replace("abc123", "def456"))
+    assert compare_builds.main([str(a), str(b)]) == 2
