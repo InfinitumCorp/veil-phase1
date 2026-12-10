@@ -338,6 +338,7 @@ export class VeilVpnController {
     this.blockedByUs = false;
     this.memoryCredential = null;
     this.lastError = null;
+    this.seenLeak = false;
     this.silent = false;
     this.directoryTimeoutMs = directoryTimeoutMs;
   }
@@ -348,8 +349,12 @@ export class VeilVpnController {
     for (const branch of ["network.proxy.", "network.trr.", "network.dns.", "media."]) {
       this.prefs.watch(branch, () => {
         if (this.silent || this.prefs.read(PREF.enabled) !== true) return;
-        const leaking = leakProblems(name => this.prefs.read(name)).length > 0;
-        if (leaking !== (this.lastError === "leak")) this.kick();
+        // Compared with what was last seen, not with lastError: that is
+        // stale while a retry is still waiting on the server list.
+        const leaking = this.#leaking();
+        if (leaking === this.seenLeak) return;
+        this.seenLeak = leaking;
+        this.kick();
       });
     }
     // veil.vpn.blocked persists in prefs.js. If the last session ended while
@@ -372,6 +377,9 @@ export class VeilVpnController {
 
   onNewIdentity() {
     this.memoryCredential = null;
+    // At once: setting up again can wait on the server list for a long time.
+    // The bridge itself stays, since that download goes through it.
+    this.bridge?.dropSessions();
     return this.kick();
   }
 
@@ -386,7 +394,8 @@ export class VeilVpnController {
       await this.#shutdown();
       return;
     }
-    if (leakProblems(name => this.prefs.read(name)).length) {
+    this.seenLeak = this.#leaking();
+    if (this.seenLeak) {
       await this.#failClosed(gen, "leak");
       return;
     }
@@ -439,6 +448,10 @@ export class VeilVpnController {
       await this.#rememberTor();
       await this.tor.set({ host: "127.0.0.1", port: bridge.port, type: 1, username: "", password: "" });
       await this.#closeSeal();
+      if (this.#leaking()) {
+        await this.#failClosed(gen, "leak");
+        return;
+      }
       this.#setBlocked(false);
       this.activated = true;
       this.lastError = null;
@@ -446,6 +459,10 @@ export class VeilVpnController {
     } catch (err) {
       await this.#failClosed(gen, err?.code || "tunnel-down");
     }
+  }
+
+  #leaking() {
+    return leakProblems(name => this.prefs.read(name)).length > 0;
   }
 
   #saveDirectory(url, servers) {
@@ -469,6 +486,10 @@ export class VeilVpnController {
       body = await Promise.race([expired, (async () => {
         const response = await this.fetchImpl(url, {
           redirect: "error",
+          // Nothing the directory server sets may link one fetch to the next.
+          credentials: "omit",
+          cache: "no-store",
+          referrerPolicy: "no-referrer",
           headers: { accept: "application/json" },
           ...(abort ? { signal: abort.signal } : {}),
         });

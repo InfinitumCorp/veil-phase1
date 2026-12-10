@@ -1279,3 +1279,55 @@ test("a node dial opens the streams before waiting, or Gecko never starts connec
     Object.assign(globalThis, saved);
   }
 });
+
+test("a leak setting broken again while a retry waits on the server list keeps VEIL offline", async () => {
+  const prefs = memPrefs({
+    ...LEAK_SAFE, ...MANUAL_NODE, "media.peerconnection.enabled": true,
+    "veil.vpn.directory": PUBLIC_DIRECTORY,
+  });
+  const requests = [];
+  let fail;
+  const controller = idleController(prefs, torDouble(), {
+    fetch: (url, init) => { requests.push(init); return new Promise((_, reject) => { fail = reject; }); },
+    directoryTimeoutMs: 100,
+  });
+  await controller.start();
+  assert.equal(controller.lastError, "leak");
+  prefs.write("media.peerconnection.enabled", false);          // fixed: a retry starts
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.ok(fail, "the retry is waiting on the server list");
+  prefs.write("media.peerconnection.enabled", true);           // and broken again meanwhile
+  fail(new Error("offline"));
+  await controller.chain;
+  assert.equal(controller.lastError, "leak");
+  assert.equal(prefs.values["veil.vpn.blocked"], true);
+  assert.equal(controller.bridge, null);
+  assert.equal(requests[0].credentials, "omit");
+  assert.equal(requests[0].cache, "no-store");
+});
+
+test("dropping a bridge's sessions closes them and leaves it listening", async () => {
+  const binder = listenLoopback([]);
+  const bridge = await startBridge({
+    node: { transport: "http-connect", host: "127.0.0.1", port: 9, tls: false, username: "veil", password: "x" },
+    listen: spec => binder.listen(spec),
+    connect: async () => { throw new Error("not dialed"); },
+  });
+  try {
+    const first = net.connect({ host: "127.0.0.1", port: bridge.port });
+    await once(first, "connect");
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(bridge.openConnections, 1);
+    const ended = once(first, "close");
+    first.resume();
+    bridge.dropSessions();
+    await ended;
+    assert.equal(bridge.openConnections, 0);
+    const second = net.connect({ host: "127.0.0.1", port: bridge.port });
+    await once(second, "connect");
+    second.destroy();
+  } finally {
+    bridge.close();
+    closeAll(binder.servers);
+  }
+});
