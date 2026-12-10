@@ -72,3 +72,12 @@ def test_duplicate_pin_is_bad_input(tmp_path):
     a = builder(tmp_path, "a", {"x": H1}, pin=PIN + "tor_browser_commit=def456\n")
     b = builder(tmp_path, "b", {"x": H1}, pin=PIN.replace("abc123", "def456"))
     assert compare_builds.main([str(a), str(b)]) == 2
+
+
+def test_empty_pin_value_is_bad_input(tmp_path):
+    # A commit pin that bootstrap.sh failed to fill is empty on both builders:
+    # equal, but it says nothing about which commit was built.
+    pin = PIN.replace("abc123", "")
+    a = builder(tmp_path, "a", {"x": H1}, pin=pin)
+    b = builder(tmp_path, "b", {"x": H1}, pin=pin)
+    assert compare_builds.main([str(a), str(b)]) == 2

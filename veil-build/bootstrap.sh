@@ -171,16 +171,21 @@ var:
   veil_browser_commit: '$VEIL_BROWSER_COMMIT'
 CONF
 
-# Record exactly what was checked out, for the release manifest.
+# Record exactly what was checked out, for the release manifest. The commits
+# are read first: a failing rev-parse inside echo "$(...)" does not stop the
+# script (set -e ignores it) and would leave an empty pin.
+TOR_BROWSER_BUILD_COMMIT="$(git -C "$WORK_DIR/tor-browser-build" rev-parse "refs/tags/$TOR_BROWSER_BUILD_TAG^{commit}")"
+TOR_BROWSER_COMMIT="$(git -C "$WORK_DIR/tor-browser" rev-parse "refs/tags/$TOR_BROWSER_TAG^{commit}")"
+VEIL_BUILD_HEAD="$(git -C "$WORK_DIR/tor-browser-build" rev-parse HEAD)"
 {
   echo "tor_browser_version=$TOR_BROWSER_VERSION"
   echo "tor_browser_esr=$TOR_BROWSER_ESR"
   echo "tor_browser_build_tag=$TOR_BROWSER_BUILD_TAG"
-  echo "tor_browser_build_commit=$(git -C "$WORK_DIR/tor-browser-build" rev-parse "refs/tags/$TOR_BROWSER_BUILD_TAG^{commit}")"
+  echo "tor_browser_build_commit=$TOR_BROWSER_BUILD_COMMIT"
   echo "tor_browser_tag=$TOR_BROWSER_TAG"
-  echo "tor_browser_commit=$(git -C "$WORK_DIR/tor-browser" rev-parse "refs/tags/$TOR_BROWSER_TAG^{commit}")"
+  echo "tor_browser_commit=$TOR_BROWSER_COMMIT"
   echo "veil_browser_head=$VEIL_BROWSER_COMMIT"
-  echo "veil_build_head=$(git -C "$WORK_DIR/tor-browser-build" rev-parse HEAD)"
+  echo "veil_build_head=$VEIL_BUILD_HEAD"
   echo "veil_patches=$([[ $PENDING -eq 1 ]] && echo pending-review || echo reviewed)"
   echo "upstream_verified=$([[ $VERIFY -eq 1 ]] && echo yes || echo no)"
 } > "$WORK_DIR/pin.lock"
