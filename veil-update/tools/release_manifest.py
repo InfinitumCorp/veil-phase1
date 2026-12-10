@@ -87,7 +87,12 @@ def read_pin(path: Path) -> dict:
     for line in path.read_text(encoding="utf-8").splitlines():
         if "=" in line:
             k, v = line.split("=", 1)
-            pin[k.strip()] = v.strip()
+            k = k.strip()
+            # "upstream_verified=no" then "=yes" must not pass the provenance
+            # check: a pin that says two things is refused, not read last-wins.
+            if k in pin:
+                raise ManifestError(f"pin.lock names {k} twice")
+            pin[k] = v.strip()
     missing = [k for k in PIN_KEYS if not pin.get(k)]
     if missing:
         raise ManifestError(f"pin.lock missing {missing}")
@@ -139,8 +144,10 @@ def load_channel_key(channels_path: Path, channel: str) -> Ed25519PublicKey:
     cfg = json.loads(channels_path.read_text(encoding="utf-8"))
     try:
         rel = cfg["channels"][channel]["manifest_key"]
-    except KeyError:
+    except (KeyError, TypeError):                     # TypeError: wrong shape (a list, a string)
         raise ManifestError(f"channel '{channel}' not defined in {channels_path.name}")
+    if not isinstance(rel, str):
+        raise ManifestError(f"channel '{channel}' manifest_key is not a file name")
     key = serialization.load_pem_public_key((channels_path.parent / rel).read_bytes())
     if not isinstance(key, Ed25519PublicKey):
         raise ManifestError(f"{rel} is not an Ed25519 key")
