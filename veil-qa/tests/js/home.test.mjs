@@ -65,3 +65,42 @@ test("bookmarks: a title that isn't text shows the address instead", () => {
   deliver("VEIL:Bookmarks", { items: [{ title: { x: 1 }, url: "https://example.org/" }] });
   assert.equal(els.get("bookmarks").children[0].textContent, "https://example.org/");
 });
+
+test("Tor status: a state the page doesn't know reads as unknown, never as connected", () => {
+  const { els, deliver } = load();
+  deliver("VEIL:TorStatus", { state: "connected" });
+  assert.equal(els.get("tor-status").dataset.state, "connected");
+  for (const state of ["toString", "__proto__", "bogus", undefined]) {
+    deliver("VEIL:TorStatus", { state });
+    assert.equal(els.get("tor-status").dataset.state, "unknown");
+    assert.equal(els.get("tor-status-text").textContent, "Tor status unknown");
+  }
+});
+
+test("apps: only https apps from the registry, sorted by letters and digits", () => {
+  const { els } = load({ apps: [
+    { id: "z", name: "Zeta", url: "https://z.example/", summary: "z", panel: true },
+    { id: "h", name: "Plain", url: "http://p.example/", summary: "p", panel: true },
+    { id: "j", name: "Script", url: "javascript:alert(1)", summary: "j" },
+    { id: "a", name: "/Alpha/", url: "https://a.example/", summary: "a", panel: true },
+  ] });
+  assert.deepEqual(els.get("launcher").children.map(a => a.textContent), ["/Alpha/", "Zeta"]);
+  assert.equal(els.get("apps-panel").children.length, 2);
+  assert.equal(els.get("apps-button").hidden, false);
+});
+
+test("sign-in: the link comes only from an https registry address and tracks the account", () => {
+  const { els, deliver } = load({ signin: { url: "https://id.example/", label: "Sign In" } });
+  const signin = els.get("signin");
+  assert.equal(signin.hidden, false);
+  assert.equal(signin.href, "https://id.example/");
+  deliver("VEIL:Account", { signedIn: true, name: "Ada" });
+  assert.equal(signin.textContent, "Signed in");
+  assert.equal(els.get("workspace").textContent, "Signed in · IP hidden by Tor");
+  deliver("VEIL:Account", { signedIn: false });
+  assert.equal(signin.textContent, "Sign In");
+  assert.equal(els.get("workspace").textContent, "Anonymous");
+
+  const insecure = load({ signin: { url: "http://id.example/" } });
+  assert.equal(insecure.els.get("signin").hidden, true);
+});
