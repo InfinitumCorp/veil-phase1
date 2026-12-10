@@ -126,6 +126,11 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     // earlier pass waits on SCALVS.ai is not held up behind that question.
     return runDue();
   }
+  // A failed save (disk full, file locked) must not stop due tasks from
+  // running: they have already left the list, so they would be lost.
+  const trySave = () => {
+    try { store.save(); } catch (err) { console.error("[cndctr] couldn't save:", err?.message || err); }
+  };
   async function runDue() {
     const t = now();
     // Take every due task and advance its schedule first, all at once, and
@@ -154,11 +159,11 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
       }
     }
     if (!due.length) return;
-    store.save();
+    trySave();
     // Reminders and notes first: they must not wait behind questions to
     // SCALVS.ai, which can take a minute or more each.
     for (const { acct, task } of due) if (task.action.type !== "ask") await perform(acct, task);
-    store.save();
+    trySave();
     // Questions a few at a time, so one account's slow answer doesn't hold up
     // everyone else's, without flooding SCALVS.ai.
     const asks = due.filter(({ task }) => task.action.type === "ask");
@@ -166,7 +171,7 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
       for (let job = asks.shift(); job; job = asks.shift()) await perform(job.acct, job.task);
     };
     await Promise.all(Array.from({ length: Math.min(ASK_CONCURRENCY, asks.length) }, worker));
-    store.save();
+    trySave();
   }
   const timer = tickMs ? setInterval(() => tick().catch(err => console.error("[cndctr]", err)), tickMs) : null;
   timer?.unref();

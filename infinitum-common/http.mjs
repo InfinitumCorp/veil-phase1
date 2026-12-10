@@ -88,6 +88,16 @@ export function createApp({ name, csp = DEFAULT_CSP, frameAncestors = "'none'", 
       return send(res, 400, "Bad request");
     }
     const ctx = { url, query: url.searchParams, cookies: parseCookies(req.headers.cookie), params: {} };
+    // A page another site opened or linked to. Its #prompt= is that site's
+    // text, not something the person typed, so the page is told not to run it
+    // (panel.js), and the opener loses its handle so it can't send more later.
+    // Frames are left alone (frame-ancestors says who may embed), and so is
+    // /auth/, where the sign-in popup needs its opener.
+    if (req.headers["sec-fetch-site"] === "cross-site" && req.headers["sec-fetch-dest"] === "document"
+        && !url.pathname.startsWith("/auth/")) {
+      res.setHeader("Server-Timing", "cross-site");
+      res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+    }
     try {
       for (const r of routes) {
         if (r.method !== req.method && !(r.method === "GET" && req.method === "HEAD")) continue;

@@ -4,6 +4,21 @@
 const Infinitum = (() => {
   /** A request typed in VEIL's address bar arrives as #prompt=... (never sent to a server). */
   function takePrompt() {
+    const prompt = readPrompt();
+    // A link on another site must not run commands as the signed-in person.
+    return openedByAnotherSite() ? "" : prompt;
+  }
+
+  /** The server marks a page that another site opened or linked to. */
+  function openedByAnotherSite() {
+    try {
+      return performance.getEntriesByType("navigation")[0].serverTiming.some(t => t.name === "cross-site");
+    } catch {
+      return false;
+    }
+  }
+
+  function readPrompt() {
     const m = /^#prompt=(.*)$/.exec(location.hash);
     if (!m) return "";
     history.replaceState(null, "", location.pathname + location.search);
@@ -17,8 +32,10 @@ const Infinitum = (() => {
    * start-up never sees it. fn gets each such prompt.
    */
   function onNewPrompt(fn) {
+    // A later change comes from VEIL itself: another site that opened this
+    // page lost its handle on it when the page loaded.
     window.addEventListener("hashchange", () => {
-      const prompt = takePrompt();
+      const prompt = readPrompt();
       if (prompt) fn(prompt);
     });
   }

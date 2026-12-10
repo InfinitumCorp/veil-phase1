@@ -568,3 +568,19 @@ test("a daily task runs exactly once on each day around a midnight clock change"
   }
   assert.deepEqual(days, [3, 4, 5, 6]);
 });
+
+test("a failed save doesn't lose the reminders that were due", async () => {
+  let t = Date.parse("2026-01-05T08:00:00Z");
+  const dataDir = tmp();
+  const app = createConductor({ publicUrl: "http://c.test", issuer: "http://id.test", clientSecret: "s", dataDir, now: () => t, tickMs: 0 });
+  const acct = app.account("u1");
+  await app.run(acct, "in 5 minutes remind me to stretch");
+  t += 6 * 60 * 1000;
+  // The store writes through a temporary file: a folder in its place makes every save fail.
+  const blocker = path.join(dataDir, `accounts.json.${process.pid}.tmp`);
+  fs.mkdirSync(blocker);
+  const quiet = console.error;
+  console.error = () => {};
+  try { await app.tick(); } finally { console.error = quiet; fs.rmdirSync(blocker); }
+  assert.match(acct.activity[0].text, /Reminder: stretch/);
+});

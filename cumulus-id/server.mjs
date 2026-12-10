@@ -391,7 +391,13 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       if (v.errors.length) return registerPage(res, ctx, { req: body.req, values: { name: v.name, email: v.email }, errors: v.errors, status: 400 });
       const user = { id: randomToken(16), email: v.email, name: v.name, password: hashPassword(v.password), created: new Date().toISOString() };
       users()[user.id] = user;
-      store.save();
+      try {
+        store.save();
+      } catch (err) {
+        // Not on disk, so no account: the person can try again.
+        delete users()[user.id];
+        throw err;
+      }
       const setCookie = startSession(res, user.id);
       resume(res, ctx, body.req, { ...user, authTime: Math.floor(Date.now() / 1000) }, setCookie);
     } },

@@ -396,7 +396,9 @@ $("omnibox").addEventListener("submit", e => {
     try { runCommand(v, appPanel); } catch (err) { toast(err.message); }
     return;
   }
-  if (!rows.length) rows = buildRows(v);
+  // Rows built just now start at the first: an arrow-key choice left over from
+  // an earlier list sent the current address to the search engine.
+  if (!rows.length) { rows = buildRows(v); selected = 0; }
   choose(selected);
 });
 
