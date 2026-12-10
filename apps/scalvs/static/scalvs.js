@@ -4,6 +4,17 @@
   const history = [];               // this conversation, in this page only
   let busy = false;
 
+  // The server reads only the last 20 messages, 4000 characters each, and
+  // takes at most 64 KiB. Sending the whole conversation would, after enough
+  // long answers, be refused as "too long" on every question from then on.
+  const MAX_MESSAGES = 20, MAX_CHARS = 4000, MAX_BYTES = 60 * 1024;
+  const size = messages => new TextEncoder().encode(JSON.stringify({ messages })).length;
+  function recent() {
+    const messages = history.slice(-MAX_MESSAGES).map(m => ({ role: m.role, content: m.content.slice(0, MAX_CHARS) }));
+    while (messages.length > 1 && (messages[0].role !== "user" || size(messages) > MAX_BYTES)) messages.shift();
+    return messages;
+  }
+
   async function ask(text) {
     if (busy) return;
     busy = true;
@@ -12,7 +23,7 @@
     const waiting = Infinitum.bubble(feed, "app", "Thinking…");
     waiting.classList.add("thinking");
     try {
-      const r = await Infinitum.api("/api/ask", { messages: history });
+      const r = await Infinitum.api("/api/ask", { messages: recent() });
       waiting.remove();
       if (r.notice) {
         Infinitum.bubble(feed, "notice", r.notice);
