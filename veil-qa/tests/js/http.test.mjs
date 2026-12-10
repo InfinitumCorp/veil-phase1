@@ -113,6 +113,25 @@ test("an empty or truncated secret file is replaced, never used as the key", () 
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("a secret file that can't be read stops start-up instead of being replaced", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "veil-secret-"));
+  const file = path.join(dir, "cookie.key");
+  const realRead = fs.readFileSync;
+  try {
+    const first = persistentSecret(dir, "cookie.key");
+    fs.readFileSync = (f, ...rest) => {
+      if (path.resolve(String(f)) === path.resolve(file)) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+      return realRead(f, ...rest);
+    };
+    assert.throws(() => persistentSecret(dir, "cookie.key"), /cannot be read \(EACCES\)/);
+    fs.readFileSync = realRead;
+    assert.equal(fs.readFileSync(file, "utf8"), first, "the secret must not be overwritten");
+  } finally {
+    fs.readFileSync = realRead;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("listen rejects when the port is taken, instead of crashing the process", async () => {
   const first = createApp({ name: "t1", routes: [], log: false });
   const port = await listen(first, 0);

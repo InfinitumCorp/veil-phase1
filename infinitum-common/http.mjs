@@ -173,7 +173,13 @@ export function persistentSecret(dataDir, name) {
   fs.mkdirSync(dataDir, { recursive: true });
   const file = path.join(dataDir, name);
   let existing = "";
-  try { existing = fs.readFileSync(file, "utf8").trim(); } catch { /* create below */ }
+  try {
+    existing = fs.readFileSync(file, "utf8").trim();
+  } catch (e) {
+    // Only a missing secret is created: replacing one that merely can't be
+    // read right now (permissions, a disk fault) would sign everyone out.
+    if (e.code !== "ENOENT") throw new Error(`${file} cannot be read (${e.code}); not replacing the secret`);
+  }
   // A file cut short by a crash or a full disk must not become the key:
   // an empty or short secret would let anyone sign sessions.
   if (existing.length >= 32) return existing;
