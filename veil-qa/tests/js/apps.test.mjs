@@ -232,3 +232,43 @@ test("a SCALVS.ai that never answers does not stall /CNDCTR/'s scheduler", async
   await c.tick();                                              // the next pass runs: the scheduler isn't stuck
   assert.equal(acct.activity[0].text, "Reminder: stretch");
 });
+
+test("a task cancelled while an earlier task of the same pass waits on SCALVS.ai does not run", async () => {
+  let release;
+  const gate = new Promise(r => { release = r; });
+  const fetchImpl = async () => { await gate; return { ok: true, json: async () => ({ reply: "done" }) }; };
+  const { c, acct, clock } = conductor({ scalvsUrl: "http://scalvs.internal", scalvsToken: "svc", fetchImpl });
+  await c.run(acct, "in 1 minute ask scalvs what changed?");
+  await c.run(acct, "in 1 minute note do not save me");
+  clock.t += 60_000;
+  const pass = c.tick();
+  await new Promise(r => setImmediate(r));                     // the pass is now waiting on SCALVS.ai
+  assert.match(await c.run(acct, "cancel 1"), /^Cancelled: save the note/);
+  release();
+  await pass;
+  assert.equal(acct.notes.length, 0);
+  assert.equal(acct.tasks.length, 0);
+});
+
+test("a command's reply is its own result, even if a scheduled task logged meanwhile", async () => {
+  let release;
+  const gate = new Promise(r => { release = r; });
+  const fetchImpl = async () => { await gate; return { ok: true, json: async () => ({ reply: "42" }) }; };
+  const { c, acct, clock } = conductor({ scalvsUrl: "http://scalvs.internal", scalvsToken: "svc", fetchImpl });
+  await c.run(acct, "in 1 minute remind me to stretch");
+  const reply = c.run(acct, "ask scalvs what is the answer?");
+  clock.t += 60_000;
+  await c.tick();                                              // logs the reminder while the question waits
+  release();
+  assert.equal(await reply, "SCALVS.ai — what is the answer?\n42");
+  assert.equal(acct.activity[0].text, "SCALVS.ai — what is the answer?\n42");
+});
+
+test("an account subject such as __proto__ gets its own account, not Object.prototype", () => {
+  const { c } = conductor();
+  const acct = c.account("__proto__");
+  acct.tz = "Asia/Tokyo";
+  assert.equal({}.tz, undefined);
+  assert.equal(c.account("__proto__"), acct);
+  assert.ok(Object.hasOwn(c.account("constructor"), "tasks"));
+});

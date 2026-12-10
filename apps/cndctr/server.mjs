@@ -27,11 +27,21 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
                                   tickMs = 10_000, now = () => Date.now(), fetchImpl = fetch,
                                   scalvsTimeoutMs = SCALVS_TIMEOUT_MS }) {
   const store = jsonStore(path.join(dataDir, "accounts.json"), { accounts: {} });
-  const account = sub => (store.get().accounts[sub] ||= { tz: "UTC", tasks: [], notes: [], activity: [] });
+  const account = sub => {
+    const accounts = store.get().accounts;
+    // An own property only: a subject such as "__proto__" or "constructor"
+    // must get its own account, not Object.prototype or a shared built-in.
+    if (!Object.hasOwn(accounts, sub)) {
+      Object.defineProperty(accounts, sub, { value: { tz: "UTC", tasks: [], notes: [], activity: [] },
+                                             enumerable: true, writable: true, configurable: true });
+    }
+    return accounts[sub];
+  };
 
   const log = (acct, text, kind = "info") => {
     acct.activity.unshift({ at: now(), kind, text });
     acct.activity.length = Math.min(acct.activity.length, MAX_ACTIVITY);
+    return text;
   };
 
   async function askScalvs(question) {
@@ -49,15 +59,20 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
   }
 
   async function perform(acct, task) {
+    // Returns the activity line it logged: a scheduled task may log meanwhile,
+    // so acct.activity[0] is not necessarily this task's line.
     const a = task.action;
-    if (a.type === "remind") log(acct, `Reminder: ${a.text}`, "remind");
-    else if (a.type === "note") {
+    if (a.type === "remind") return log(acct, `Reminder: ${a.text}`, "remind");
+    if (a.type === "note") {
       acct.notes.unshift({ at: now(), text: a.text });
       acct.notes.length = Math.min(acct.notes.length, MAX_NOTES);
-      log(acct, `Saved note: ${a.text}`, "note");
-    } else if (a.type === "ask") {
-      log(acct, `SCALVS.ai — ${a.text}\n${await askScalvs(a.text)}`, "ask");
+      return log(acct, `Saved note: ${a.text}`, "note");
     }
+    if (a.type === "ask") {
+      const answer = await askScalvs(a.text);
+      return log(acct, `SCALVS.ai — ${a.text}\n${answer}`, "ask");
+    }
+    return "";
   }
 
   /** Run every task that is due. Exposed for tests. */
@@ -73,6 +88,8 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     let changed = false;
     for (const acct of Object.values(store.get().accounts)) {
       for (const task of [...acct.tasks]) {
+        // Cancelled while an earlier task of this pass was running: skip it.
+        if (!acct.tasks.includes(task)) continue;
         if (task.next === null || task.next > t) continue;
         // Advance the schedule before the (possibly slow) action runs.
         task.next = task.schedule.type === "once" ? null : nextRun(task.schedule, t, acct.tz);
@@ -112,8 +129,7 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     const task = { id: randomToken(9), schedule: c.schedule, action: c.action, created: now(),
                    next: c.schedule.type === "once" ? c.schedule.at : nextRun(c.schedule, now(), acct.tz) };
     if (c.schedule.type === "once" && c.schedule.at <= now()) {
-      await perform(acct, task);
-      return acct.activity[0].text;
+      return perform(acct, task);
     }
     if (acct.tasks.length >= MAX_TASKS) return `You have ${MAX_TASKS} tasks already. Cancel one first.`;
     acct.tasks.push(task);
