@@ -81,11 +81,18 @@ def flatten(obj, prefix="") -> dict:
     return out
 
 
+def ignored(key: str) -> bool:
+    """An IGNORE entry covers that signal and, for a group such as "apis",
+    every signal inside it: diff() compares flattened keys ("apis.webrtc"),
+    so an exact lookup let an ignored group fail the gate anyway."""
+    return any(key == name or key.startswith(name + ".") for name in IGNORE)
+
+
 def diff(veil: dict, upstream: dict) -> list[dict]:
     a, b = flatten(veil), flatten(upstream)
     problems = []
     for key in sorted(set(a) | set(b)):
-        if key in IGNORE:
+        if ignored(key):
             continue
         # Present-but-null and missing are different signals: compare presence
         # too, not just .get(), which reads both as None.
