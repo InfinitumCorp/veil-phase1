@@ -65,3 +65,12 @@ def test_empty_object_vs_missing_signal_is_a_difference(root):
     sys.path.insert(0, str(root / "veil-qa" / "browser"))
     import fingerprint_diff
     assert [p["signal"] for p in fingerprint_diff.diff({"webgl": {}}, {})] == ["webgl"]
+
+
+def test_null_vs_missing_signal_is_a_difference(root):
+    # A site can tell "this API reports null" from "this API isn't there".
+    sys.path.insert(0, str(root / "veil-qa" / "browser"))
+    import fingerprint_diff
+    problems = fingerprint_diff.diff({"apis": {"webrtc": "x", "battery": None}}, {"apis": {"webrtc": "x"}})
+    assert [(p["signal"], p["veil"], p["upstream"]) for p in problems] == [("apis.battery", None, "(missing)")]
+    assert fingerprint_diff.diff({"x": None}, {"x": None}) == []

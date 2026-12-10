@@ -81,8 +81,10 @@ def diff(veil: dict, upstream: dict) -> list[dict]:
     for key in sorted(set(a) | set(b)):
         if key in IGNORE:
             continue
-        if a.get(key) != b.get(key):
-            problems.append({"signal": key, "veil": a.get(key), "upstream": b.get(key)})
+        # Present-but-null and missing are different signals: compare presence
+        # too, not just .get(), which reads both as None.
+        if (key in a) != (key in b) or a.get(key) != b.get(key):
+            problems.append({"signal": key, "veil": a.get(key, "(missing)"), "upstream": b.get(key, "(missing)")})
     return problems
 
 
