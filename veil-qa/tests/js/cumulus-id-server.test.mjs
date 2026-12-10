@@ -174,6 +174,20 @@ test("repeated wrong passwords are rate limited", async () => {
   assert.equal(status, 429);
 });
 
+test("an over-long email is refused at once, at sign-up and sign-in", async () => {
+  // The address pattern backtracked for seconds on this, stalling every request.
+  const email = `a@${".".repeat(60000)}@`;
+  const started = Date.now();
+  assert.ok(validateRegistration({ name: "A", email, password: "0123456789" }).errors.length);
+  assert.ok(Date.now() - started < 1000);
+  const b = browser();
+  for (let i = 0; i < 6; i++) {
+    const page = await (await b.go(`${issuer}/login`)).text();
+    const r = await b.post(`${issuer}/login`, { csrf: b.field(page, "csrf"), email: `${"x".repeat(300)}@example.com`, password: "wrong password!" });
+    assert.equal(r.status, 401);          // never 429: nothing is remembered about it
+  }
+});
+
 test("passwords are stored as scrypt hashes, never in the clear", () => {
   const users = JSON.parse(fs.readFileSync(path.join(dataDir, "users.json"), "utf8")).users;
   for (const u of Object.values(users)) {

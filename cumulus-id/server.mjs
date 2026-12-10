@@ -77,13 +77,17 @@ export function textFields(body) {
   return out;
 }
 
+const MAX_EMAIL = 254;
+
 export function validateRegistration({ name, email, password, confirm }) {
   const errors = [];
   name = String(name || "").trim();
   email = String(email || "").trim().toLowerCase();
   password = String(password || "");
   if (!name || name.length > 80) errors.push("Enter your name (up to 80 characters).");
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) errors.push("Enter a valid email address.");
+  // Length first: the pattern backtracks for seconds on a long run of dots,
+  // and the whole service waits for it.
+  if (email.length > MAX_EMAIL || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.push("Enter a valid email address.");
   if (password.length < 10) errors.push("Use a password of at least 10 characters.");
   if (password.length > 200) errors.push("Use a password of at most 200 characters.");
   if (password && password.toLowerCase() === email) errors.push("Your password can't be your email address.");
@@ -358,6 +362,11 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       checkCsrf(ctx, body);
       const email = String(body.email || "").trim().toLowerCase();
       const appName = (() => { const p = box.verify(body.req); return p ? clientById.get(p.params.client_id)?.name : ""; })();
+      // No account has a longer address, and each one tried would be kept in
+      // memory for the length of the failure window.
+      if (email.length > MAX_EMAIL) {
+        return signInPage(res, ctx, { req: body.req, appName, status: 401, error: "That email and password don't match." });
+      }
       if (tooManyFailures(email)) {
         return signInPage(res, ctx, { req: body.req, email, appName, status: 429,
           error: "Too many attempts for this account. Wait 15 minutes and try again." });
