@@ -184,3 +184,30 @@ def test_bootstrap_refuses_a_quote_in_the_work_dir(root, tmp_path):
     r = subprocess.run([BASH, str(copy / "veil-build" / "bootstrap.sh")], capture_output=True, text=True,
                        cwd=tmp_path, env={**os.environ, "WORK_DIR": "it's"}, timeout=60)
     assert r.returncode != 0 and "must not contain a quote" in r.stderr
+
+
+def test_build_refuses_two_artifacts_with_the_same_name(root, tmp_path):
+    """Artifacts are collected flat; a name clash must stop the build, not
+    let the file system's listing order decide which file is hashed."""
+    work, env = _fake_tbb(tmp_path)
+    (tmp_path / "bin" / "make").write_text(
+        '#!/usr/bin/env bash\n'
+        'if [[ "$3" == help ]]; then echo "release-linux-x86_64"; exit 0; fi\n'
+        'mkdir -p "$2/release/en-US" "$2/release/ru"\n'
+        'echo en > "$2/release/en-US/veil.tar.xz"; echo ru > "$2/release/ru/veil.tar.xz"\n',
+        encoding="utf-8", newline="\n")
+    r = run(root / "veil-build" / "build.sh", env, "linux-x86_64")
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "same name" in r.stderr and "veil.tar.xz" in r.stderr
+    assert not list((work / "out" / "release" / "linux-x86_64").iterdir())
+
+
+def test_build_refuses_an_artifact_named_like_its_own_files(root, tmp_path):
+    work, env = _fake_tbb(tmp_path)
+    (tmp_path / "bin" / "make").write_text(
+        '#!/usr/bin/env bash\n'
+        'if [[ "$3" == help ]]; then echo "release-linux-x86_64"; exit 0; fi\n'
+        'echo x > "$2/release/veil.tar.xz"; echo y > "$2/release/sha256sums.txt"\n',
+        encoding="utf-8", newline="\n")
+    r = run(root / "veil-build" / "build.sh", env, "linux-x86_64")
+    assert r.returncode == 1 and "sha256sums.txt" in r.stderr, r.stdout + r.stderr

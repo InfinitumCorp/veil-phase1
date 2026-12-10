@@ -44,7 +44,23 @@ echo "==> collecting artifacts"
 # make two builders' sums differ (Gate 1).
 rm -rf -- "$OUT"
 mkdir -p "$OUT"
-find "$TBB/$CHANNEL" -type f -newer "$STAMP" -exec cp -t "$OUT" {} +
+mapfile -d '' built < <(find "$TBB/$CHANNEL" -type f -newer "$STAMP" -print0)
+# Artifacts are collected flat: two with the same file name in different
+# folders would overwrite each other, and the file system's listing order
+# would pick which one gets hashed. Stop instead. The names sha256sums.txt
+# and pin.lock are this script's own.
+dups="$(for f in "${built[@]}"; do printf '%s\n' "${f##*/}"; done | LC_ALL=C sort | uniq -d)"
+if [[ -n "$dups" ]]; then
+  echo "this build wrote several artifacts with the same name; collecting them flat would lose some:" >&2
+  sed 's/^/  /' <<<"$dups" >&2
+  exit 1
+fi
+for f in "${built[@]}"; do
+  case "${f##*/}" in
+    sha256sums.txt|pin.lock) echo "this build wrote an artifact named ${f##*/}, which build.sh writes itself: $f" >&2; exit 1 ;;
+  esac
+done
+if (( ${#built[@]} )); then cp -t "$OUT" -- "${built[@]}"; fi
 shopt -s nullglob
 artifacts=("$OUT"/*)
 if (( ${#artifacts[@]} == 0 )); then
