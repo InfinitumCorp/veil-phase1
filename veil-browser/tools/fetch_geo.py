@@ -49,8 +49,11 @@ def load_lock(path: Path) -> dict:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise VerifyError(f"cannot read lockfile {path}: {exc}") from exc
-    if data.get("version") != 1 or not isinstance(data.get("datasets"), list):
+    # A damaged lockfile (an array, a null entry) is a VerifyError, not a traceback.
+    if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("datasets"), list):
         raise VerifyError("lockfile must be version 1 with a datasets list")
+    if not all(isinstance(d, dict) for d in data["datasets"]):
+        raise VerifyError("lockfile datasets must be objects")
     if [d.get("id") for d in data["datasets"]] != ["geoip", "geosite"]:
         raise VerifyError("lockfile must list geoip then geosite, and nothing else")
     for ds in data["datasets"]:

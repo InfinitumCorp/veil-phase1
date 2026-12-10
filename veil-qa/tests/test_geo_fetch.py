@@ -193,3 +193,11 @@ def test_product_code_does_not_route_on_geo_data(root):
                 if token in text:
                     offenders.append(f"{path.relative_to(root)} contains {token}")
     assert offenders == []
+
+
+@pytest.mark.parametrize("text", ["[]", "null", '{"version": 1, "datasets": [null, 1]}', '"geo"'])
+def test_a_damaged_lockfile_is_a_verify_error_not_a_traceback(tmp_path, text):
+    lock = tmp_path / "geo-lock.json"
+    lock.write_text(text, encoding="utf-8")
+    with pytest.raises(fetch_geo.VerifyError):
+        fetch_geo.load_lock(lock)
