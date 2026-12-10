@@ -301,16 +301,17 @@ export async function writeHttpConnect(node, { host, port, username, password })
 export async function readHttpConnect(reader) {
   const chunks = [];
   let got = 0;
-  while (got < 8192) {
+  let ended = false;                        // saw the blank line that ends the header
+  while (!ended && got < 8192) {
     const byte = await reader.exact(1);
     chunks.push(byte);
     got += 1;
     if (got >= 4) {
       const tail = chunks.slice(-4).map(b => b[0]);
-      if (tail[0] === 13 && tail[1] === 10 && tail[2] === 13 && tail[3] === 10) break;
+      ended = tail[0] === 13 && tail[1] === 10 && tail[2] === 13 && tail[3] === 10;
     }
   }
-  if (got >= 8192) throw new VpnError("proxy-rejected");
+  if (!ended) throw new VpnError("proxy-rejected");
   const header = utf8.decode(concat(...chunks));
   const status = /^HTTP\/1\.[01] (\d+)/.exec(header);
   if (!status || status[1] !== "200") throw new VpnError("proxy-rejected");

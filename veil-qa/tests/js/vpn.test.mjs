@@ -1070,3 +1070,18 @@ test("a cut-short or empty SOCKS address from the wire is bad-destination, never
   const ok = tunnel.decodeSocksAddr(tunnel.encodeSocksAddr("example.com", 443));
   assert.deepEqual(ok, { host: "example.com", port: 443, length: 1 + 1 + 11 + 2 });
 });
+
+test("an HTTP CONNECT reply whose header ends exactly at the 8 KiB limit is accepted; one byte more is refused", async () => {
+  const replyOf = size => {
+    const head = "HTTP/1.1 200 Connection established\r\nX-Pad: ";
+    const pad = "a".repeat(size - head.length - 4);
+    return new TextEncoder().encode(head + pad + "\r\n\r\n");
+  };
+  const readerOf = bytes => {
+    let sent = false;
+    return tunnel.buffered({ readSome: async () => (sent ? null : (sent = true, bytes)) });
+  };
+  assert.equal(replyOf(8192).length, 8192);
+  await tunnel.readHttpConnect(readerOf(replyOf(8192)));
+  await assert.rejects(tunnel.readHttpConnect(readerOf(replyOf(8193))), e => e.code === "proxy-rejected");
+});

@@ -18,9 +18,9 @@ VEIL-Reason: VEIL VPN must be optional, Tor must stay in front of every site, an
  browser/components/veil/VeilBrowser.sys.mjs   |   4 +
  browser/components/veil/VeilVpn.sys.mjs       | 806 ++++++++++++++++++
  browser/components/veil/VeilVpnBlake3.sys.mjs | 153 ++++
- browser/components/veil/VeilVpnTunnel.sys.mjs | 489 ++++++++++++
+ browser/components/veil/VeilVpnTunnel.sys.mjs | 490 ++++++++++++
  browser/components/veil/moz.build             |   3 +
- 6 files changed, 1459 insertions(+)
+ 6 files changed, 1460 insertions(+)
  create mode 100644 browser/components/veil/VeilVpn.sys.mjs
  create mode 100644 browser/components/veil/VeilVpnBlake3.sys.mjs
  create mode 100644 browser/components/veil/VeilVpnTunnel.sys.mjs
@@ -1047,10 +1047,10 @@ index 0000000000000000000000000000000000000000..fb1d1d54636592dcf7c74465ce4495cf
 +}
 diff --git a/browser/components/veil/VeilVpnTunnel.sys.mjs b/browser/components/veil/VeilVpnTunnel.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e9faa38677f1f6f1f5eee4e30d5e375a650c32cf
+index 0000000000000000000000000000000000000000..51fafa3140f1fcc56c2094f84d34ffadb1b82359
 --- /dev/null
 +++ b/browser/components/veil/VeilVpnTunnel.sys.mjs
-@@ -0,0 +1,489 @@
+@@ -0,0 +1,490 @@
 +/* Local VEIL tunnel. The browser (and Tor in front of it) speaks SOCKS5 to a
 + * loopback listener. Each CONNECT is carried to one VEIL node and nowhere
 + * else: Shadowsocks 2022 (Xray-core 26.11.9, single pre-shared key) or HTTP
@@ -1354,16 +1354,17 @@ index 0000000000000000000000000000000000000000..e9faa38677f1f6f1f5eee4e30d5e375a
 +export async function readHttpConnect(reader) {
 +  const chunks = [];
 +  let got = 0;
-+  while (got < 8192) {
++  let ended = false;                        // saw the blank line that ends the header
++  while (!ended && got < 8192) {
 +    const byte = await reader.exact(1);
 +    chunks.push(byte);
 +    got += 1;
 +    if (got >= 4) {
 +      const tail = chunks.slice(-4).map(b => b[0]);
-+      if (tail[0] === 13 && tail[1] === 10 && tail[2] === 13 && tail[3] === 10) break;
++      ended = tail[0] === 13 && tail[1] === 10 && tail[2] === 13 && tail[3] === 10;
 +    }
 +  }
-+  if (got >= 8192) throw new VpnError("proxy-rejected");
++  if (!ended) throw new VpnError("proxy-rejected");
 +  const header = utf8.decode(concat(...chunks));
 +  const status = /^HTTP\/1\.[01] (\d+)/.exec(header);
 +  if (!status || status[1] !== "200") throw new VpnError("proxy-rejected");
