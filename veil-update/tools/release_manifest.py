@@ -25,6 +25,7 @@ import argparse
 import base64
 import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -148,6 +149,28 @@ def sign(manifest: dict, key: Ed25519PrivateKey) -> dict:
     return {**body, "signature": base64.b64encode(sig).decode()}
 
 
+PASSPHRASE_ENV = "VEIL_SIGNING_KEY_PASSPHRASE"
+
+
+def load_private_key(data: bytes) -> Ed25519PrivateKey:
+    """An Ed25519 signing key in PEM. A key encrypted at rest is opened with
+    the passphrase in $VEIL_SIGNING_KEY_PASSPHRASE (never on the command line,
+    where other users could read it from the process list)."""
+    pw = os.environ.get(PASSPHRASE_ENV)
+    try:
+        key = serialization.load_pem_private_key(data, password=pw.encode() if pw else None)
+    except TypeError:
+        # cryptography raises TypeError both for an encrypted key without a
+        # passphrase and for a passphrase given with a plain key.
+        raise ManifestError(f"the signing key is encrypted: set {PASSPHRASE_ENV}" if not pw
+                            else f"the signing key is not encrypted: unset {PASSPHRASE_ENV}")
+    except ValueError:
+        raise ManifestError("could not read the signing key (wrong passphrase, or not a PEM private key)")
+    if not isinstance(key, Ed25519PrivateKey):
+        raise ManifestError("not an Ed25519 private key")
+    return key
+
+
 def load_channel_key(channels_path: Path, channel: str) -> Ed25519PublicKey:
     cfg = json.loads(channels_path.read_text(encoding="utf-8"))
     try:
@@ -245,9 +268,7 @@ def main(argv: list[str] | None = None) -> int:
             args.out.write_text(json.dumps(m, indent=2) + "\n", encoding="utf-8", newline="\n")
             print(f"wrote {args.out} ({len(m['artifacts'])} artifacts, unsigned)")
         elif args.cmd == "sign":
-            key = serialization.load_pem_private_key(args.key.read_bytes(), password=None)
-            if not isinstance(key, Ed25519PrivateKey):
-                raise ManifestError("not an Ed25519 private key")
+            key = load_private_key(args.key.read_bytes())
             m = sign(json.loads(args.manifest.read_text(encoding="utf-8")), key)
             args.manifest.write_text(json.dumps(m, indent=2) + "\n", encoding="utf-8", newline="\n")
             print(f"signed {args.manifest}")
