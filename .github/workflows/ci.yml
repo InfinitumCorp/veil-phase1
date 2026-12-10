@@ -27,7 +27,7 @@ jobs:
           node-version: "22"
       - name: Install test dependencies
         run: |
-          pip install pytest cryptography playwright
+          pip install pytest cryptography playwright pillow
       - name: Run checks
         run: make test
 
