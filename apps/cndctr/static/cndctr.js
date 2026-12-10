@@ -17,10 +17,16 @@
     box.hidden = !(tasks && tasks.length);
   }
 
-  /** Show activity from scheduled runs that happened since we last looked. */
-  function showNewActivity(activity) {
+  /**
+   * Show activity from scheduled runs that happened since we last looked.
+   * ownLine: the command's own result, already shown as its reply (skipped once).
+   */
+  function showNewActivity(activity, ownLine = null) {
     const fresh = (activity || []).filter(a => a.at > seen).reverse();
-    for (const a of fresh) if (seen) Infinitum.bubble(feed, "app", a.text);
+    for (const a of fresh) {
+      if (ownLine !== null && a.text === ownLine) { ownLine = null; continue; }
+      if (seen) Infinitum.bubble(feed, "app", a.text);
+    }
     if (activity && activity.length) seen = Math.max(seen, activity[0].at);
   }
 
@@ -44,7 +50,9 @@
       const r = await Infinitum.api("/api/command", { text, tz });
       Infinitum.bubble(feed, "app", r.reply);
       showTasks(r.tasks);
-      if (r.activity && r.activity.length) seen = Math.max(seen, r.activity[0].at);
+      // A reminder that fired while this command ran (an "ask" can take a
+      // while) is shown too, not skipped over.
+      showNewActivity(r.activity, r.reply);
     } catch (err) {
       Infinitum.bubble(feed, "app error", err.message);
     }
