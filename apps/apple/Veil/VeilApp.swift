@@ -23,7 +23,7 @@ struct VeilApp: App {
 }
 
 private struct BrowserWindow: View {
-    @StateObject private var model = MainActor.assumeIsolated { BrowserModel.live() }
+    @ObservedObject private var model = MainActor.assumeIsolated { BrowserModel.shared }
 
     var body: some View {
         BrowserRoot(model: model)

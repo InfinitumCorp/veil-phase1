@@ -29,8 +29,10 @@ struct PanelWebView: View {
     let generation: Int
 
     var body: some View {
+        // One web view per app and session: another app's panel starts at
+        // generation 1 too, so a reused view never loaded it.
         WebRepresentable(model: model, tabID: nil, url: url, generation: generation)
-            .id(model.sessionGeneration)
+            .id("\(model.panel?.appID ?? "")-\(model.sessionGeneration)")
     }
 }
 
@@ -85,10 +87,14 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDown
     /// WKDownload holds its delegate weakly, and switching tabs drops this
     /// coordinator. It keeps itself until its downloads have ended.
     private var retainedForDownloads: WebCoordinator?
+    /// The identity this web view belongs to. A download that is still being
+    /// set up when New Identity is chosen must not start.
+    private let identity: Int
 
     init(model: BrowserModel, tabID: UUID?) {
         self.model = model
         self.tabID = tabID
+        self.identity = model.identityGeneration
     }
 
     func attach(_ webView: WKWebView, url: URL, generation: Int) {
@@ -193,6 +199,7 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDown
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if tabID == nil { model.panelFinishedLoading(webView.url) }
         report(webView, loading: false)
     }
 
@@ -243,14 +250,17 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDown
             suggested: suggested,
             exists: { FileManager.default.fileExists(atPath: $0.path) }
         )
-        guard SessionPaths.isWipeable(directory) else {
+        guard identity == model.identityGeneration, SessionPaths.isWipeable(directory) else {
             completionHandler(nil)
             return
         }
         let item = DownloadItem(id: UUID(), filename: destination.lastPathComponent, path: destination, state: .running)
         downloads[ObjectIdentifier(download)] = item.id
         retainedForDownloads = self
-        model.addDownload(item)
+        model.addDownload(item) { [weak self] in
+            download.cancel { _ in }
+            self?.forget(download)
+        }
         completionHandler(destination)
     }
 
@@ -267,18 +277,23 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDown
     }
 
     func downloadDidFinish(_ download: WKDownload) {
-        if let id = downloads.removeValue(forKey: ObjectIdentifier(download)) {
+        if let id = forget(download) {
             model.updateDownload(id, state: .finished)
         }
-        if downloads.isEmpty { retainedForDownloads = nil }
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
         // Resume data can contain the URL. It is not written to disk.
-        if let id = downloads.removeValue(forKey: ObjectIdentifier(download)) {
+        if let id = forget(download) {
             model.updateDownload(id, state: .failed("The download stopped."))
         }
+    }
+
+    @discardableResult
+    private func forget(_ download: WKDownload) -> UUID? {
+        let id = downloads.removeValue(forKey: ObjectIdentifier(download))
         if downloads.isEmpty { retainedForDownloads = nil }
+        return id
     }
 
     private func report(_ webView: WKWebView, loading: Bool) {
