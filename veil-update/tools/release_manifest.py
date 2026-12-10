@@ -111,6 +111,20 @@ def check_provenance(channel: str, pin: dict) -> None:
                             f"not '{pin.get('veil_patches', 'unknown')}'")
 
 
+def check_against_sums(hashes: dict, sums: Path) -> None:
+    listed = {}
+    for line in sums.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        parts = line.strip().split(maxsplit=1)
+        if len(parts) != 2:
+            raise ManifestError(f"{sums.name}: not a sha256sum line: {line!r}")
+        listed[parts[1].lstrip("*")] = parts[0].lower()
+    wrong = sorted(n for n in set(hashes) | set(listed) if hashes.get(n) != listed.get(n))
+    if wrong:
+        raise ManifestError(f"artifacts do not match {sums.name}: {', '.join(wrong)}")
+
+
 def create(channel: str, version: str, target: str, artifacts: Path, pin: Path) -> dict:
     if channel not in CHANNELS:
         raise ManifestError(f"unknown channel '{channel}'")
@@ -121,13 +135,19 @@ def create(channel: str, version: str, target: str, artifacts: Path, pin: Path) 
                    if p.is_file() and p.name not in ("sha256sums.txt", "pin.lock"))
     if not files:
         raise ManifestError(f"no artifacts in {artifacts}")
+    hashes = {p.name: sha256_file(p) for p in files}
+    # build.sh's sums are what the two builders compared (Gate 1): sign those
+    # files, not ones changed, added or lost since.
+    sums = artifacts / "sha256sums.txt"
+    if sums.is_file():
+        check_against_sums(hashes, sums)
     return {
         "schema": 1,
         "channel": channel,
         "version": version,
         "target": target,
         "upstream": {k: upstream[k] for k in PIN_KEYS},
-        "artifacts": [{"name": p.name, "sha256": sha256_file(p), "size": p.stat().st_size}
+        "artifacts": [{"name": p.name, "sha256": hashes[p.name], "size": p.stat().st_size}
                       for p in files],
     }
 

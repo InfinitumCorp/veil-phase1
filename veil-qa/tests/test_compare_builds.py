@@ -1,4 +1,6 @@
 """Gate 1: two builders must agree byte for byte."""
+import hashlib
+
 import compare_builds
 
 PIN = "tor_browser_version=16.0\ntor_browser_commit=abc123\n"
@@ -72,3 +74,17 @@ def test_duplicate_pin_is_bad_input(tmp_path):
     a = builder(tmp_path, "a", {"x": H1}, pin=PIN + "tor_browser_commit=def456\n")
     b = builder(tmp_path, "b", {"x": H1}, pin=PIN.replace("abc123", "def456"))
     assert compare_builds.main([str(a), str(b)]) == 2
+
+
+def test_an_artifact_changed_after_hashing_fails(tmp_path):
+    # The two sum files agree, but one builder's file is no longer the one hashed.
+    good = hashlib.sha256(b"browser").hexdigest()
+    a = builder(tmp_path, "a", {"x.tar.xz": good})
+    b = builder(tmp_path, "b", {"x.tar.xz": good})
+    (a / "x.tar.xz").write_bytes(b"browser")
+    (b / "x.tar.xz").write_bytes(b"browser")
+    assert compare_builds.compare(a, b)["identical"]
+    (b / "x.tar.xz").write_bytes(b"swapped")
+    report = compare_builds.compare(a, b)
+    assert not report["identical"] and report["altered"] == [str(b / "x.tar.xz")]
+    assert compare_builds.main([str(a), str(b)]) == 1

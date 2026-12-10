@@ -1,4 +1,5 @@
 """Gate 4: tampered, mis-signed, cross-channel and downgraded updates are rejected."""
+import hashlib
 import json
 import shutil
 
@@ -26,7 +27,9 @@ def env(tmp_path, root):
     art.mkdir()
     (art / "veil-1.1.0-linux-x86_64.tar.xz").write_bytes(b"browser bytes" * 100)
     (art / "veil-1.1.0-linux-x86_64.mar").write_bytes(b"mar bytes" * 50)
-    (art / "sha256sums.txt").write_text("ignored", encoding="utf-8")
+    (art / "sha256sums.txt").write_text("".join(
+        f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in sorted(art.iterdir())),
+        encoding="utf-8")
     (tmp_path / "pin.lock").write_text(PIN, encoding="utf-8")
     return tmp_path, keys, art
 
@@ -47,6 +50,20 @@ def test_manifest_records_upstream_pin(env):
     assert set(m["upstream"]) == set(rm.PIN_KEYS)
     assert {a["name"] for a in m["artifacts"]} == {
         "veil-1.1.0-linux-x86_64.tar.xz", "veil-1.1.0-linux-x86_64.mar"}
+
+
+@pytest.mark.parametrize("change", ["edited", "added", "removed"])
+def test_a_manifest_covers_only_what_build_sh_hashed(env, change):
+    art = env[2]
+    mar = art / "veil-1.1.0-linux-x86_64.mar"
+    if change == "edited":
+        mar.write_bytes(b"other bytes")
+    elif change == "added":
+        (art / "extra.exe").write_bytes(b"x")
+    else:
+        mar.unlink()
+    with pytest.raises(rm.ManifestError, match="do not match sha256sums.txt"):
+        make(env)
 
 
 def test_tampered_artifact_is_rejected(env):
