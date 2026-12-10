@@ -165,3 +165,29 @@ test("a handler that fails after starting its response ends the connection inste
     await new Promise(r => server.close(r));
   }
 });
+
+test("/static/ serves files from the static folder only, whatever the path spelling", async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "static-"));
+  const dir = path.join(base, "static");
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, "app.js"), "ok();");
+  fs.writeFileSync(path.join(base, "secret.txt"), "SECRET");
+  const server = createApp({ name: "t", routes: [], staticDir: dir, log: false });
+  const port = await listen(server, 0);
+  try {
+    const ok = await rawRequest(port, "/static/app.js");
+    assert.match(ok, /^HTTP\/1\.1 200/);
+    assert.match(ok, /Content-Type: text\/javascript/i);
+    assert.match(ok, /ok\(\);/);
+    for (const target of ["/static/../secret.txt", "/static/..%2fsecret.txt", "/static/..%5csecret.txt",
+                          "/static/..\\secret.txt", "/static/%2e%2e/secret.txt", "/static/", "/static/nope.js",
+                          `/static/${encodeURIComponent(path.join(base, "secret.txt"))}`]) {
+      const out = await rawRequest(port, target);
+      assert.doesNotMatch(out, /SECRET/, target);
+      assert.match(out, /^HTTP\/1\.1 (400|404)/, target);
+    }
+  } finally {
+    server.close();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
