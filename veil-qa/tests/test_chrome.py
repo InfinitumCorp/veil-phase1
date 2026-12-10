@@ -5,6 +5,7 @@ headless-browser load that records every request the pages make.
 """
 import base64
 import json
+import os
 import re
 import shutil
 
@@ -95,6 +96,25 @@ def signed_registry(root, tmp_path):
     shutil.copy(tmp_path / "dev.pub", keys / "dev.pub")
     assert registry_tool.cmd_sign(reg, tmp_path / "dev.key") == 0
     return reg, keys, tmp_path
+
+
+def test_keygen_never_overwrites_a_key(tmp_path):
+    assert registry_tool.cmd_keygen(tmp_path / "dev") == 0
+    before = (tmp_path / "dev.key").read_bytes(), (tmp_path / "dev.pub").read_bytes()
+    with pytest.raises(FileExistsError):
+        registry_tool.cmd_keygen(tmp_path / "dev")
+    assert ((tmp_path / "dev.key").read_bytes(), (tmp_path / "dev.pub").read_bytes()) == before
+    (tmp_path / "dev.pub").unlink()            # only the private key left: still refused
+    with pytest.raises(FileExistsError):
+        registry_tool.cmd_keygen(tmp_path / "dev")
+    assert (tmp_path / "dev.key").read_bytes() == before[0]
+    assert registry_tool.main(["keygen", str(tmp_path / "dev")]) == 1
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+def test_keygen_private_key_is_owner_only(tmp_path):
+    registry_tool.cmd_keygen(tmp_path / "dev")
+    assert (tmp_path / "dev.key").stat().st_mode & 0o077 == 0
 
 
 def test_shipped_registry_is_valid(root):

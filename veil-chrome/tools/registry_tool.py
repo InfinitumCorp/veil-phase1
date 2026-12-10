@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import os
 import re
 import sys
 import unicodedata
@@ -164,17 +165,30 @@ def verify(reg_path: Path, keys_dir: Path) -> dict:
     raise ValueError("signature does not match any trusted key")
 
 
+def _write_new(path: Path, data: bytes, mode: int) -> None:
+    """Create path with `mode` from the start; never replace an existing file."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), mode)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+
+
 def cmd_keygen(prefix: Path) -> int:
+    """Write a new key pair. An existing key at the prefix is never
+    overwritten (that would silently lose the key a registry was signed
+    with), and the private key is created owner-only, never readable by
+    others even for a moment."""
     key = Ed25519PrivateKey.generate()
     prefix.parent.mkdir(parents=True, exist_ok=True)
-    priv = prefix.with_suffix(".key")
-    priv.write_bytes(key.private_bytes(serialization.Encoding.PEM,
+    priv, pub = prefix.with_suffix(".key"), prefix.with_suffix(".pub")
+    for path in (priv, pub):
+        if path.exists():
+            raise FileExistsError(f"{path} already exists; not overwriting a key")
+    _write_new(priv, key.private_bytes(serialization.Encoding.PEM,
                                        serialization.PrivateFormat.PKCS8,
-                                       serialization.NoEncryption()))
-    priv.chmod(0o600)
-    prefix.with_suffix(".pub").write_bytes(key.public_key().public_bytes(
-        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
-    print(f"wrote {priv} and {prefix.with_suffix('.pub')} (development keys only)")
+                                       serialization.NoEncryption()), 0o600)
+    _write_new(pub, key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo), 0o644)
+    print(f"wrote {priv} and {pub} (development keys only)")
     return 0
 
 

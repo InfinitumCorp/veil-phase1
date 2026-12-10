@@ -29,7 +29,7 @@ demo:
 ## Build a local preview of the dashboards, signed with a throwaway dev key.
 ## Open $(WORK)/preview/home/home.html.
 preview:
-	rm -rf $(WORK)/preview && mkdir -p $(WORK)/dev-keys $(WORK)/dev-trust
+	rm -rf $(WORK)/preview $(WORK)/dev-keys && mkdir -p $(WORK)/dev-keys $(WORK)/dev-trust
 	cp -r veil-chrome/src $(WORK)/preview
 	cp veil-chrome/registry/registry.json $(WORK)/dev-registry.json
 	$(PY) veil-chrome/tools/registry_tool.py keygen $(WORK)/dev-keys/dev
