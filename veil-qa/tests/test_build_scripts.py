@@ -211,3 +211,46 @@ def test_build_refuses_an_artifact_named_like_its_own_files(root, tmp_path):
         encoding="utf-8", newline="\n")
     r = run(root / "veil-build" / "build.sh", env, "linux-x86_64")
     assert r.returncode == 1 and "sha256sums.txt" in r.stderr, r.stdout + r.stderr
+
+
+def _stub_upstreams(root, tmp_path):
+    """A copy of VEIL whose upstreams are two tiny local repositories."""
+    conf_values = {}
+    for key, name in (("TOR_BROWSER_BUILD", "tbb"), ("TOR_BROWSER", "tb")):
+        repo = tmp_path / name
+        repo.mkdir()
+        (repo / "README").write_text(name, encoding="utf-8")
+        for args in (["init", "-q"], ["add", "README"],
+                     ["-c", "user.name=t", "-c", "user.email=t@veil.invalid", "-c", "commit.gpgSign=false",
+                      "commit", "-qm", "upstream"],
+                     ["-c", "tag.gpgSign=false", "tag", "stub-1"]):
+            subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+        conf_values[f"{key}_URL"] = repo.as_uri()
+        conf_values[f"{key}_TAG"] = "stub-1"
+    copy = _copy_with_conf(root, tmp_path, **conf_values)
+    shutil.copytree(root / "veil-browser", copy / "veil-browser",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    return copy
+
+
+def test_bootstrap_refuses_a_series_without_the_anonymity_guard(root, tmp_path):
+    """The reviewed series is still empty. It applies cleanly, and must not be
+    recorded as a reviewed VEIL build."""
+    copy = _stub_upstreams(root, tmp_path)
+    work = tmp_path / "work"
+    r = run(copy / "veil-build" / "bootstrap.sh", {"WORK_DIR": str(work)}, "--skip-verify")
+    assert r.returncode != 0
+    assert "did not add VEIL's anonymity guard" in r.stderr, r.stdout + r.stderr
+    assert not (work / "pin.lock").exists()
+
+
+def test_a_failed_bootstrap_leaves_no_old_pin(root, tmp_path):
+    """The trees are reset before the failure, so the old pin would describe a
+    build that build.sh can no longer make."""
+    copy = _copy_with_conf(root, tmp_path, TOR_BROWSER_BUILD_URL=(tmp_path / "gone").as_uri())
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "pin.lock").write_text("veil_patches=reviewed\n", encoding="utf-8")
+    r = run(copy / "veil-build" / "bootstrap.sh", {"WORK_DIR": str(work)}, "--skip-verify")
+    assert r.returncode != 0
+    assert not (work / "pin.lock").exists()
