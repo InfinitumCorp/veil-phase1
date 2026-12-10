@@ -8,7 +8,7 @@ import path from "node:path";
 import url from "node:url";
 
 const root = path.join(path.dirname(url.fileURLToPath(import.meta.url)), "../../..");
-const { createApp, send, signer, readBody, json, jsonStore, persistentSecret } = await import(url.pathToFileURL(path.join(root, "infinitum-common/http.mjs")).href);
+const { createApp, send, signer, readBody, json, jsonStore, persistentSecret, listen } = await import(url.pathToFileURL(path.join(root, "infinitum-common/http.mjs")).href);
 
 /** Send one raw request line (Node's client would refuse these) and return the response text. */
 function rawRequest(port, target) {
@@ -111,4 +111,83 @@ test("an empty or truncated secret file is replaced, never used as the key", () 
       assert.equal(fs.readFileSync(path.join(dir, "cookie.key"), "utf8"), next);
     }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a secret file that can't be read stops start-up instead of being replaced", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "veil-secret-"));
+  const file = path.join(dir, "cookie.key");
+  const realRead = fs.readFileSync;
+  try {
+    const first = persistentSecret(dir, "cookie.key");
+    fs.readFileSync = (f, ...rest) => {
+      if (path.resolve(String(f)) === path.resolve(file)) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+      return realRead(f, ...rest);
+    };
+    assert.throws(() => persistentSecret(dir, "cookie.key"), /cannot be read \(EACCES\)/);
+    fs.readFileSync = realRead;
+    assert.equal(fs.readFileSync(file, "utf8"), first, "the secret must not be overwritten");
+  } finally {
+    fs.readFileSync = realRead;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("listen rejects when the port is taken, instead of crashing the process", async () => {
+  const first = createApp({ name: "t1", routes: [], log: false });
+  const port = await listen(first, 0);
+  const second = createApp({ name: "t2", routes: [], log: false });
+  try {
+    await assert.rejects(listen(second, port), err => err.code === "EADDRINUSE" && err.message.includes(String(port)));
+    assert.equal(second.listenerCount("error"), 0);
+  } finally {
+    first.close();
+  }
+});
+
+test("a handler that fails after starting its response ends the connection instead of leaving it hanging", async () => {
+  const server = createApp({ name: "t", log: false, routes: [
+    { method: "GET", path: "/half", handler: async (req, res) => {
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.write("partial");
+      throw new Error("late failure");
+    } },
+  ] });
+  await new Promise(r => server.listen(0, "127.0.0.1", r));
+  try {
+    const port = server.address().port;
+    const outcome = await Promise.race([
+      rawRequest(port, "/half").then(() => "closed", () => "closed"),
+      new Promise(r => setTimeout(() => r("hung"), 2000)),
+    ]);
+    assert.equal(outcome, "closed");
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise(r => server.close(r));
+  }
+});
+
+test("/static/ serves files from the static folder only, whatever the path spelling", async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "static-"));
+  const dir = path.join(base, "static");
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, "app.js"), "ok();");
+  fs.writeFileSync(path.join(base, "secret.txt"), "SECRET");
+  const server = createApp({ name: "t", routes: [], staticDir: dir, log: false });
+  const port = await listen(server, 0);
+  try {
+    const ok = await rawRequest(port, "/static/app.js");
+    assert.match(ok, /^HTTP\/1\.1 200/);
+    assert.match(ok, /Content-Type: text\/javascript/i);
+    assert.match(ok, /ok\(\);/);
+    for (const target of ["/static/../secret.txt", "/static/..%2fsecret.txt", "/static/..%5csecret.txt",
+                          "/static/..\\secret.txt", "/static/%2e%2e/secret.txt", "/static/", "/static/nope.js",
+                          `/static/${encodeURIComponent(path.join(base, "secret.txt"))}`]) {
+      const out = await rawRequest(port, target);
+      assert.doesNotMatch(out, /SECRET/, target);
+      assert.match(out, /^HTTP\/1\.1 (400|404)/, target);
+    }
+  } finally {
+    server.close();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
 });

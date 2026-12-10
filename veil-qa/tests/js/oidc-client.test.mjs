@@ -111,3 +111,76 @@ test("a Cumulus://ID that never answers the token request fails the sign-in inst
   assert.match(res.body, /could not be reached/);
   noSession(res);
 });
+
+test("an app without its client secret refuses to start instead of failing every sign-in later", () => {
+  // SCALVS_CLIENT_SECRET / CNDCTR_CLIENT_SECRET unset: the secret was sent as
+  // "undefined" and every sign-in ended in "Token request failed (401)".
+  for (const clientSecret of [undefined, "", 42]) {
+    assert.throws(() => cidClient({ issuer, clientId: "app", clientSecret, redirectUri: "https://app.example.test/cb",
+                                    secret: "test-secret" }), /client secret/);
+  }
+});
+
+test("a name or email claim that isn't text is left out of the session, which stays usable", async () => {
+  // Kept as-is, {"toString": 1} went into the session cookie and String() of
+  // it threw on every later request (a 500 until the cookie expired).
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const { loadSigningKey, signJwt } = await import(url.pathToFileURL(path.join(root, "infinitum-common/jwt.mjs")).href);
+  const key = loadSigningKey(fs.mkdtempSync(path.join(os.tmpdir(), "oidc-claims-")));
+  let nonce;
+  const fetchImpl = async (u, init) => {
+    if (String(u).endsWith("/jwks.json")) return Response.json({ keys: [key.jwk] });
+    const now = Math.floor(Date.now() / 1000);
+    return Response.json({ id_token: signJwt({ iss: issuer, aud: "app", sub: "u1", iat: now, exp: now + 60, nonce,
+                                               name: { toString: 1 }, email: ["a@b.example"] }, key) });
+  };
+  const auth = cidClient({ issuer, clientId: "app", clientSecret: "s", redirectUri: "https://app.example.test/cb",
+                           secret: "test-secret", fetchImpl });
+  const start = fakeRes();
+  auth.login({}, start, { query: new URLSearchParams() });
+  const loc = new URL(start.headers.location);
+  nonce = loc.searchParams.get("nonce");
+  const cookies = parseCookies(setCookies(start).map(c => c.split(";")[0]).join("; "));
+  const res = fakeRes();
+  await auth.callback({}, res, { query: new URLSearchParams({ code: "c", state: loc.searchParams.get("state") }), cookies });
+  assert.equal(res.status, 303, res.body);
+  const session = parseCookies(setCookies(res).map(c => c.split(";")[0]).join("; ")).app_session;
+  assert.deepEqual(auth.user({ cookies: { app_session: session } }), { sub: "u1", name: "", email: "" });
+});
+
+test("a popup sign-in ends on the page that tells the panel to reload, and sign-out clears the session", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const { loadSigningKey, signJwt } = await import(url.pathToFileURL(path.join(root, "infinitum-common/jwt.mjs")).href);
+  const key = loadSigningKey(fs.mkdtempSync(path.join(os.tmpdir(), "oidc-popup-")));
+  let nonce;
+  const fetchImpl = async u => {
+    if (String(u).endsWith("/jwks.json")) return Response.json({ keys: [key.jwk] });
+    const now = Math.floor(Date.now() / 1000);
+    return Response.json({ id_token: signJwt({ iss: issuer, aud: "app", sub: "u2", iat: now, exp: now + 60, nonce,
+                                               name: "Ada", email: "ada@example.com" }, key) });
+  };
+  const auth = cidClient({ issuer, clientId: "app", clientSecret: "s", redirectUri: "https://app.example.test/cb",
+                           secret: "test-secret", fetchImpl });
+  const start = fakeRes();
+  auth.login({}, start, { query: new URLSearchParams({ popup: "1" }) });
+  const loc = new URL(start.headers.location);
+  nonce = loc.searchParams.get("nonce");
+  assert.equal(loc.searchParams.get("code_challenge_method"), "S256");
+  const cookies = parseCookies(setCookies(start).map(c => c.split(";")[0]).join("; "));
+  const res = fakeRes();
+  await auth.callback({}, res, { query: new URLSearchParams({ code: "c", state: loc.searchParams.get("state") }), cookies });
+  assert.equal(res.status, 200, res.body);
+  assert.match(res.body, /<script src="\/static\/common\/popup-done\.js"><\/script>/);
+  const set = setCookies(res);
+  assert.ok(set.some(c => /^cid_tx=;.*Max-Age=0/.test(c)), "the sign-in transaction is cleared");
+  const session = parseCookies(set.map(c => c.split(";")[0]).join("; ")).app_session;
+  assert.deepEqual(auth.user({ cookies: { app_session: session } }), { sub: "u2", name: "Ada", email: "ada@example.com" });
+
+  // Sign-out clears the session cookie.
+  const out = fakeRes();
+  auth.logout({}, out);
+  assert.equal(out.status, 303);
+  assert.ok(setCookies(out).some(c => /^app_session=;.*Max-Age=0/.test(c)));
+});

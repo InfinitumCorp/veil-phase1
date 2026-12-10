@@ -67,6 +67,13 @@ def test_patterns_keep_only_the_final_release():
         "tor-browser-153.6.0esr-16.0-1-build1", "tor-browser-153.6.0esr-16.0-1-build3"]
 
 
+def test_patterns_take_only_ascii_build_numbers_and_no_trailing_newline():
+    pats = ru.tag_patterns("16.0", "153.6.0esr")
+    assert not pats["TOR_BROWSER_BUILD_TAG"].match("tbb-16.0-build٣")      # Arabic-Indic 3
+    assert not pats["TOR_BROWSER_BUILD_TAG"].match("tbb-16.0-build2\n")
+    assert not pats["TOR_BROWSER_TAG"].match("tor-browser-153.6.0esr-16.0-1-build３")  # fullwidth 3
+
+
 def test_newest_compares_build_numbers_as_numbers():
     pat = ru.tag_patterns("16.0", "153.6.0esr")["TOR_BROWSER_BUILD_TAG"]
     assert ru.newest({"tbb-16.0-build2": "a", "tbb-16.0-build10": "b"}, pat).name == "tbb-16.0-build10"

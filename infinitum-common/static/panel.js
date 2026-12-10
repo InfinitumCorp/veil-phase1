@@ -10,6 +10,19 @@ const Infinitum = (() => {
     try { return decodeURIComponent(m[1]).slice(0, 2000); } catch { return ""; }
   }
 
+  /**
+   * A request typed in the address bar while the app is already open in the
+   * panel: VEIL loads the same address with a new #prompt=..., which only
+   * changes the fragment, so the page isn't reloaded and takePrompt() at
+   * start-up never sees it. fn gets each such prompt.
+   */
+  function onNewPrompt(fn) {
+    window.addEventListener("hashchange", () => {
+      const prompt = takePrompt();
+      if (prompt) fn(prompt);
+    });
+  }
+
   /** Sign in with Cumulus://ID right in the panel; it comes back here signed in. */
   function signIn() {
     location.href = "/auth/login";
@@ -64,7 +77,11 @@ const Infinitum = (() => {
     return d;
   }
 
-  /** Enter sends, Shift+Enter adds a line; the box grows with its text. */
+  /**
+   * Enter sends, Shift+Enter adds a line; the box grows with its text.
+   * onSend may return false (not a promise) to decline the text, for example
+   * while an answer is still coming: the text then stays in the box.
+   */
   function composer(form, textarea, onSend) {
     const button = form.querySelector(".send");
     const sync = () => {
@@ -74,6 +91,9 @@ const Infinitum = (() => {
     };
     textarea.addEventListener("input", sync);
     textarea.addEventListener("keydown", e => {
+      // Enter that confirms an input-method candidate (Chinese, Japanese,
+      // Korean...) is part of typing, not a send.
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); }
     });
     form.addEventListener("submit", e => {
@@ -82,10 +102,13 @@ const Infinitum = (() => {
       if (!text) return;
       textarea.value = "";
       sync();
-      onSend(text);
+      if (onSend(text) === false) {
+        textarea.value = text;
+        sync();
+      }
     });
     sync();
   }
 
-  return { takePrompt, signIn, api, renderWho, bubble, composer };
+  return { takePrompt, onNewPrompt, signIn, api, renderWho, bubble, composer };
 })();

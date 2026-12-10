@@ -49,8 +49,11 @@ def load_lock(path: Path) -> dict:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise VerifyError(f"cannot read lockfile {path}: {exc}") from exc
-    if data.get("version") != 1 or not isinstance(data.get("datasets"), list):
+    # A damaged lockfile (an array, a null entry) is a VerifyError, not a traceback.
+    if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("datasets"), list):
         raise VerifyError("lockfile must be version 1 with a datasets list")
+    if not all(isinstance(d, dict) for d in data["datasets"]):
+        raise VerifyError("lockfile datasets must be objects")
     if [d.get("id") for d in data["datasets"]] != ["geoip", "geosite"]:
         raise VerifyError("lockfile must list geoip then geosite, and nothing else")
     for ds in data["datasets"]:
@@ -64,6 +67,11 @@ def check_dataset(ds: dict) -> None:
     for banned in FORBIDDEN:
         if banned in low:
             raise VerifyError(f"{ident}: refusing {banned}; it is not an approved source")
+    # Text fields only: a list or object is a damaged lockfile (a dict lookup
+    # on it, or urlparse, would be a traceback instead of a VerifyError).
+    for key in ("filename", "asset", "url", "sha256sum_url"):
+        if not isinstance(ds.get(key), str):
+            raise VerifyError(f"{ident}: lockfile {key} must be text")
     filename = ds.get("filename")
     asset = ds.get("asset")
     if ALLOWED_FILES.get(filename) != asset:

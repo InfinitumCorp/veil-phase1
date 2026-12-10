@@ -52,7 +52,8 @@ if [[ ! -x "$SWIFT" ]]; then
   TMP="$(mktemp -d)"
   trap 'rm -rf "$TMP"' EXIT
   echo "Downloading Swift ${VERSION} for the logic tests"
-  curl -fL --retry 3 -o "$TMP/swift.tar.gz" "$URL"
+  # HTTPS only, also across redirects.
+  curl -fL --proto '=https' --tlsv1.2 --retry 3 -o "$TMP/swift.tar.gz" "$URL"
   # Unpack beside the download and move into place only when complete: an
   # interrupted unpack must not leave a half toolchain that later runs use.
   mkdir -p "$TMP/swift"

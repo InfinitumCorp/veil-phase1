@@ -189,6 +189,9 @@ def test_cli_verify_takes_channel_and_target(env, capsys):
     ("release", "1.2.0", "veil_patches=pending-review\nupstream_verified=yes\n", "reviewed VEIL patch series"),
     ("release", "1.2.0", "veil_patches=reviewed\nupstream_verified=no\n", "signature-checked"),
     ("nightly", "1.2.0-nightly.1", "veil_patches=pending-review\n", "signature-checked"),
+    # A later line must not overrule an earlier one: the pin is ambiguous.
+    ("release", "1.2.0", "veil_patches=reviewed\nupstream_verified=no\nupstream_verified=yes\n", "upstream_verified twice"),
+    ("release", "1.2.0", "veil_patches=pending-review\nupstream_verified=yes\nveil_patches=reviewed\n", "veil_patches twice"),
 ])
 def test_manifests_refuse_unreviewed_or_unverified_builds(env, channel, version, extra, error):
     tmp, _, art = env
@@ -218,7 +221,8 @@ def test_pre_release_suffix_must_name_the_channel(env):
             rm.verify(rm.sign(m, keys["alpha"]), tmp / "channels.json", art)
 
 
-@pytest.mark.parametrize("version", ["1.2.0\n", " 1.2.0", "01.2.0x", 120, None])
+@pytest.mark.parametrize("version", ["1.2.0\n", " 1.2.0", "01.2.0x", 120, None,
+                                     "١.2.0", "1.2.0-alpha.３"])   # non-ASCII digits
 def test_bad_version_values_are_manifest_errors(version):
     with pytest.raises(rm.ManifestError, match="bad version"):
         rm.parse_version(version)
@@ -270,3 +274,12 @@ def test_cli_sign_and_verify_refuse_non_object_json(env, capsys):
     assert rm.main(["sign", str(path), str(key)]) == 1
     assert rm.main(["verify", str(path), "--channels", str(tmp / "channels.json")]) == 1
     assert "release_manifest:" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("cfg", ['{"channels": []}', '{"channels": "release"}', '[]',
+                                 '{"channels": {"release": {"manifest_key": 7}}}'])
+def test_misshapen_channels_file_is_an_error_not_a_crash(env, cfg):
+    tmp, _, _ = env
+    (tmp / "channels.json").write_text(cfg, encoding="utf-8")
+    with pytest.raises(rm.ManifestError):
+        rm.verify(make(env), tmp / "channels.json")

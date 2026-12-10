@@ -3,8 +3,8 @@
 Two layers: a static scan of every dashboard source file, and a real
 headless-browser load that records every request the pages make.
 """
-import base64
 import json
+import os
 import re
 import shutil
 
@@ -97,6 +97,25 @@ def signed_registry(root, tmp_path):
     return reg, keys, tmp_path
 
 
+def test_keygen_never_overwrites_a_key(tmp_path):
+    assert registry_tool.cmd_keygen(tmp_path / "dev") == 0
+    before = (tmp_path / "dev.key").read_bytes(), (tmp_path / "dev.pub").read_bytes()
+    with pytest.raises(FileExistsError):
+        registry_tool.cmd_keygen(tmp_path / "dev")
+    assert ((tmp_path / "dev.key").read_bytes(), (tmp_path / "dev.pub").read_bytes()) == before
+    (tmp_path / "dev.pub").unlink()            # only the private key left: still refused
+    with pytest.raises(FileExistsError):
+        registry_tool.cmd_keygen(tmp_path / "dev")
+    assert (tmp_path / "dev.key").read_bytes() == before[0]
+    assert registry_tool.main(["keygen", str(tmp_path / "dev")]) == 1
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+def test_keygen_private_key_is_owner_only(tmp_path):
+    registry_tool.cmd_keygen(tmp_path / "dev")
+    assert (tmp_path / "dev.key").stat().st_mode & 0o077 == 0
+
+
 def test_shipped_registry_is_valid(root):
     reg = json.loads((root / "veil-chrome" / "registry" / "registry.json").read_text(encoding="utf-8"))
     assert registry_tool.validate(reg) == []
@@ -181,10 +200,21 @@ def test_registry_urls_need_a_host_and_no_credentials_or_control_chars(url):
     assert any("url" in e for e in registry_tool.validate(reg)), url
 
 
-@pytest.mark.parametrize("app_id", ["x\n", "X", "", "a" * 33])
+@pytest.mark.parametrize("app_id", ["x\n", "X", "", "a" * 33, 7, None, ["x"]])
 def test_registry_app_ids_are_matched_in_full(app_id):
     reg = {"schema": 1, "version": 1, "apps": [{"id": app_id, "name": "X", "summary": "s", "url": "https://x.example"}]}
     assert any(".id invalid" in e for e in registry_tool.validate(reg)), repr(app_id)
+
+
+@pytest.mark.parametrize("reg", [[], "registry", None, 1])
+def test_a_registry_that_is_not_an_object_is_refused_not_a_crash(reg):
+    assert registry_tool.validate(reg) == ["the registry must be a JSON object"]
+
+
+@pytest.mark.parametrize("version", [True, 0, 1.0, "1"])
+def test_registry_version_is_a_positive_integer_not_a_bool(version):
+    reg = {"schema": 1, "version": version, "apps": [{"id": "x", "name": "X", "summary": "s", "url": "https://x.example"}]}
+    assert "version must be a positive integer" in registry_tool.validate(reg)
 
 
 def test_shipped_registry_still_validates(root):

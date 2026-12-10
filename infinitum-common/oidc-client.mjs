@@ -23,6 +23,11 @@ const ISSUER_TIMEOUT_MS = 15_000;
 
 export function cidClient({ issuer, clientId, clientSecret, redirectUri, secret, secure = false, fetchImpl = fetch,
                             timeoutMs = ISSUER_TIMEOUT_MS }) {
+  // An unset secret (the app's *_CLIENT_SECRET not configured) would be sent
+  // as "undefined" and every sign-in would fail at the token endpoint.
+  if (typeof clientSecret !== "string" || !clientSecret) {
+    throw new Error(`no client secret for Cumulus://ID client "${clientId}"; set the app's *_CLIENT_SECRET`);
+  }
   const box = signer(secret);
   let jwksCache = null;
 
@@ -90,7 +95,9 @@ export function cidClient({ issuer, clientId, clientSecret, redirectUri, secret,
       return fail(`ID token rejected: ${err.message}`);
     }
     if (typeof claims?.sub !== "string" || !claims.sub) return fail("ID token rejected: no subject");
-    const session = box.sign({ typ: SESSION_TYP, sub: claims.sub, name: claims.name || "", email: claims.email || "", exp: Date.now() + SESSION_TTL_MS });
+    // Text claims only: anything else would be stored in the cookie and break user() later.
+    const text = v => (typeof v === "string" ? v : "");
+    const session = box.sign({ typ: SESSION_TYP, sub: claims.sub, name: text(claims.name), email: text(claims.email), exp: Date.now() + SESSION_TTL_MS });
     const cookies = [clear, cookie(SESSION_COOKIE, session, { maxAge: SESSION_TTL_MS / 1000, secure })];
     if (tx.popup) {
       // Tell the panel (window.opener) to reload, then close the popup.
@@ -102,7 +109,7 @@ export function cidClient({ issuer, clientId, clientSecret, redirectUri, secret,
   function user(ctx) {
     const s = box.verify(ctx.cookies[SESSION_COOKIE]);
     if (s?.typ !== SESSION_TYP || typeof s.sub !== "string" || !s.sub || typeof s.exp !== "number") return null;
-    return { sub: s.sub, name: String(s.name ?? ""), email: String(s.email ?? "") };
+    return { sub: s.sub, name: typeof s.name === "string" ? s.name : "", email: typeof s.email === "string" ? s.email : "" };
   }
 
   function logout(req, res) {

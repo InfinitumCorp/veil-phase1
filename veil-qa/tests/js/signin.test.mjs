@@ -58,3 +58,23 @@ test("only a strict true counts as signed in, and long names are cut", () => {
   assert.equal(VeilSignIn.account().name.length, 64);
   VeilSignIn.onNewIdentity();
 });
+
+test("New Identity signs out even if forgetting the session throws or a listener throws", () => {
+  const seen = [];
+  const stopBad = VeilSignIn.subscribe(() => { throw new Error("listener broke"); });
+  const stopGood = VeilSignIn.subscribe(a => seen.push(a));
+  const errors = console.error;
+  console.error = () => {};
+  try {
+    VeilSignIn.setAccount({ signedIn: true, name: "Ada" });
+    assert.deepEqual(seen.at(-1), { signedIn: true, name: "Ada" }, "a throwing listener must not hide the change from others");
+    assert.throws(() => VeilSignIn.onNewIdentity({ forget() { throw new Error("forget failed"); } }), /forget failed/);
+    assert.equal(VeilSignIn.account().signedIn, false);
+    assert.deepEqual(seen.at(-1), { signedIn: false, name: "" });
+  } finally {
+    console.error = errors;
+    stopBad();
+    stopGood();
+    VeilSignIn.onNewIdentity();
+  }
+});

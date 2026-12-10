@@ -120,19 +120,19 @@ export function encodeSocksAddr(host, port) {
 }
 
 export function decodeSocksAddr(bytes) {
-  if (bytes.length < 1) throw new VpnError("bad-destination");
-  if (bytes[0] === 1) {
-    if (bytes.length < 7) throw new VpnError("bad-destination");
-    const host = `${bytes[1]}.${bytes[2]}.${bytes[3]}.${bytes[4]}`;
-    return { host, port: view(bytes).getUint16(5), length: 7 };
-  }
-  if (bytes[0] === 3) {
+  // Bytes from the wire: every length is checked before it is read, and the
+  // address must pass the same rules as one VEIL would send.
+  let dest;
+  if (bytes.length >= 7 && bytes[0] === 1) {
+    dest = { host: `${bytes[1]}.${bytes[2]}.${bytes[3]}.${bytes[4]}`, port: view(bytes).getUint16(5), length: 7 };
+  } else if (bytes.length >= 2 && bytes[0] === 3 && bytes.length >= 2 + bytes[1] + 2) {
     const len = bytes[1];
-    if (bytes.length < 2 + len + 2) throw new VpnError("bad-destination");
-    const host = utf8.decode(bytes.subarray(2, 2 + len));
-    return { host, port: view(bytes).getUint16(2 + len), length: 2 + len + 2 };
+    dest = { host: utf8.decode(bytes.subarray(2, 2 + len)), port: view(bytes).getUint16(2 + len), length: 2 + len + 2 };
+  } else {
+    throw new VpnError("bad-destination");
   }
-  throw new VpnError("bad-destination");
+  assertDestination(dest.host, dest.port);
+  return dest;
 }
 
 export function assertDestination(host, port) {
@@ -301,16 +301,17 @@ export async function writeHttpConnect(node, { host, port, username, password })
 export async function readHttpConnect(reader) {
   const chunks = [];
   let got = 0;
-  while (got < 8192) {
+  let ended = false;                        // saw the blank line that ends the header
+  while (!ended && got < 8192) {
     const byte = await reader.exact(1);
     chunks.push(byte);
     got += 1;
     if (got >= 4) {
       const tail = chunks.slice(-4).map(b => b[0]);
-      if (tail[0] === 13 && tail[1] === 10 && tail[2] === 13 && tail[3] === 10) break;
+      ended = tail[0] === 13 && tail[1] === 10 && tail[2] === 13 && tail[3] === 10;
     }
   }
-  if (got >= 8192) throw new VpnError("proxy-rejected");
+  if (!ended) throw new VpnError("proxy-rejected");
   const header = utf8.decode(concat(...chunks));
   const status = /^HTTP\/1\.[01] (\d+)/.exec(header);
   if (!status || status[1] !== "200") throw new VpnError("proxy-rejected");
@@ -340,7 +341,7 @@ async function untilEitherEnds(flows) {
   await Promise.race(flows);
 }
 
-async function handleClient(client, node, now, open = new Set()) {
+async function handleClient(client, node, now, open = new Set(), isClosed = () => false) {
   const reader = buffered(client);
   let replied = false;
   const fail = async code => {
@@ -371,6 +372,13 @@ async function handleClient(client, node, now, open = new Set()) {
       servername: node.servername || null,
     });
   } catch {
+    await fail(0x05);
+    return;
+  }
+  if (isClosed()) {
+    // The bridge was closed (New Identity, fail-closed) while the node was
+    // being dialed: nothing more may reach the node on this session.
+    try { upstream.close(); } catch { /* already closed */ }
     await fail(0x05);
     return;
   }
@@ -468,7 +476,7 @@ export async function startBridge({ node, listen, connect, now = () => Date.now(
         return;
       }
       open.add(conn);
-      handleClient(conn, bound, now, open).catch(() => {
+      handleClient(conn, bound, now, open, () => closed).catch(() => {
         try { conn.close(); } catch { /* already closed */ }
       }).finally(() => open.delete(conn));
     },

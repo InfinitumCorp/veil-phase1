@@ -82,19 +82,28 @@ export const VeilBrowser = {
 
   init() {
     registry = loadRegistry();
+    // First: New Identity must always reach VEIL's own state (panels,
+    // sign-in, VPN), even if a later startup step fails.
+    Services.obs.addObserver(() => this.onNewIdentity(), NEW_IDENTITY_TOPIC);
     lazy.VeilAnonymityGuard.init();
     lazy.VeilVpn.init();
-    cumulusId = new lazy.CumulusID({
-      registry,
-      openTab: (url, opts) => {
-        const win = Services.wm.getMostRecentBrowserWindow();
-        win.gBrowser.selectedTab = win.gBrowser.addTrustedTab(url, opts);
-      },
-      // The parent process's fetch goes through Tor like everything else.
-      fetch: (url, init) => fetch(url, init),
-    });
+    // A sign-in setup the browser can't use leaves sign-in off; it must not
+    // stop the rest of VEIL from starting.
+    try {
+      cumulusId = new lazy.CumulusID({
+        registry,
+        openTab: (url, opts) => {
+          const win = Services.wm.getMostRecentBrowserWindow();
+          win.gBrowser.selectedTab = win.gBrowser.addTrustedTab(url, opts);
+        },
+        // The parent process's fetch goes through Tor like everything else.
+        fetch: (url, init) => fetch(url, init),
+      });
+    } catch (err) {
+      cumulusId = null;
+      console.error("VEIL: Cumulus://ID sign-in is not available in this build.", err);
+    }
     Services.obs.addObserver(redirectObserver, "http-on-modify-request");
-    Services.obs.addObserver(() => this.onNewIdentity(), NEW_IDENTITY_TOPIC);
   },
 
   onWindowLoaded(win) {
@@ -139,9 +148,20 @@ export const VeilBrowser = {
     return cumulusId;
   },
 
+  /** Every step runs even if an earlier one throws: one broken window must
+   * not leave the user signed in or the VPN session in place. */
   onNewIdentity() {
-    for (const win of Services.wm.getEnumerator("navigator:browser")) panels.get(win)?.onNewIdentity();
-    lazy.VeilSignIn.onNewIdentity(cumulusId);
-    lazy.VeilVpn.onNewIdentity();
+    const step = (what, fn) => {
+      try {
+        fn();
+      } catch (err) {
+        console.error(`VEIL: New Identity could not reset ${what}.`, err);
+      }
+    };
+    for (const win of Services.wm.getEnumerator("navigator:browser")) {
+      step("an app panel", () => panels.get(win)?.onNewIdentity());
+    }
+    step("sign-in", () => lazy.VeilSignIn.onNewIdentity(cumulusId));
+    step("the VPN", () => lazy.VeilVpn.onNewIdentity());
   },
 };

@@ -106,6 +106,9 @@ export function createApp({ name, csp = DEFAULT_CSP, frameAncestors = "'none'", 
       const status = err.status || 500;
       if (status >= 500 && log) console.error(`[${name}]`, err);
       if (!res.headersSent) send(res, status, status >= 500 ? "Something went wrong" : err.message);
+      // Half a response cannot be fixed up: cut the connection so the client
+      // sees an error instead of waiting forever for the rest.
+      else if (!res.writableEnded) res.destroy();
     }
   });
   return server;
@@ -170,7 +173,13 @@ export function persistentSecret(dataDir, name) {
   fs.mkdirSync(dataDir, { recursive: true });
   const file = path.join(dataDir, name);
   let existing = "";
-  try { existing = fs.readFileSync(file, "utf8").trim(); } catch { /* create below */ }
+  try {
+    existing = fs.readFileSync(file, "utf8").trim();
+  } catch (e) {
+    // Only a missing secret is created: replacing one that merely can't be
+    // read right now (permissions, a disk fault) would sign everyone out.
+    if (e.code !== "ENOENT") throw new Error(`${file} cannot be read (${e.code}); not replacing the secret`);
+  }
   // A file cut short by a crash or a full disk must not become the key:
   // an empty or short secret would let anyone sign sessions.
   if (existing.length >= 32) return existing;
@@ -214,5 +223,14 @@ export function jsonStore(file, initial) {
 export const randomToken = (bytes = 32) => crypto.randomBytes(bytes).toString("base64url");
 
 export function listen(server, port, host = process.env.INFINITUM_LISTEN_HOST || "127.0.0.1") {
-  return new Promise(resolve => server.listen(port, host, () => resolve(server.address().port)));
+  // A port already in use (EADDRINUSE) rejects, instead of an unhandled
+  // 'error' event that kills the process with no word about which service.
+  return new Promise((resolve, reject) => {
+    const failed = err => reject(Object.assign(err, { message: `cannot listen on ${host}:${port}: ${err.message}` }));
+    server.once("error", failed);
+    server.listen(port, host, () => {
+      server.off("error", failed);
+      resolve(server.address().port);
+    });
+  });
 }

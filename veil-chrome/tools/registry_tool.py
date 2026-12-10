@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import os
 import re
 import sys
 import unicodedata
@@ -60,10 +61,13 @@ def plain_https(url) -> bool:
 
 
 def validate(reg: dict) -> list[str]:
+    if not isinstance(reg, dict):
+        return ["the registry must be a JSON object"]
     errors = []
     if reg.get("schema") != 1:
         errors.append("schema must be 1")
-    if not isinstance(reg.get("version"), int) or reg["version"] < 1:
+    # type() rather than isinstance(): true/false are ints to Python, not versions.
+    if type(reg.get("version")) is not int or reg["version"] < 1:
         errors.append("version must be a positive integer")
     extra_top = set(reg) - {"schema", "version", "signin", "mail", "apps"}
     if extra_top:
@@ -106,7 +110,8 @@ def validate(reg: dict) -> list[str]:
         extra = set(app) - {"id", "mark", "name", "summary", "url", "panel", "footer"}
         if extra:
             errors.append(f"{where} has unknown fields: {sorted(extra)}")
-        if not ID_RE.fullmatch(str(app.get("id", ""))):
+        # A string id only: 7 would pass as "7" here but be a number in the browser.
+        if not isinstance(app.get("id"), str) or not ID_RE.fullmatch(app["id"]):
             errors.append(f"{where}.id invalid")
         elif app["id"] in seen:
             errors.append(f"{where}.id duplicate '{app['id']}'")
@@ -160,17 +165,30 @@ def verify(reg_path: Path, keys_dir: Path) -> dict:
     raise ValueError("signature does not match any trusted key")
 
 
+def _write_new(path: Path, data: bytes, mode: int) -> None:
+    """Create path with `mode` from the start; never replace an existing file."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), mode)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+
+
 def cmd_keygen(prefix: Path) -> int:
+    """Write a new key pair. An existing key at the prefix is never
+    overwritten (that would silently lose the key a registry was signed
+    with), and the private key is created owner-only, never readable by
+    others even for a moment."""
     key = Ed25519PrivateKey.generate()
     prefix.parent.mkdir(parents=True, exist_ok=True)
-    priv = prefix.with_suffix(".key")
-    priv.write_bytes(key.private_bytes(serialization.Encoding.PEM,
+    priv, pub = prefix.with_suffix(".key"), prefix.with_suffix(".pub")
+    for path in (priv, pub):
+        if path.exists():
+            raise FileExistsError(f"{path} already exists; not overwriting a key")
+    _write_new(priv, key.private_bytes(serialization.Encoding.PEM,
                                        serialization.PrivateFormat.PKCS8,
-                                       serialization.NoEncryption()))
-    priv.chmod(0o600)
-    prefix.with_suffix(".pub").write_bytes(key.public_key().public_bytes(
-        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
-    print(f"wrote {priv} and {prefix.with_suffix('.pub')} (development keys only)")
+                                       serialization.NoEncryption()), 0o600)
+    _write_new(pub, key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo), 0o644)
+    print(f"wrote {priv} and {pub} (development keys only)")
     return 0
 
 

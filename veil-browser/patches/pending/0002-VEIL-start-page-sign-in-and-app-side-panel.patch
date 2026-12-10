@@ -33,24 +33,24 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  .../veil/AboutVeilHomeChild.sys.mjs           |   9 +
  .../veil/AboutVeilHomeParent.sys.mjs          |  85 +++++
  browser/components/veil/VeilAppPanel.sys.mjs  | 120 +++++++
- browser/components/veil/VeilBrowser.sys.mjs   | 141 +++++++
+ browser/components/veil/VeilBrowser.sys.mjs   | 161 +++++++
  browser/components/veil/VeilCumulusID.sys.mjs | 275 ++++++++++++
  browser/components/veil/VeilSidePanel.sys.mjs |  62 ++++
- browser/components/veil/VeilSignIn.sys.mjs    | 105 ++++++
+ browser/components/veil/VeilSignIn.sys.mjs    | 111 ++++++
  .../veil/content/generated/.gitignore         |   3 +
  .../components/veil/content/home/home.html    |  60 ++++
- browser/components/veil/content/home/home.js  | 178 ++++++++++
+ browser/components/veil/content/home/home.js  | 182 ++++++++++
  .../components/veil/content/i18n/catalogs.js  |  35 ++
  browser/components/veil/content/i18n/i18n.css |  24 ++
- browser/components/veil/content/i18n/i18n.js  | 311 ++++++++++++++++++
+ browser/components/veil/content/i18n/i18n.js  | 322 ++++++++++++++++++
  browser/components/veil/content/i18n/start.js |  16 +
- .../components/veil/content/shared/bridge.js  |  65 ++++
+ .../components/veil/content/shared/bridge.js  |  75 ++++
  .../components/veil/content/shared/veil.css   | 165 ++++++++++
  .../components/veil/content/veil-browser.css  |  28 ++
  browser/components/veil/jar.mn                |  16 +
  browser/components/veil/moz.build             |  18 +
  .../modules/RemotePageAccessManager.sys.mjs   |  16 +
- 29 files changed, 1772 insertions(+), 2 deletions(-)
+ 29 files changed, 1823 insertions(+), 2 deletions(-)
  create mode 100644 browser/components/veil/AboutVeilHomeChild.sys.mjs
  create mode 100644 browser/components/veil/AboutVeilHomeParent.sys.mjs
  create mode 100644 browser/components/veil/VeilAppPanel.sys.mjs
@@ -453,10 +453,10 @@ index 0000000000000000000000000000000000000000..fb86d57bfdbfc45199d01e80f0a7e3c9
 +}
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2603b79bd5bbd5ce17afdc98c9d5471d715a45e5
+index 0000000000000000000000000000000000000000..3836668d7686a872152b59dc516a6cfb1bee0421
 --- /dev/null
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,161 @@
 +/* VEIL browser hub: wires VEIL's modules into Tor Browser (patches 0002-0006).
 + *
 + * Called from Tor Browser (patch 0002):
@@ -538,17 +538,26 @@ index 0000000000000000000000000000000000000000..2603b79bd5bbd5ce17afdc98c9d5471d
 +
 +  init() {
 +    registry = loadRegistry();
-+    cumulusId = new lazy.CumulusID({
-+      registry,
-+      openTab: (url, opts) => {
-+        const win = Services.wm.getMostRecentBrowserWindow();
-+        win.gBrowser.selectedTab = win.gBrowser.addTrustedTab(url, opts);
-+      },
-+      // The parent process's fetch goes through Tor like everything else.
-+      fetch: (url, init) => fetch(url, init),
-+    });
-+    Services.obs.addObserver(redirectObserver, "http-on-modify-request");
++    // First: New Identity must always reach VEIL's own state (panels,
++    // sign-in, VPN), even if a later startup step fails.
 +    Services.obs.addObserver(() => this.onNewIdentity(), NEW_IDENTITY_TOPIC);
++    // A sign-in setup the browser can't use leaves sign-in off; it must not
++    // stop the rest of VEIL from starting.
++    try {
++      cumulusId = new lazy.CumulusID({
++        registry,
++        openTab: (url, opts) => {
++          const win = Services.wm.getMostRecentBrowserWindow();
++          win.gBrowser.selectedTab = win.gBrowser.addTrustedTab(url, opts);
++        },
++        // The parent process's fetch goes through Tor like everything else.
++        fetch: (url, init) => fetch(url, init),
++      });
++    } catch (err) {
++      cumulusId = null;
++      console.error("VEIL: Cumulus://ID sign-in is not available in this build.", err);
++    }
++    Services.obs.addObserver(redirectObserver, "http-on-modify-request");
 +  },
 +
 +  onWindowLoaded(win) {
@@ -593,9 +602,20 @@ index 0000000000000000000000000000000000000000..2603b79bd5bbd5ce17afdc98c9d5471d
 +    return cumulusId;
 +  },
 +
++  /** Every step runs even if an earlier one throws: one broken window must
++   * not leave the user signed in or the VPN session in place. */
 +  onNewIdentity() {
-+    for (const win of Services.wm.getEnumerator("navigator:browser")) panels.get(win)?.onNewIdentity();
-+    lazy.VeilSignIn.onNewIdentity(cumulusId);
++    const step = (what, fn) => {
++      try {
++        fn();
++      } catch (err) {
++        console.error(`VEIL: New Identity could not reset ${what}.`, err);
++      }
++    };
++    for (const win of Services.wm.getEnumerator("navigator:browser")) {
++      step("an app panel", () => panels.get(win)?.onNewIdentity());
++    }
++    step("sign-in", () => lazy.VeilSignIn.onNewIdentity(cumulusId));
 +  },
 +};
 diff --git a/browser/components/veil/VeilCumulusID.sys.mjs b/browser/components/veil/VeilCumulusID.sys.mjs
@@ -949,10 +969,10 @@ index 0000000000000000000000000000000000000000..6d7b6e6db6afb5e8b23ce05362d1e318
 +}
 diff --git a/browser/components/veil/VeilSignIn.sys.mjs b/browser/components/veil/VeilSignIn.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..84723788b9a5cc85d28259438d94c6525020e30e
+index 0000000000000000000000000000000000000000..cc9cd710d3fdecbb2dc68c06d58e020c0d0b9c5d
 --- /dev/null
 +++ b/browser/components/veil/VeilSignIn.sys.mjs
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,111 @@
 +/* VEIL Sign In: the browser side of the "Sign In" link on the start page.
 + *
 + * VEIL stays anonymous at the network level whether or not the user signs
@@ -1043,13 +1063,19 @@ index 0000000000000000000000000000000000000000..84723788b9a5cc85d28259438d94c652
 +  setAccount({ signedIn, name = "" }) {
 +    state.signedIn = signedIn === true;
 +    state.name = state.signedIn && typeof name === "string" ? name.slice(0, 64) : "";
-+    for (const fn of listeners) fn(this.account());
++    // One broken start page must not keep the others showing a stale account.
++    for (const fn of listeners) {
++      try { fn(this.account()); } catch (err) { console.error("VeilSignIn listener failed", err); }
++    }
 +  },
 +
 +  /** New Identity forgets the account along with every other session. */
 +  onNewIdentity(cumulusId = null) {
-+    if (cumulusId) cumulusId.forget();
-+    this.setAccount({ signedIn: false });
++    try {
++      if (cumulusId) cumulusId.forget();
++    } finally {
++      this.setAccount({ signedIn: false });                // signed out even if forget() failed
++    }
 +  },
 +
 +  /** Start pages subscribe to update "Sign In" / "Signed in" live. */
@@ -1135,10 +1161,10 @@ index 0000000000000000000000000000000000000000..1b8df9147466a6f30984240c567af5a1
 +</html>
 diff --git a/browser/components/veil/content/home/home.js b/browser/components/veil/content/home/home.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..db2073f46479cad77b2dac20857ce415d9fe0367
+index 0000000000000000000000000000000000000000..50d3493827acf8f1d59337086701f98566a6b03e
 --- /dev/null
 +++ b/browser/components/veil/content/home/home.js
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,182 @@
 +"use strict";
 +
 +(() => {
@@ -1298,14 +1324,18 @@ index 0000000000000000000000000000000000000000..db2073f46479cad77b2dac20857ce415
 +    const box = document.getElementById("bookmarks");
 +    box.replaceChildren();
 +    if (!Array.isArray(items)) return;
-+    for (const item of items.slice(0, 12)) {
++    // Web addresses only, checked here too: a javascript: or data: link on
++    // this privileged page must never be clickable, even if the browser side
++    // stops filtering.
++    const web = items.filter(item => item && typeof item.url === "string" && /^https?:\/\//i.test(item.url));
++    for (const item of web.slice(0, 12)) {
 +      // Text only: no favicons, which could trigger fetches or reveal
 +      // which sites are bookmarked.
 +      const a = document.createElement("a");
 +      a.className = "bookmark";
 +      a.href = item.url;
 +      a.rel = "noreferrer";
-+      a.textContent = item.title || item.url;
++      a.textContent = (typeof item.title === "string" && item.title) || item.url;
 +      box.append(a);
 +    }
 +  });
@@ -1390,10 +1420,10 @@ index 0000000000000000000000000000000000000000..ab92bce5e3ac80a449949ef8205bab82
 +@media print { .lang-float { display: none; } }
 diff --git a/browser/components/veil/content/i18n/i18n.js b/browser/components/veil/content/i18n/i18n.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..55265841a58b67244a527172554b8b549dfbc551
+index 0000000000000000000000000000000000000000..3c5bc5bad980940eeeae7ea21c026d3600d80b88
 --- /dev/null
 +++ b/browser/components/veil/content/i18n/i18n.js
-@@ -0,0 +1,311 @@
+@@ -0,0 +1,322 @@
 +// @infinitum/i18n runtime. One plain ES module, no dependencies, so it runs the
 +// same in Vite/React apps, static HTML pages, Workers-served pages and Chrome
 +// extensions. Standalone repos vendor this file unchanged (see README).
@@ -1466,7 +1496,18 @@ index 0000000000000000000000000000000000000000..55265841a58b67244a527172554b8b54
 +/** Replace `{name}` placeholders. Unknown placeholders are left as they are. */
 +export function format(template, vars) {
 +  if (!vars) return template;
-+  return template.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
++  return template.replace(/\{(\w+)\}/g, (m, k) => (Object.hasOwn(vars, k) ? String(vars[k]) : m));
++}
++
++/**
++ * A catalog's own string for `key`, or undefined. Keys are English UI text, so
++ * page text such as "constructor" or "toString" must not find an inherited
++ * Object method (it would be shown as function source).
++ */
++function entry(catalog, key) {
++  if (!catalog || typeof key !== "string" || !Object.hasOwn(catalog, key)) return undefined;
++  const value = catalog[key];
++  return typeof value === "string" ? value : undefined;
 +}
 +
 +/**
@@ -1485,8 +1526,8 @@ index 0000000000000000000000000000000000000000..55265841a58b67244a527172554b8b54
 +    : detectLocale({ supported, fallback, storageKey });
 +
 +  const t = (key, vars) => {
-+    const hit = catalogs[locale]?.[key] ?? catalogs[fallback]?.[key];
-+    return format(hit ?? key, vars);
++    const hit = entry(catalogs[locale], key) ?? entry(catalogs[fallback], key);
++    return format(hit ?? String(key), vars);
 +  };
 +
 +  // Keys with {0}-style placeholders also match rendered text ("3 / 5 active agents").
@@ -1495,7 +1536,7 @@ index 0000000000000000000000000000000000000000..55265841a58b67244a527172554b8b54
 +    if (!patternCache.has(code)) {
 +      const list = [];
 +      for (const [key, value] of Object.entries(catalogs[code] ?? {})) {
-+        if (!/\{\d+\}/.test(key)) continue;
++        if (typeof value !== "string" || !/\{\d+\}/.test(key)) continue;
 +        const src = key.replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\\?\{(\d+)\\?\}/g, "(?<p$1>.+?)").replace(/\{(\d+)\}/g, "(?<p$1>.+?)");
 +        try { list.push([new RegExp(`^${src}$`, "s"), value]); } catch { /* skip odd keys */ }
 +      }
@@ -1506,7 +1547,7 @@ index 0000000000000000000000000000000000000000..55265841a58b67244a527172554b8b54
 +  /** Translation of an exact English UI string in the current language, or null. */
 +  const lookup = (text) => {
 +    if (locale === fallback) return null;
-+    const exact = catalogs[locale]?.[text];
++    const exact = entry(catalogs[locale], text);
 +    if (exact != null) return exact;
 +    for (const [re, value] of patternsFor(locale)) {
 +      const m = re.exec(text);
@@ -1522,7 +1563,7 @@ index 0000000000000000000000000000000000000000..55265841a58b67244a527172554b8b54
 +    locales: LOCALES.filter((l) => supported.includes(l.code)),
 +    t,
 +    lookup,
-+    has: (key) => Boolean(catalogs[locale]?.[key] ?? catalogs[fallback]?.[key]),
++    has: (key) => Boolean(entry(catalogs[locale], key) ?? entry(catalogs[fallback], key)),
 +    /** Switch language and remember the choice. `null` forgets it and follows the browser again. */
 +    setLocale(code) {
 +      let next;
@@ -1729,10 +1770,10 @@ index 0000000000000000000000000000000000000000..b8fa67fcf9f8b0f41a607d9ebd1479d4
 +export const t = i18n.t;
 diff --git a/browser/components/veil/content/shared/bridge.js b/browser/components/veil/content/shared/bridge.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..3ed7376f6579e751b6d39ef4e2058f5901664b56
+index 0000000000000000000000000000000000000000..df347d42acbdcf95dbb55eaa3a247f889c48543b
 --- /dev/null
 +++ b/browser/components/veil/content/shared/bridge.js
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,75 @@
 +/* Bridge between a VEIL dashboard page and the browser.
 + *
 + * In the shipped browser these pages are privileged about: pages, and the
@@ -1782,8 +1823,18 @@ index 0000000000000000000000000000000000000000..3ed7376f6579e751b6d39ef4e2058f59
 +    listeners.get(name).push(fn);
 +  }
 +
++  // Every listener gets a plain object (a message with no payload must not
++  // break a listener that destructures it), and one listener that throws
++  // never keeps the others from running.
 +  function emit(name, data) {
-+    for (const fn of listeners.get(name) || []) fn(data);
++    const payload = data !== null && typeof data === "object" ? data : {};
++    for (const fn of (listeners.get(name) || []).slice()) {
++      try {
++        fn(payload);
++      } catch (e) {
++        console.error(`VEIL bridge: ${name} listener failed`, e);
++      }
++    }
 +  }
 +
 +  // Preview mode: fixed, local answers so the page can be designed and

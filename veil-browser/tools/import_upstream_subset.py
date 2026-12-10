@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import tarfile
@@ -40,7 +41,38 @@ def safe_path(path) -> bool:
     if not isinstance(path, str) or not path or any(c in path for c in "\\:\0"):
         return False
     parts = PurePosixPath(path).parts
-    return not path.startswith("/") and ".." not in parts and ".git" not in parts
+    return not path.startswith("/") and ".." not in parts and not any(_names_git_dir(p) for p in parts)
+
+
+def _names_git_dir(part: str) -> bool:
+    """True for every spelling a case-insensitive file system (Windows, macOS)
+    reads as the repository's .git directory: ".GIT", ".git." and ".git "
+    (Windows drops trailing dots and spaces) and the NTFS short name GIT~1.
+    A file written there before `git init` would become the new repository's
+    config or a hook that `git commit` runs."""
+    name = part.rstrip(". ").casefold()
+    return name == ".git" or re.fullmatch(r"git~\d+", name) is not None
+
+
+def check_manifest(manifest) -> None:
+    """{repo, commit, tag: text, files: [{path, id: 40 hex, mode?}]}, or ValueError."""
+    if not isinstance(manifest, dict):
+        raise ValueError("MANIFEST.json is not an object")
+    for field in ("repo", "commit", "tag"):
+        if not isinstance(manifest.get(field), str) or not manifest[field]:
+            raise ValueError(f"MANIFEST.json: {field} missing or not text")
+    files = manifest.get("files")
+    if not isinstance(files, list) or not files:
+        raise ValueError("MANIFEST.json: files missing or not a list")
+    seen = set()
+    for e in files:
+        if not isinstance(e, dict) or not isinstance(e.get("id"), str) or not re.fullmatch(r"[0-9a-f]{40}", e["id"]):
+            raise ValueError(f"MANIFEST.json: bad file entry {e!r}")
+        if e.get("mode", "100644") not in ("100644", "100755"):
+            raise ValueError(f"MANIFEST.json: {e.get('path')!r} has mode {e.get('mode')!r}")
+        if e.get("path") in seen:
+            raise ValueError(f"MANIFEST.json: {e.get('path')!r} listed twice")
+        seen.add(e.get("path"))
 
 
 def load(tar_path: Path) -> tuple[dict, dict[str, bytes]]:
@@ -49,6 +81,7 @@ def load(tar_path: Path) -> tuple[dict, dict[str, bytes]]:
         if "MANIFEST.json" not in members:
             raise ValueError("MANIFEST.json missing")
         manifest = json.loads(tar.extractfile(members["MANIFEST.json"]).read())
+        check_manifest(manifest)
         data = {}
         for entry in manifest["files"]:
             path = entry["path"]
@@ -114,5 +147,8 @@ def import_subset(tar_path: Path, work: Path) -> str:
 if __name__ == "__main__":
     if len(sys.argv) != 3:
         sys.exit(__doc__.strip().splitlines()[-1])
-    commit = import_subset(Path(sys.argv[1]), Path(sys.argv[2]))
+    try:
+        commit = import_subset(Path(sys.argv[1]), Path(sys.argv[2]))
+    except (ValueError, OSError, tarfile.TarError, subprocess.CalledProcessError) as exc:
+        sys.exit(f"import_upstream_subset: {exc}")
     print(f"imported and verified subset of {commit}")

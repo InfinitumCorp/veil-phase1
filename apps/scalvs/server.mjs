@@ -31,7 +31,8 @@ export function cleanMessages(input) {
   if (!Array.isArray(input) || !input.length) return { error: "Ask a question." };
   const messages = input.slice(-MAX_MESSAGES).map(m => ({
     role: m && m.role === "assistant" ? "assistant" : "user",
-    content: String((m && m.content) || "").slice(0, MAX_CHARS),
+    // Text only: String() of an object such as {"toString": 1} throws (a 500).
+    content: (typeof m?.content === "string" ? m.content : "").slice(0, MAX_CHARS),
   })).filter(m => m.content.trim());
   if (!messages.length || messages.at(-1).role !== "user") return { error: "Ask a question." };
   while (messages.length && messages[0].role !== "user") messages.shift();
@@ -60,7 +61,11 @@ export async function askModel(messages, { apiKey, model, fetchImpl = fetch, tim
   if (!r.ok) throw unavailable(`The model service returned an error (${r.status}).`);
   let data;
   try { data = await r.json(); } catch { throw unavailable("The model service sent an unreadable answer."); }
-  const reply = (data.content || []).filter(b => b.type === "text").map(b => b.text).join("\n").trim();
+  // Valid JSON of the wrong shape ("null", an error object, a null block) is
+  // still an unreadable answer, not a TypeError (500).
+  if (!data || typeof data !== "object") throw unavailable("The model service sent an unreadable answer.");
+  const blocks = Array.isArray(data.content) ? data.content : [];
+  const reply = blocks.filter(b => b?.type === "text" && typeof b.text === "string").map(b => b.text).join("\n").trim();
   return { reply: reply || "(No answer.)" };
 }
 
@@ -107,9 +112,17 @@ export function createRateLimiter({ windowMs, max }, now = Date.now) {
  * that header is the client's own claim and would let it pick a fresh bucket
  * per request. Keys are prefixed so a user id can never share an address's
  * bucket (or the service's).
+ *
+ * /CNDCTR/ asks for many people with one service token, so it names the person
+ * in X-On-Behalf-Of (their Cumulus://ID subject) and each person keeps their
+ * own bucket, shared with their own questions. The header only counts with a
+ * valid service token; without one it is ignored.
  */
 export function clientKey(req, { user, fromService, trustProxy = false }) {
-  if (fromService) return "service";
+  if (fromService) {
+    const onBehalfOf = req.headers?.["x-on-behalf-of"];
+    return typeof onBehalfOf === "string" && onBehalfOf && onBehalfOf.length <= 256 ? `user:${onBehalfOf}` : "service";
+  }
   if (user && typeof user.sub === "string" && user.sub) return `user:${user.sub}`;
   let addr = req.socket?.remoteAddress || "";
   if (trustProxy) {
@@ -136,10 +149,21 @@ export function createScalvs({ publicUrl, issuer, clientSecret, dataDir, frameAn
         const fromService = tokenMatches(req.headers["x-service-token"], serviceToken);   // /CNDCTR/ asking on a user's behalf
         const who = clientKey(req, { user: auth.user(ctx), fromService, trustProxy });
         if (limited(who)) return json(res, 429, { error: "Too many questions. Wait a minute and try again." });
-        const body = await readBody(req);
+        // Errors are JSON with the reason: the panel and /CNDCTR/ show `error`,
+        // and a plain-text body left them with only "Request failed (502)".
+        let body;
+        try { body = await readBody(req); } catch (err) {
+          if (!err.status || err.status >= 500) throw err;
+          return json(res, err.status, { error: err.status === 413 ? "That question is too long." : "Send a JSON object." });
+        }
         const { messages, error } = cleanMessages(body.messages);
         if (error) return json(res, 400, { error });
-        json(res, 200, await askModel(messages, { apiKey, model, fetchImpl }));
+        let answer;
+        try { answer = await askModel(messages, { apiKey, model, fetchImpl }); } catch (err) {
+          if (err.status !== 502) throw err;
+          return json(res, 502, { error: err.message });
+        }
+        json(res, 200, answer);
       } },
     ],
   });

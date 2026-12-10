@@ -149,3 +149,78 @@ def test_apply_leaves_the_checkout_unchanged_when_a_later_patch_fails(tmp_path):
     assert veil_patches.apply(d, checkout) == 1
     assert _log(checkout) == before
     assert (checkout / "f").read_bytes().replace(b"\r\n", b"\n") == b"a\n"
+
+
+TWO_FILES = """\
+diff --git a/a.js b/a.js
+--- a/a.js
++++ b/a.js
+@@ -3,0 +4,1 @@
++added only
+@@ -9,1 +10,1 @@
+-old nine
++new nine
+diff --git a/b.js b/b.js
+--- a/b.js
++++ b/b.js
+@@ -1,1 +1,1 @@
+ b context
+"""
+
+
+def test_hunk_head_reads_only_the_targets_first_hunk(tmp_path):
+    p = tmp_path / "x.patch"
+    p.write_text(TWO_FILES, encoding="utf-8")
+    # a.js's first hunk is a pure addition: no anchor, rather than "old nine"
+    # from its second hunk or "-- a/b.js" from the next file's header.
+    assert veil_patches._hunk_head(p, "a.js") == ""
+    assert veil_patches._hunk_head(p, "b.js") == "b context"
+    assert veil_patches._hunk_head(p, "c.js") == ""
+
+
+def test_hunk_head_does_not_run_into_the_next_files_header(tmp_path):
+    p = tmp_path / "x.patch"
+    p.write_text(TWO_FILES.replace("@@ -9,1 +10,1 @@\n-old nine\n+new nine\n", ""), encoding="utf-8")
+    assert veil_patches._hunk_head(p, "a.js") == ""
+
+
+FOLDED = ("Subject: [PATCH 2/5] =?UTF-8?q?A=20very=20long=20subject=20line=20that=20goes?=\n"
+          " =?UTF-8?q?=20well=20past=20seventy-eight=20characters,=20=C3=86ther=20ok?=\n")
+LONG = "Subject: [PATCH] A very long plain ascii subject line that goes well past\n seventy-eight characters for sure\n"
+
+
+def test_folded_and_encoded_subjects_are_read_whole(tmp_path):
+    # git format-patch folds a subject over 78 characters onto continuation lines and
+    # RFC 2047-encodes one that isn't ASCII. Only the first raw line was read, so lint
+    # showed "=?UTF-8?q?..." and apply committed a cut-off or still-encoded subject.
+    encoded = patch().replace("Subject: [PATCH] Add page\n", FOLDED)
+    plain = patch(subject="Then c").replace("Subject: [PATCH] Then c\n", LONG).replace("-a\n+b\n", "-b\n+c\n")
+    d = series(tmp_path, {"0001-a.patch": encoded, "0002-b.patch": plain})
+    assert veil_patches.parse_patch(d / "0001-a.patch").subject == \
+        "A very long subject line that goes well past seventy-eight characters, Æther ok"
+    checkout = _checkout(tmp_path / "co")
+    assert veil_patches.apply(d, checkout) == 0
+    import subprocess
+    subjects = subprocess.run(["git", "-C", str(checkout), "log", "--format=%s"], capture_output=True,
+                              check=True).stdout.decode("utf-8").splitlines()
+    assert subjects == ["A very long plain ascii subject line that goes well past seventy-eight characters for sure",
+                        "A very long subject line that goes well past seventy-eight characters, Æther ok", "base"]
+
+
+def test_new_numbers_after_the_highest_patch_not_the_count(tmp_path):
+    # The pending series skips 0005, so six entries end at 0007: the count gave
+    # "0007-..." a second time.
+    d = tmp_path / "patches"
+    d.mkdir()
+    (d / "series").write_text("0001-a.patch\n0002-b.patch\n0004-d.patch\n", encoding="utf-8")
+    assert veil_patches.new(d, "chrome", "Next one") == 0
+    assert (d / "0005-next-one.patch").is_file()
+    assert (d / "series").read_text(encoding="utf-8").splitlines()[-1] == "0005-next-one.patch"
+
+
+def test_new_keeps_the_last_series_entry_when_it_has_no_newline(tmp_path):
+    d = tmp_path / "patches"
+    d.mkdir()
+    (d / "series").write_text("0001-a.patch", encoding="utf-8")
+    assert veil_patches.new(d, "chrome", "Next one") == 0
+    assert (d / "series").read_text(encoding="utf-8").splitlines() == ["0001-a.patch", "0002-next-one.patch"]

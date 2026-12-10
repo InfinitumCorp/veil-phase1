@@ -104,6 +104,13 @@ clone_pinned() {
       fi
     done
     [[ $ok -eq 1 ]] || die "$tag is not signed by an allowed upstream key"
+    # The signature covers the name inside the tag object, not the ref it was
+    # fetched as: an older signed release re-published as refs/tags/$tag
+    # would pass the check above. The signed name must be the pinned one.
+    local named
+    named="$(git -C "$dir" cat-file tag "refs/tags/$tag" | awk '/^$/ { exit } /^tag / { print substr($0, 5); exit }')"
+    [[ "$named" == "$tag" ]] \
+      || die "refs/tags/$tag holds a signed tag named '$named'; refusing a tag published under another name"
   fi
 
   # Always start the VEIL branch from the verified tag, so re-running

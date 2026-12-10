@@ -17,6 +17,9 @@ async function sha256(text) {
 }
 
 function safe(fn) { try { return fn(); } catch (e) { return "error:" + e.name; } }
+// For async probes: a rejected promise is an "error:" value too, not a
+// collector that never finishes.
+async function safeAsync(fn) { try { return await fn(); } catch (e) { return "error:" + e.name; } }
 
 async function collect() {
   const n = navigator;
@@ -54,7 +57,7 @@ async function collect() {
     ].map(q => [q, matchMedia(q).matches])),
   };
 
-  fp.canvas = await safe(async () => {
+  fp.canvas = await safeAsync(async () => {
     const c = document.createElement("canvas");
     c.width = 240; c.height = 60;
     const g = c.getContext("2d");
@@ -84,13 +87,17 @@ async function collect() {
     return found;
   });
 
+  // A coarse timer (Tor Browser clamps to 100 ms) may not tick at all in
+  // 20000 reads, so keep reading until two ticks are seen (the first one only
+  // lines up with a tick boundary), within a 2 s wall-clock budget.
   fp.timerResolutionMs = safe(() => {
-    let min = Infinity, last = performance.now();
-    for (let i = 0; i < 20000; i++) {
+    let min = Infinity, last = performance.now(), ticks = 0;
+    const deadline = Date.now() + 2000;
+    for (let i = 0; (i < 20000 || ticks < 2) && (i % 1024 || Date.now() < deadline); i++) {
       const t = performance.now();
-      if (t > last) { min = Math.min(min, t - last); last = t; }
+      if (t > last) { if (ticks++) min = Math.min(min, t - last); last = t; }
     }
-    return Math.round(min * 1000) / 1000;
+    return min === Infinity ? null : Math.round(min * 1000) / 1000;
   });
 
   return fp;

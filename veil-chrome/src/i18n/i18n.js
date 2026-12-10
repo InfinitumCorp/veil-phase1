@@ -70,7 +70,18 @@ export function detectLocale(options = {}) {
 /** Replace `{name}` placeholders. Unknown placeholders are left as they are. */
 export function format(template, vars) {
   if (!vars) return template;
-  return template.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
+  return template.replace(/\{(\w+)\}/g, (m, k) => (Object.hasOwn(vars, k) ? String(vars[k]) : m));
+}
+
+/**
+ * A catalog's own string for `key`, or undefined. Keys are English UI text, so
+ * page text such as "constructor" or "toString" must not find an inherited
+ * Object method (it would be shown as function source).
+ */
+function entry(catalog, key) {
+  if (!catalog || typeof key !== "string" || !Object.hasOwn(catalog, key)) return undefined;
+  const value = catalog[key];
+  return typeof value === "string" ? value : undefined;
 }
 
 /**
@@ -89,8 +100,8 @@ export function createI18n(options) {
     : detectLocale({ supported, fallback, storageKey });
 
   const t = (key, vars) => {
-    const hit = catalogs[locale]?.[key] ?? catalogs[fallback]?.[key];
-    return format(hit ?? key, vars);
+    const hit = entry(catalogs[locale], key) ?? entry(catalogs[fallback], key);
+    return format(hit ?? String(key), vars);
   };
 
   // Keys with {0}-style placeholders also match rendered text ("3 / 5 active agents").
@@ -99,7 +110,7 @@ export function createI18n(options) {
     if (!patternCache.has(code)) {
       const list = [];
       for (const [key, value] of Object.entries(catalogs[code] ?? {})) {
-        if (!/\{\d+\}/.test(key)) continue;
+        if (typeof value !== "string" || !/\{\d+\}/.test(key)) continue;
         const src = key.replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\\?\{(\d+)\\?\}/g, "(?<p$1>.+?)").replace(/\{(\d+)\}/g, "(?<p$1>.+?)");
         try { list.push([new RegExp(`^${src}$`, "s"), value]); } catch { /* skip odd keys */ }
       }
@@ -110,7 +121,7 @@ export function createI18n(options) {
   /** Translation of an exact English UI string in the current language, or null. */
   const lookup = (text) => {
     if (locale === fallback) return null;
-    const exact = catalogs[locale]?.[text];
+    const exact = entry(catalogs[locale], text);
     if (exact != null) return exact;
     for (const [re, value] of patternsFor(locale)) {
       const m = re.exec(text);
@@ -126,7 +137,7 @@ export function createI18n(options) {
     locales: LOCALES.filter((l) => supported.includes(l.code)),
     t,
     lookup,
-    has: (key) => Boolean(catalogs[locale]?.[key] ?? catalogs[fallback]?.[key]),
+    has: (key) => Boolean(entry(catalogs[locale], key) ?? entry(catalogs[fallback], key)),
     /** Switch language and remember the choice. `null` forgets it and follows the browser again. */
     setLocale(code) {
       let next;

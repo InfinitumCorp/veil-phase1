@@ -36,9 +36,15 @@ REQUIRED = ("userAgent", "timezone", "screen", "canvas", "webgl", "fonts", "apis
             "mediaQueries", "timerResolutionMs")
 
 
+class _QuietHandler(http.server.SimpleHTTPRequestHandler):
+    # Set on the class: an attribute on a functools.partial never reaches the
+    # handler instances, so per-request access logs would bury the verdict.
+    def log_message(self, *args, **kwargs):
+        pass
+
+
 def serve_collector() -> tuple[http.server.ThreadingHTTPServer, str]:
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(HERE))
-    handler.log_message = lambda *a, **k: None
+    handler = functools.partial(_QuietHandler, directory=str(HERE))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_address[1]}/collector.html"
@@ -81,8 +87,10 @@ def diff(veil: dict, upstream: dict) -> list[dict]:
     for key in sorted(set(a) | set(b)):
         if key in IGNORE:
             continue
-        if a.get(key) != b.get(key):
-            problems.append({"signal": key, "veil": a.get(key), "upstream": b.get(key)})
+        # Present-but-null and missing are different signals: compare presence
+        # too, not just .get(), which reads both as None.
+        if (key in a) != (key in b) or a.get(key) != b.get(key):
+            problems.append({"signal": key, "veil": a.get(key, "(missing)"), "upstream": b.get(key, "(missing)")})
     return problems
 
 

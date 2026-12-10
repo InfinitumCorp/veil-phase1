@@ -8,7 +8,7 @@ const root = path.join(path.dirname(url.fileURLToPath(import.meta.url)), "../../
 const MODULE = url.pathToFileURL(path.join(root, "veil-browser/src/glue/VeilBrowser.sys.mjs")).href;
 
 /** Fresh module instance with a registry XHR that answers `body` (or throws). */
-async function load(body, overrides = {}) {
+async function load(body, overrides = {}, { initMayThrow = false } = {}) {
   const started = [];
   const finished = [];
   const observers = {};
@@ -45,8 +45,14 @@ async function load(body, overrides = {}) {
   console.error = (...a) => errors.push(a);
   try {
     const { VeilBrowser } = await import(`${MODULE}?t=${Math.random()}`);
-    VeilBrowser.init();
-    return { VeilBrowser, started, errors, finished, observers };
+    let initError = null;
+    try {
+      VeilBrowser.init();
+    } catch (err) {
+      if (!initMayThrow) throw err;
+      initError = err;
+    }
+    return { VeilBrowser, started, errors, finished, observers, initError };
   } finally {
     console.error = realError;
   }
@@ -160,4 +166,52 @@ test("Open in tab uses the checked registry address, never an unsafe one", async
   panel.openId = "evil";
   assert.doesNotThrow(() => handlers.onOpenInTab());
   assert.deepEqual(opened, ["https://scalvs.example/app"]);
+});
+
+test("a sign-in setup that can't be used leaves sign-in off and the rest of VEIL running", async () => {
+  const signedOut = [];
+  const { VeilBrowser, started, errors, observers } = await load(JSON.stringify({ apps: [] }), {
+    CumulusID: class { constructor() { throw new Error("cid.token_url must be a plain https:// address"); } },
+    VeilSignIn: { onNewIdentity: cid => signedOut.push(cid), finish: async () => {} },
+  });
+  assert.deepEqual(started, ["guard", "vpn"]);
+  assert.equal(VeilBrowser.cumulusId(), null);
+  assert.equal(errors.length, 1);
+  assert.ok(observers["http-on-modify-request"]);
+  observers["new-identity-requested"]();
+  assert.deepEqual(signedOut, [null]);
+});
+
+test("New Identity reaches VEIL even when a later startup step failed", async () => {
+  const signedOut = [];
+  const { initError, observers } = await load(JSON.stringify({ apps: [] }), {
+    VeilVpn: { init: () => { throw new Error("vpn failed"); }, onNewIdentity() {} },
+    VeilSignIn: { onNewIdentity: () => signedOut.push(true), finish: async () => {} },
+  }, { initMayThrow: true });
+  assert.match(String(initError), /vpn failed/);
+  assert.equal(typeof observers["new-identity-requested"], "function");
+  observers["new-identity-requested"]();
+  assert.deepEqual(signedOut, [true]);
+});
+
+test("New Identity signs out and resets the VPN even if a window's panel throws", async () => {
+  const done = [];
+  const { VeilBrowser } = await load(JSON.stringify({ apps: [] }), {
+    AppPanel: class { onNewIdentity() { throw new Error("panel gone"); } },
+    VeilSignIn: { onNewIdentity: () => done.push("signed out"), finish: async () => {}, subscribe: () => () => {} },
+    VeilVpn: { init() {}, onNewIdentity: () => done.push("vpn reset") },
+  });
+  const { win } = fakeWindow();
+  VeilBrowser.onWindowLoaded(win);
+  globalThis.Services.wm.getEnumerator = () => [win];
+  const realError = console.error;
+  const errors = [];
+  console.error = (...a) => errors.push(a);
+  try {
+    assert.doesNotThrow(() => VeilBrowser.onNewIdentity());
+  } finally {
+    console.error = realError;
+  }
+  assert.deepEqual(done, ["signed out", "vpn reset"]);
+  assert.equal(errors.length, 1);
 });

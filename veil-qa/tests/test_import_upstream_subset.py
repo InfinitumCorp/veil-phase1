@@ -31,7 +31,6 @@ def test_imports_verified_files(tmp_path):
 
 
 def test_rejects_changed_file(tmp_path):
-    files = {"browser/a.js": b"a\n"}
     make_tar(tmp_path / "s.tar", {"browser/a.js": b"tampered\n"},
              [{"path": "browser/a.js", "id": ius.git_blob_id(b"a\n"), "mode": "100644"}])
     with pytest.raises(ValueError, match="hash mismatch"):
@@ -61,8 +60,61 @@ def test_crlf_files_and_exec_bits_survive_any_git_config(tmp_path):
     assert entries["mach"] == ["100755", "blob", manifest[1]["id"]]
 
 
-@pytest.mark.parametrize("bad", ["a\..\evil", "C:evil", "/abs", "a/../../evil"])
+@pytest.mark.parametrize("bad", [r"a\..\evil", "C:evil", "/abs", "a/../../evil"])
 def test_rejects_windows_style_unsafe_paths(tmp_path, bad):
     make_tar(tmp_path / "s.tar", {bad: b"x"})
     with pytest.raises(ValueError, match="unsafe"):
         ius.import_subset(tmp_path / "s.tar", tmp_path / "work")
+
+
+@pytest.mark.parametrize("bad", [".git/hooks/post-commit", ".GIT/hooks/post-commit", ".Git/config",
+                                 "a/.git./config", ".git /config", "GIT~1/hooks/post-commit", "git~2/config"])
+def test_rejects_every_spelling_of_the_git_directory(tmp_path, bad):
+    # On Windows and macOS ".GIT" is ".git": a hook written there would run at
+    # the import's own `git commit`.
+    make_tar(tmp_path / "s.tar", {bad: b"#!/bin/sh\necho owned\n"})
+    with pytest.raises(ValueError, match="unsafe"):
+        ius.import_subset(tmp_path / "s.tar", tmp_path / "work")
+    assert not (tmp_path / "work").exists()
+
+
+@pytest.mark.parametrize("ok", [".github/workflows/x.yml", "a/.gitignore", "gitx/y", "a/git~/b"])
+def test_names_that_only_look_like_git_are_fine(ok):
+    assert ius.safe_path(ok)
+
+
+GOOD_ID = "e" * 40
+
+
+@pytest.mark.parametrize("manifest", [
+    [],
+    {"files": "x"},
+    {"repo": "r", "commit": "c", "tag": "t", "files": [["browser/a.js"]]},
+    {"repo": "r", "commit": "c", "tag": "t", "files": [{"path": "browser/a.js", "id": 5}]},
+    {"repo": "r", "commit": "c", "tag": "t", "files": []},
+    {"repo": 1, "commit": "c", "tag": "t", "files": [{"path": "browser/a.js", "id": GOOD_ID}]},
+    {"repo": "r", "commit": "c", "tag": "t", "files": [{"path": "browser/a.js", "id": GOOD_ID, "mode": "120000"}]},
+    {"repo": "r", "commit": "c", "tag": "t", "files": [{"path": "browser/a.js", "id": GOOD_ID},
+                                                       {"path": "browser/a.js", "id": GOOD_ID}]},
+])
+def test_misshapen_manifest_is_a_value_error(tmp_path, manifest):
+    # A list, a missing field or a symlink mode was a TypeError/KeyError traceback
+    # (or a confusing "committed as" mismatch) instead of a clear refusal.
+    raw = json.dumps(manifest).encode()
+    with tarfile.open(tmp_path / "s.tar", "w") as tar:
+        for name, data in [("MANIFEST.json", raw), ("browser/a.js", b"a\n")]:
+            info = tarfile.TarInfo(name); info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    with pytest.raises(ValueError, match="MANIFEST.json"):
+        ius.import_subset(tmp_path / "s.tar", tmp_path / "work")
+    assert not (tmp_path / "work").exists()
+
+
+def test_command_line_reports_errors_without_a_traceback(tmp_path, root):
+    import sys
+    make_tar(tmp_path / "s.tar", {"browser/a.js": b"a\n"},
+             [{"path": "browser/a.js", "id": ius.git_blob_id(b"other\n"), "mode": "100644"}])
+    r = subprocess.run([sys.executable, str(root / "veil-browser/tools/import_upstream_subset.py"),
+                        str(tmp_path / "s.tar"), str(tmp_path / "work")], capture_output=True, text=True)
+    assert r.returncode == 1
+    assert "hash mismatch" in r.stderr and "Traceback" not in r.stderr

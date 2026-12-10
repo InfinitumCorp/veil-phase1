@@ -9,7 +9,6 @@ import os
 import shutil
 import socket
 import subprocess
-import time
 
 import pytest
 
@@ -26,22 +25,54 @@ def _free_port():
         return s.getsockname()[1]
 
 
-@pytest.fixture
-def demo(root, tmp_path):
+def _start_demo(root, data_dir, env):
     ports = {k: _free_port() for k in ("cid", "scalvs", "cndctr", "veil")}
     # import() takes a URL: a bare C:\ path is not one, so pass a file:// URL.
     demo_url = (root / "veil-prototype" / "run-demo.mjs").as_uri()
     script = (f'import({json.dumps(demo_url)}).then(m => m.startDemo('
-              f'{{dataDir: {json.dumps(str(tmp_path))}, ports: {json.dumps(ports)}, quiet: true}}))'
+              f'{{dataDir: {json.dumps(str(data_dir))}, ports: {json.dumps(ports)}, quiet: true}}))'
               '.then(() => console.log("ready"))')
-    env = {"PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": str(tmp_path)}
-    if os.name == "nt":  # Windows processes need these to start at all
-        env.update({k: os.environ[k] for k in ("SYSTEMROOT", "PATH", "TEMP", "TMP") if k in os.environ})
     proc = subprocess.Popen(["node", "-e", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             encoding="utf-8", env=env)
-    line = proc.stdout.readline()
-    assert "ready" in line, line + proc.stdout.read()
-    yield f"http://localhost:{ports['veil']}"
+    return proc, ports, proc.stdout.readline()
+
+
+# A geosite list with one entry: category-ads, domain ads.example.
+GEOSITE_ADS = bytes.fromhex("0a1f0a0c63617465676f72792d616473120f0802120b6164732e6578616d706c65")
+
+
+def _run_demo(root, tmp_path, extra_env=None):
+    env = {"PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": str(tmp_path), **(extra_env or {})}
+    if os.name == "nt":  # Windows processes need these to start at all
+        env.update({k: os.environ[k] for k in ("SYSTEMROOT", "PATH", "TEMP", "TMP") if k in os.environ})
+    # A port found free can be taken by another process before the demo binds
+    # it (busy CI or build machines): start again on fresh ports, a few times.
+    for attempt in range(3):
+        proc, ports, line = _start_demo(root, tmp_path, env)
+        if "ready" in line:
+            break
+        rest = proc.stdout.read()
+        proc.wait(timeout=10)
+        if "EADDRINUSE" not in line + rest or attempt == 2:
+            pytest.fail(line + rest)
+    return proc, f"http://localhost:{ports['veil']}"
+
+
+@pytest.fixture
+def demo(root, tmp_path):
+    proc, address = _run_demo(root, tmp_path)
+    yield address
+    proc.terminate()
+    proc.wait(timeout=10)
+
+
+@pytest.fixture
+def geo_demo(root, tmp_path):
+    geo = tmp_path / "geo"
+    geo.mkdir()
+    (geo / "geosite.dat").write_bytes(GEOSITE_ADS)
+    proc, address = _run_demo(root, tmp_path, {"VEIL_GEO_DIR": str(geo)})
+    yield address
     proc.terminate()
     proc.wait(timeout=10)
 
@@ -85,6 +116,16 @@ def test_veil_prototype_end_to_end(demo):
         assert panel.locator(".msg.user").inner_text() == "what is Tor?"
         panel.locator(".msg.notice, .msg.app:not(.thinking)").first.wait_for()
 
+        # Again while SCALVS.ai is open: only the #fragment changes, so the
+        # page isn't reloaded (the first question stays), and it's still asked.
+        page.fill("#address", "")
+        page.click("#address")
+        page.keyboard.type("@scalvs and onion services?")
+        page.keyboard.press("Enter")
+        panel.locator(".msg.user >> nth=1").wait_for()
+        assert panel.locator(".msg.user").all_inner_texts() == ["what is Tor?", "and onion services?"]
+        panel.locator(".msg.notice, .msg.app:not(.thinking)").nth(1).wait_for()
+
         # Sign In: register at Cumulus://ID and come back signed in.
         start.locator("#signin").click()
         cid = page.frame_locator(".pages iframe >> nth=1")
@@ -116,4 +157,44 @@ def test_veil_prototype_end_to_end(demo):
         assert page.locator("#panel").is_hidden()
         b.close()
 
+    assert errors == [], errors
+
+
+@pytest.mark.skipif(_browser() is None or shutil.which("node") is None, reason="needs Chrome and Node")
+def test_extra_blocking_waits_for_the_local_list(geo_demo):
+    """With extra blocking on, an address typed while the local geosite list
+    is still loading is checked against it once it has loaded: a listed
+    address is never requested, and others still open."""
+    from playwright.sync_api import sync_playwright
+
+    errors, held, requested = [], [], []
+    with sync_playwright() as p:
+        b = p.chromium.launch(executable_path=_browser(), args=["--no-sandbox"])
+        ctx = b.new_context()
+        ctx.add_init_script('localStorage.setItem("veil.geosite.extraBlocking", "1")')
+        page = ctx.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("request", lambda r: requested.append(r.url))
+        page.route("**/geo/geosite.dat", lambda route: held.append(route))
+        page.goto(geo_demo)
+        page.locator("#address").wait_for()
+        page.wait_for_function("window.veilPrototype !== undefined")
+        assert len(held) == 1                          # the list is still loading
+
+        page.click("#address")
+        page.keyboard.type("ads.example")
+        page.keyboard.press("Enter")
+        page.wait_for_timeout(300)
+        held[0].continue_()
+        page.locator("#toast >> text=Blocked ads.example").wait_for()
+        assert page.locator(".tab .title").all_inner_texts() == ["New tab"]
+
+        page.click("#address")
+        page.keyboard.type("other.example")
+        page.keyboard.press("Enter")
+        page.locator(".tab .title >> text=other.example").wait_for()
+        b.close()
+
+    assert not [u for u in requested if "ads.example" in u], requested
+    assert any("other.example" in u for u in requested), requested
     assert errors == [], errors

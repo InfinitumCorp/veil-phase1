@@ -1,7 +1,6 @@
 """The geo fetch lock, the offline loader policy, and the settings switch."""
 import json
 import subprocess
-from pathlib import Path
 
 import pytest
 
@@ -193,3 +192,22 @@ def test_product_code_does_not_route_on_geo_data(root):
                 if token in text:
                     offenders.append(f"{path.relative_to(root)} contains {token}")
     assert offenders == []
+
+
+@pytest.mark.parametrize("text", ["[]", "null", '{"version": 1, "datasets": [null, 1]}', '"geo"'])
+def test_a_damaged_lockfile_is_a_verify_error_not_a_traceback(tmp_path, text):
+    lock = tmp_path / "geo-lock.json"
+    lock.write_text(text, encoding="utf-8")
+    with pytest.raises(fetch_geo.VerifyError):
+        fetch_geo.load_lock(lock)
+
+
+@pytest.mark.parametrize("field,value", [("filename", []), ("filename", {}), ("url", 5), ("sha256sum_url", None),
+                                         ("asset", ["dlc.dat"])])
+def test_a_misshapen_dataset_field_is_a_verify_error_not_a_traceback(tmp_path, field, value):
+    data = json.loads(fetch_geo.DEFAULT_LOCK.read_text(encoding="utf-8"))
+    data["datasets"][0][field] = value
+    lock = tmp_path / "geo-lock.json"
+    lock.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(fetch_geo.VerifyError):
+        fetch_geo.load_lock(lock)
