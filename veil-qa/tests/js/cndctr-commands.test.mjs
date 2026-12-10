@@ -142,3 +142,21 @@ test("every hour runs at the top of the local hour, also in half- and quarter-ho
   assert.equal(C.nextRun(hourly, at(6, 0), "Europe/Moscow"), at(7, 0));
   assert.equal(C.nextRun(hourly, at(6, 59), "UTC"), at(7, 0));
 });
+
+test("a comma may follow the when part", () => {
+  const same = (withComma, without) =>
+    assert.deepEqual(C.parseCommand(withComma, NOW, TZ), C.parseCommand(without, NOW, TZ), withComma);
+  same("every monday, remind me to file reports", "every monday remind me to file reports");
+  same("every monday at 10, note weekly review", "every monday at 10 note weekly review");
+  same("every weekday, note standup", "every weekday note standup");
+  same("daily, note water", "daily note water");
+  same("hourly, note stretch", "hourly note stretch");
+  same("tomorrow, note x", "tomorrow note x");
+  same("tomorrow at 8am, note x", "tomorrow at 8am note x");
+  same("at 6pm, note x", "at 6pm note x");
+  same("in 20 minutes, remind me to stretch", "in 20 minutes remind me to stretch");
+  same("now, note x", "now note x");
+  assert.equal(C.parseCommand("every monday, remind me to x", NOW, TZ).kind, "task");
+  // A comma inside the action text stays in it.
+  assert.equal(C.parseCommand("note milk, eggs", NOW, TZ).action.text, "milk, eggs");
+});
