@@ -181,10 +181,21 @@ def test_registry_urls_need_a_host_and_no_credentials_or_control_chars(url):
     assert any("url" in e for e in registry_tool.validate(reg)), url
 
 
-@pytest.mark.parametrize("app_id", ["x\n", "X", "", "a" * 33])
+@pytest.mark.parametrize("app_id", ["x\n", "X", "", "a" * 33, 7, None, ["x"]])
 def test_registry_app_ids_are_matched_in_full(app_id):
     reg = {"schema": 1, "version": 1, "apps": [{"id": app_id, "name": "X", "summary": "s", "url": "https://x.example"}]}
     assert any(".id invalid" in e for e in registry_tool.validate(reg)), repr(app_id)
+
+
+@pytest.mark.parametrize("reg", [[], "registry", None, 1])
+def test_a_registry_that_is_not_an_object_is_refused_not_a_crash(reg):
+    assert registry_tool.validate(reg) == ["the registry must be a JSON object"]
+
+
+@pytest.mark.parametrize("version", [True, 0, 1.0, "1"])
+def test_registry_version_is_a_positive_integer_not_a_bool(version):
+    reg = {"schema": 1, "version": version, "apps": [{"id": "x", "name": "X", "summary": "s", "url": "https://x.example"}]}
+    assert "version must be a positive integer" in registry_tool.validate(reg)
 
 
 def test_shipped_registry_still_validates(root):

@@ -60,10 +60,13 @@ def plain_https(url) -> bool:
 
 
 def validate(reg: dict) -> list[str]:
+    if not isinstance(reg, dict):
+        return ["the registry must be a JSON object"]
     errors = []
     if reg.get("schema") != 1:
         errors.append("schema must be 1")
-    if not isinstance(reg.get("version"), int) or reg["version"] < 1:
+    # type() rather than isinstance(): true/false are ints to Python, not versions.
+    if type(reg.get("version")) is not int or reg["version"] < 1:
         errors.append("version must be a positive integer")
     extra_top = set(reg) - {"schema", "version", "signin", "mail", "apps"}
     if extra_top:
@@ -106,7 +109,8 @@ def validate(reg: dict) -> list[str]:
         extra = set(app) - {"id", "mark", "name", "summary", "url", "panel", "footer"}
         if extra:
             errors.append(f"{where} has unknown fields: {sorted(extra)}")
-        if not ID_RE.fullmatch(str(app.get("id", ""))):
+        # A string id only: 7 would pass as "7" here but be a number in the browser.
+        if not isinstance(app.get("id"), str) or not ID_RE.fullmatch(app["id"]):
             errors.append(f"{where}.id invalid")
         elif app["id"] in seen:
             errors.append(f"{where}.id duplicate '{app['id']}'")
