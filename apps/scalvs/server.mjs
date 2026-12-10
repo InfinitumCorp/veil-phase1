@@ -60,7 +60,11 @@ export async function askModel(messages, { apiKey, model, fetchImpl = fetch, tim
   if (!r.ok) throw unavailable(`The model service returned an error (${r.status}).`);
   let data;
   try { data = await r.json(); } catch { throw unavailable("The model service sent an unreadable answer."); }
-  const reply = (data.content || []).filter(b => b.type === "text").map(b => b.text).join("\n").trim();
+  // Valid JSON of the wrong shape ("null", an error object, a null block) is
+  // still an unreadable answer, not a TypeError (500).
+  if (!data || typeof data !== "object") throw unavailable("The model service sent an unreadable answer.");
+  const blocks = Array.isArray(data.content) ? data.content : [];
+  const reply = blocks.filter(b => b?.type === "text" && typeof b.text === "string").map(b => b.text).join("\n").trim();
   return { reply: reply || "(No answer.)" };
 }
 

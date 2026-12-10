@@ -191,6 +191,15 @@ test("an unreachable or garbled model service is a 502, not a crash", async () =
   const garbled = askModel([{ role: "user", content: "hi" }], { apiKey: "k", model: "m",
     fetchImpl: async () => new Response("<html>", { status: 200 }) });
   await assert.rejects(garbled, e => e.status === 502 && /unreadable/.test(e.message));
+  const nullBody = askModel([{ role: "user", content: "hi" }], { apiKey: "k", model: "m",
+    fetchImpl: async () => new Response("null", { status: 200 }) });
+  await assert.rejects(nullBody, e => e.status === 502 && /unreadable/.test(e.message));
+  const odd = await askModel([{ role: "user", content: "hi" }], { apiKey: "k", model: "m",
+    fetchImpl: async () => Response.json({ content: [null, { type: "text", text: 5 }, { type: "text", text: "ok" }] }) });
+  assert.equal(odd.reply, "ok");
+  const noContent = await askModel([{ role: "user", content: "hi" }], { apiKey: "k", model: "m",
+    fetchImpl: async () => Response.json({ content: "nope" }) });
+  assert.equal(noContent.reply, "(No answer.)");
 });
 
 // A fetch stand-in that never answers until its signal aborts it.
