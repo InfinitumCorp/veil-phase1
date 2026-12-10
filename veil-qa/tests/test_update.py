@@ -218,7 +218,8 @@ def test_pre_release_suffix_must_name_the_channel(env):
             rm.verify(rm.sign(m, keys["alpha"]), tmp / "channels.json", art)
 
 
-@pytest.mark.parametrize("version", ["1.2.0\n", " 1.2.0", "01.2.0x", 120, None])
+@pytest.mark.parametrize("version", ["1.2.0\n", " 1.2.0", "01.2.0x", 120, None,
+                                     "١.2.0", "1.2.0-alpha.３"])   # non-ASCII digits
 def test_bad_version_values_are_manifest_errors(version):
     with pytest.raises(rm.ManifestError, match="bad version"):
         rm.parse_version(version)

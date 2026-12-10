@@ -69,9 +69,11 @@ def read_conf(path: Path) -> dict[str, str]:
 
 def tag_patterns(version: str, esr: str) -> dict[str, re.Pattern]:
     v, e = re.escape(version), re.escape(esr)
+    # re.ASCII: only plain 0-9 build numbers. \A...\Z: "$" would also match
+    # before a trailing newline.
     return {
-        "TOR_BROWSER_BUILD_TAG": re.compile(rf"^tbb-{v}-build(\d+)$"),
-        "TOR_BROWSER_TAG": re.compile(rf"^tor-browser-{e}-{v}-1-build(\d+)$"),
+        "TOR_BROWSER_BUILD_TAG": re.compile(rf"\Atbb-{v}-build(\d+)\Z", re.ASCII),
+        "TOR_BROWSER_TAG": re.compile(rf"\Ator-browser-{e}-{v}-1-build(\d+)\Z", re.ASCII),
     }
 
 

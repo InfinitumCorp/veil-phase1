@@ -35,7 +35,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey, Ed25519PublicKey)
 
 CHANNELS = ("release", "alpha", "nightly")
-VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-(alpha|nightly)\.(\d+))?$")
+# re.ASCII: \d must not accept other scripts' digits ("١.٢.٠" is not 1.2.0).
+VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-(alpha|nightly)\.(\d+))?$", re.ASCII)
 PIN_KEYS = ("tor_browser_version", "tor_browser_build_tag", "tor_browser_build_commit",
             "tor_browser_tag", "tor_browser_commit", "veil_browser_head")
 
