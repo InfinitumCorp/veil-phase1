@@ -283,3 +283,24 @@ def test_misshapen_channels_file_is_an_error_not_a_crash(env, cfg):
     (tmp / "channels.json").write_text(cfg, encoding="utf-8")
     with pytest.raises(rm.ManifestError):
         rm.verify(make(env), tmp / "channels.json")
+
+
+@pytest.mark.parametrize("target", [None, "", 7, "linux x86_64", "../x"])
+def test_a_signed_manifest_without_a_plain_target_is_refused_cleanly(env, capsys, target):
+    tmp, keys, art = env
+    m = rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
+    if target is None:
+        del m["target"]
+    else:
+        m["target"] = target
+    path = tmp / "m.json"
+    path.write_text(json.dumps(rm.sign(m, keys["release"])), encoding="utf-8")
+    assert rm.main(["verify", str(path), "--channels", str(tmp / "channels.json")]) == 1
+    assert "bad target" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("target", ["", "linux x86_64"])
+def test_create_refuses_a_bad_target(env, target):
+    tmp, _, art = env
+    with pytest.raises(rm.ManifestError, match="bad target"):
+        rm.create("release", "1.1.0", target, art, tmp / "pin.lock")
