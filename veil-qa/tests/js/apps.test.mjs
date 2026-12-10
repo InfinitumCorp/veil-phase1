@@ -584,3 +584,16 @@ test("a failed save doesn't lose the reminders that were due", async () => {
   try { await app.tick(); } finally { console.error = quiet; fs.rmdirSync(blocker); }
   assert.match(acct.activity[0].text, /Reminder: stretch/);
 });
+
+test("an old account without notes or activity doesn't make the scheduler lose anyone's reminders", async () => {
+  const dir = tmp();
+  const due = text => ({ id: text, schedule: { type: "once", at: 1 }, action: { type: "remind", text }, next: 1 });
+  fs.writeFileSync(path.join(dir, "accounts.json"), JSON.stringify({ accounts: {
+    old: { tasks: [due("old"), { ...due("memo"), action: { type: "note", text: "memo" } }] },
+    other: { tz: "UTC", tasks: [due("other")], notes: [], activity: [] },
+  } }));
+  const c = createConductor({ publicUrl: "http://localhost:1", issuer: "http://localhost:2", clientSecret: "x", dataDir: dir, tickMs: 0 });
+  await c.tick();
+  assert.equal(c.account("other").activity[0].text, "Reminder: other");
+  assert.deepEqual(c.account("old").activity.map(a => a.text).sort(), ["Reminder: old", "Saved note: memo"]);
+});

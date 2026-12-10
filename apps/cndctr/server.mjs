@@ -140,6 +140,11 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     for (const [sub, acct] of Object.entries(store.get().accounts)) {
       if (!acct || typeof acct !== "object" || !Array.isArray(acct.tasks)) continue;
       subOf.set(acct, sub);
+      // An account from an old store may lack the lists its actions write to:
+      // without them the pass failed after due tasks had left everyone's list.
+      // (account() repairs it too, but only once its owner opens the panel.)
+      for (const key of ["notes", "activity"]) if (!Array.isArray(acct[key])) acct[key] = [];
+      if (typeof acct.tz !== "string" || !validTimeZone(acct.tz)) acct.tz = "UTC";
       for (const task of [...acct.tasks]) {
         if (!task || typeof task !== "object") { acct.tasks = acct.tasks.filter(x => x !== task); continue; }
         if (task.next === null || !(task.next <= t)) continue;
@@ -151,7 +156,7 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
           // to its owner; it must not stop anyone else's tasks.
           acct.tasks = acct.tasks.filter(x => x !== task);
           console.error("[cndctr] dropped a damaged task:", err?.message || err);
-          if (Array.isArray(acct.activity)) log(acct, "A scheduled task couldn't be read and was removed.", "error");
+          log(acct, "A scheduled task couldn't be read and was removed.", "error");
           continue;
         }
         if (task.next === null) acct.tasks = acct.tasks.filter(x => x !== task);
