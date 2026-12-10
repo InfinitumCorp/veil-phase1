@@ -13,14 +13,31 @@ export function loadSigningKey(dataDir) {
   let pem;
   try {
     pem = fs.readFileSync(file, "utf8");
-  } catch {
+  } catch (err) {
+    // Only a missing key is created. Any other read error (permissions, a
+    // disk fault) must stop start-up: replacing the key would sign everyone
+    // out and invalidate every token it ever issued.
+    if (err.code !== "ENOENT") throw err;
     const { privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
-    pem = privateKey.export({ type: "pkcs8", format: "pem" });
-    // tmp + rename: a crash mid-write must not leave a half key that stops
-    // Cumulus://ID from starting.
+    // Written to a temporary file first: a crash mid-write must not leave a
+    // half key that stops Cumulus://ID from starting. Linked into place, not
+    // renamed, so a key another process created meanwhile is kept and used.
     const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, pem, { mode: 0o600 });
-    fs.renameSync(tmp, file);
+    fs.writeFileSync(tmp, privateKey.export({ type: "pkcs8", format: "pem" }), { mode: 0o600 });
+    try {
+      try {
+        fs.linkSync(tmp, file);
+      } catch (linkErr) {
+        // A file system without hard links: copy, still never over a key.
+        if (linkErr.code === "EEXIST") throw linkErr;
+        fs.copyFileSync(tmp, file, fs.constants.COPYFILE_EXCL);
+      }
+    } catch (err2) {
+      if (err2.code !== "EEXIST") throw err2;
+    } finally {
+      fs.rmSync(tmp, { force: true });
+    }
+    pem = fs.readFileSync(file, "utf8");
   }
   const privateKey = crypto.createPrivateKey(pem);
   const publicKey = crypto.createPublicKey(privateKey);

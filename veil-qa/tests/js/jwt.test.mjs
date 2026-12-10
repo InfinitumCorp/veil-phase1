@@ -25,6 +25,26 @@ test("the signing key is kept and reused", () => {
   assert.equal(key.jwk.d, undefined, "published key must not contain the private part");
 });
 
+test("a key that can't be read stops start-up instead of being replaced", () => {
+  const d = fs.mkdtempSync(path.join(dir, "unreadable-"));
+  const file = path.join(d, "signing-key.pem");
+  const first = loadSigningKey(d);
+  const before = fs.readFileSync(file, "utf8");
+  const realRead = fs.readFileSync;
+  fs.readFileSync = (f, ...rest) => {
+    if (path.resolve(String(f)) === path.resolve(file)) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    return realRead(f, ...rest);
+  };
+  try {
+    assert.throws(() => loadSigningKey(d), { code: "EACCES" });
+  } finally {
+    fs.readFileSync = realRead;
+  }
+  assert.equal(fs.readFileSync(file, "utf8"), before, "the signing key must not be overwritten");
+  assert.equal(loadSigningKey(d).kid, first.kid);
+  assert.deepEqual(fs.readdirSync(d), ["signing-key.pem"], "no temporary file is left behind");
+});
+
 test("a signed token verifies and returns its claims", () => {
   const p = verifyJwt(signJwt(claims({ nonce: "n" }), key), jwks, { ...opts, nonce: "n" });
   assert.equal(p.sub, "u1");
