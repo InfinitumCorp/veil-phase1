@@ -45,11 +45,16 @@ export function zonedToUtc(y, m, d, h, mi, tz) {
 export function nextRun(schedule, after, tz) {
   if (schedule.type === "once") return schedule.at > after ? schedule.at : null;
   if (schedule.type === "hourly") {
-    const base = Math.floor(after / MS.hour) * MS.hour;
-    for (let k = 0; k < 3; k++) {
-      const t = base + k * MS.hour + schedule.minute * MS.minute;
-      if (t > after) return t;
+    // The minute is local: in UTC+5:30 or +5:45 the top of the hour is not
+    // the top of a UTC hour. Every zone offset is a whole number of quarter
+    // hours, so step in quarters and take the first local match.
+    const quarter = 15 * MS.minute;
+    const base = Math.floor(after / quarter) * quarter + (schedule.minute % 15) * MS.minute;
+    for (let k = 0; k < 12; k++) {
+      const t = base + k * quarter;
+      if (t > after && zonedParts(t, tz).mi === schedule.minute) return t;
     }
+    return null;
   }
   const [hh, mm] = schedule.time.split(":").map(Number);
   const start = zonedParts(after, tz);

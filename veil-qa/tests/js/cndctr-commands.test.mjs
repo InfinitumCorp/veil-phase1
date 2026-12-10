@@ -93,3 +93,15 @@ test("schedules read back in plain English", () => {
   assert.ok(C.validTimeZone("Europe/Moscow"));
   assert.ok(!C.validTimeZone("Mars/Olympus"));
 });
+
+test("every hour runs at the top of the local hour, also in half- and quarter-hour time zones", () => {
+  const hourly = { type: "hourly", minute: 0 };
+  const at = (h, mi) => Date.UTC(2026, 11, 10, h, mi);
+  // Asia/Kolkata is UTC+5:30: 06:00 UTC is 11:30 there, the next top of the hour is 12:00 = 06:30 UTC.
+  assert.equal(C.nextRun(hourly, at(6, 0), "Asia/Kolkata"), at(6, 30));
+  // Asia/Kathmandu is UTC+5:45: 06:00 UTC is 11:45 there; 12:00 there is 06:15 UTC.
+  assert.equal(C.nextRun(hourly, at(6, 0), "Asia/Kathmandu"), at(6, 15));
+  // Whole-hour zones are unchanged, and the result is strictly after.
+  assert.equal(C.nextRun(hourly, at(6, 0), "Europe/Moscow"), at(7, 0));
+  assert.equal(C.nextRun(hourly, at(6, 59), "UTC"), at(7, 0));
+});
