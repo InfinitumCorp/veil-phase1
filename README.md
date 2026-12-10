@@ -55,8 +55,9 @@ Needs Node 22 or newer and nothing else. In the prototype:
   a proxy that header is the client's own claim).
 - **Data:** each service keeps its accounts and keys in its data folder
   (`CID_DATA`, `CNDCTR_DATA`, `SCALVS_DATA`; default `data/` next to each
-  server). A damaged
-  `users.json` / `accounts.json` stops the service with an error instead of
+  server, which git ignores). A damaged
+  `users.json` / `accounts.json` (unreadable JSON, or a `users` / `accounts`
+  table that isn't an object) stops the service with an error instead of
   being replaced by an empty one; restore it from a backup or move it aside.
 
 The prototype runs on this machine without Tor. In VEIL, every connection goes over Tor.
