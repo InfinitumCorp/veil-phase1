@@ -460,3 +460,20 @@ test("a damaged task that isn't due yet doesn't break the panel or \"list\"; it'
   }
   assert.equal(errors.length, 2);
 });
+
+test("a message or command that isn't text is refused as a client error, not a 500", async () => {
+  assert.equal(cleanMessages([{ role: "user", content: { toString: 1 } }]).error, "Ask a question.");
+  assert.equal(cleanMessages([{ role: "user", content: 42 }]).error, "Ask a question.");
+  const { c } = conductor();
+  c.auth.user = () => ({ sub: "user-1", name: "Test" });
+  const port = await listen(c.server, 0);
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/api/command`, { method: "POST", headers: { "Content-Type": "application/json" },
+                                                                 body: JSON.stringify({ text: { toString: 1 } }) });
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).reply, 'Type a command, or "help".');
+  } finally {
+    c.server.close();
+    c.server.closeAllConnections?.();
+  }
+});

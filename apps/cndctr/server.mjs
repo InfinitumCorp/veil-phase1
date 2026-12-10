@@ -226,7 +226,8 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
         }
         const acct = account(user.sub);
         if (typeof body.tz === "string" && body.tz !== acct.tz && validTimeZone(body.tz)) moveZone(acct, body.tz);
-        const reply = await run(acct, String(body.text || ""));
+        // Text only: String() of an object such as {"toString": 1} throws (a 500).
+        const reply = await run(acct, typeof body.text === "string" ? body.text : "");
         store.save();
         json(res, 200, { reply, ...view(acct) });
       } },

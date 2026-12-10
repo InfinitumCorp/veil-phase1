@@ -31,7 +31,8 @@ export function cleanMessages(input) {
   if (!Array.isArray(input) || !input.length) return { error: "Ask a question." };
   const messages = input.slice(-MAX_MESSAGES).map(m => ({
     role: m && m.role === "assistant" ? "assistant" : "user",
-    content: String((m && m.content) || "").slice(0, MAX_CHARS),
+    // Text only: String() of an object such as {"toString": 1} throws (a 500).
+    content: (typeof m?.content === "string" ? m.content : "").slice(0, MAX_CHARS),
   })).filter(m => m.content.trim());
   if (!messages.length || messages.at(-1).role !== "user") return { error: "Ask a question." };
   while (messages.length && messages[0].role !== "user") messages.shift();
