@@ -1055,3 +1055,18 @@ test("only public unicast IPv4 addresses count as a VPN node's address", () => {
     assert.equal(vpn.isPublicIpv4(ip), false, ip);
   }
 });
+
+test("a cut-short or empty SOCKS address from the wire is bad-destination, never a RangeError", () => {
+  const bad = [
+    Uint8Array.of(3),                 // domain type with no length byte
+    Uint8Array.of(3, 0, 0, 80),       // empty name
+    Uint8Array.of(3, 3, 0x61, 0x62),  // name and port cut short
+    Uint8Array.of(1, 1, 2, 3, 4, 0, 0), // port 0
+  ];
+  for (const bytes of bad) {
+    assert.throws(() => tunnel.decodeSocksAddr(bytes), e => e instanceof tunnel.VpnError && e.code === "bad-destination",
+                  `bytes ${[...bytes]}`);
+  }
+  const ok = tunnel.decodeSocksAddr(tunnel.encodeSocksAddr("example.com", 443));
+  assert.deepEqual(ok, { host: "example.com", port: 443, length: 1 + 1 + 11 + 2 });
+});

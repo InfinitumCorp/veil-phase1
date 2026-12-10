@@ -120,19 +120,19 @@ export function encodeSocksAddr(host, port) {
 }
 
 export function decodeSocksAddr(bytes) {
-  if (bytes.length < 1) throw new VpnError("bad-destination");
-  if (bytes[0] === 1) {
-    if (bytes.length < 7) throw new VpnError("bad-destination");
-    const host = `${bytes[1]}.${bytes[2]}.${bytes[3]}.${bytes[4]}`;
-    return { host, port: view(bytes).getUint16(5), length: 7 };
-  }
-  if (bytes[0] === 3) {
+  // Bytes from the wire: every length is checked before it is read, and the
+  // address must pass the same rules as one VEIL would send.
+  let dest;
+  if (bytes.length >= 7 && bytes[0] === 1) {
+    dest = { host: `${bytes[1]}.${bytes[2]}.${bytes[3]}.${bytes[4]}`, port: view(bytes).getUint16(5), length: 7 };
+  } else if (bytes.length >= 2 && bytes[0] === 3 && bytes.length >= 2 + bytes[1] + 2) {
     const len = bytes[1];
-    if (bytes.length < 2 + len + 2) throw new VpnError("bad-destination");
-    const host = utf8.decode(bytes.subarray(2, 2 + len));
-    return { host, port: view(bytes).getUint16(2 + len), length: 2 + len + 2 };
+    dest = { host: utf8.decode(bytes.subarray(2, 2 + len)), port: view(bytes).getUint16(2 + len), length: 2 + len + 2 };
+  } else {
+    throw new VpnError("bad-destination");
   }
-  throw new VpnError("bad-destination");
+  assertDestination(dest.host, dest.port);
+  return dest;
 }
 
 export function assertDestination(host, port) {
