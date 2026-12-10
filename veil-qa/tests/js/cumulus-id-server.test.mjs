@@ -361,3 +361,45 @@ test("a hand-edited users store: a missing table is created, a broken one stops 
     s2.closeAllConnections?.();
   }
 });
+
+test("sign-out ends the session and returns only to a registered address", async () => {
+  const b = browser();
+  const r = await register(b, { email: "signout@example.com" });
+  assert.equal(r.status, 303);
+  const signedIn = await (await b.go(`${issuer}/`)).text();
+  assert.match(signedIn, /signout@example\.com/);
+
+  // An address the client didn't register (or another client's) is never used: back to the account page.
+  const sid = b.jar.get("cid_sid");
+  for (const q of ["post_logout_redirect_uri=https%3A%2F%2Fevil.example%2F&client_id=scalvs",
+                   "post_logout_redirect_uri=http%3A%2F%2Flocalhost%3A9998%2F&client_id=veil-browser",
+                   "post_logout_redirect_uri=http%3A%2F%2Flocalhost%3A9998%2F"]) {
+    b.jar.set("cid_sid", sid);
+    const out = await b.go(`${issuer}/logout?${q}`);
+    assert.equal(out.status, 303);
+    assert.equal(out.headers.get("location"), "/", q);
+  }
+  // The session is gone on the server, not just the cookie: replaying it shows the signed-out page.
+  b.jar.set("cid_sid", sid);
+  assert.doesNotMatch(await (await b.go(`${issuer}/`)).text(), /signout@example\.com/);
+
+  const b2 = browser();
+  await register(b2, { email: "signout2@example.com" });
+  const back = await b2.go(`${issuer}/logout?post_logout_redirect_uri=${encodeURIComponent("http://localhost:9998/")}&client_id=scalvs`);
+  assert.equal(back.headers.get("location"), "http://localhost:9998/");
+  assert.equal(b2.jar.has("cid_sid"), false);
+});
+
+test("the token endpoint's CORS preflight answers only the clients' allowed origins", async () => {
+  const pre = origin => fetch(`${issuer}/token`, { method: "OPTIONS", headers: { Origin: origin,
+    "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type" } });
+  const ok = await pre("http://localhost:9999");
+  assert.equal(ok.status, 204);
+  assert.equal(ok.headers.get("access-control-allow-origin"), "http://localhost:9999");
+  assert.equal(ok.headers.get("access-control-allow-methods"), "POST");
+  for (const origin of ["https://evil.example", "http://localhost:9998", "null"]) {
+    const no = await pre(origin);
+    assert.equal(no.status, 204);
+    assert.equal(no.headers.get("access-control-allow-origin"), null, origin);
+  }
+});
