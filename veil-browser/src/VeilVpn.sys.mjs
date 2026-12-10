@@ -395,6 +395,9 @@ export class VeilVpnController {
     if (directoryUrl) {
       try {
         directory = await this.#directory(directoryUrl);
+        // With nothing saved yet, keep this list now: if setting up fails, VEIL
+        // goes offline and the list can't be downloaded again.
+        if (!this.#lastDirectory(directoryUrl)) this.#saveDirectory(directoryUrl, directory);
       } catch (err) {
         // The list is fetched through Tor, and Tor's way out may be this very
         // tunnel: after a restart or a failure it can only be fetched once the
@@ -439,10 +442,14 @@ export class VeilVpnController {
       this.#setBlocked(false);
       this.activated = true;
       this.lastError = null;
-      if (directory) this.#write(PREF.lastDirectory, JSON.stringify({ url: directoryUrl, servers: directory }));
+      if (directory) this.#saveDirectory(directoryUrl, directory);
     } catch (err) {
       await this.#failClosed(gen, err?.code || "tunnel-down");
     }
+  }
+
+  #saveDirectory(url, servers) {
+    this.#write(PREF.lastDirectory, JSON.stringify({ url, servers }));
   }
 
   async #directory(url) {
@@ -742,30 +749,22 @@ export function xpcomConnection(transport) {
   };
 }
 
-// The DNS override that pins a node name to its published address is global.
-// Count its users so one connection finishing cannot unpin it while another
-// is still connecting (which would let that one resolve the name normally).
-const pins = new Map();
-
 /** @internal Exported for tests, which stand in for the XPCOM transport. */
 export async function firefoxConnect({ host, port, tls, servername }) {
   if (!isIpv4(host)) throw new VpnError("need-address");
+  if (tls && !servername) throw new VpnError("need-servername");
   const { Cc, Ci, Services } = globalThis;
   const sts = Cc["@mozilla.org/network/socket-transport-service;1"].getService(Ci.nsISocketTransportService);
-  const override = () => Cc["@mozilla.org/network/native-dns-override;1"].getService(Ci.nsINativeDNSResolverOverride);
-  let pinned = null;
-  if (tls) {
-    if (!servername) throw new VpnError("need-servername");
-    const pin = pins.get(servername);
-    if (pin && pin.host !== host) throw new VpnError("tunnel-down");    // another address is pinned right now
-    if (!pin) override().addIPOverride(servername, host);
-    pins.set(servername, { host, users: (pin?.users || 0) + 1 });
-    pinned = servername;
-  }
   let transport = null;
   let timer = null;
   try {
-    transport = sts.createTransport(tls ? ["ssl"] : [], tls ? servername : host, port, null, null);
+    // With TLS the socket goes to the node's published address while the
+    // certificate is checked against its name. The name is never looked up:
+    // Tor Browser has DNS switched off.
+    transport = tls
+      ? sts.QueryInterface(Ci.nsIRoutedSocketTransportService)
+        .createRoutedTransport(["ssl"], servername, port, host, port, null, null)
+      : sts.createTransport([], host, port, null, null);
     const connected = new Promise((resolve, reject) => {
       transport.setEventSink({
         onTransportStatus(_t, status) {
@@ -785,20 +784,13 @@ export async function firefoxConnect({ host, port, tls, servername }) {
     throw err;
   } finally {
     try { timer?.cancel(); } catch { /* already fired */ }
-    if (pinned) {
-      const pin = pins.get(pinned);
-      if (pin && --pin.users <= 0) {
-        pins.delete(pinned);
-        try { override().clearHostOverride(pinned); } catch { /* the connected socket already has the address */ }
-      }
-    }
   }
 }
 
 function firefoxTor() {
   let mod = null;
   async function ready() {
-    if (!mod) mod = ChromeUtils.importESModule("resource://gre/modules/TorSettings.sys.mjs");
+    if (!mod) mod = ChromeUtils.importESModule("moz-src:///toolkit/modules/TorSettings.sys.mjs");
     const { TorSettings, TorSettingsTopics } = mod;
     if (!TorSettings.initialized) {
       await new Promise(resolve => {

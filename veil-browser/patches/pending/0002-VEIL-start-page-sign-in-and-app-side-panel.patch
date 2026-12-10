@@ -33,7 +33,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  .../veil/AboutVeilHomeChild.sys.mjs           |   9 +
  .../veil/AboutVeilHomeParent.sys.mjs          |  85 +++++
  browser/components/veil/VeilAppPanel.sys.mjs  | 120 +++++++
- browser/components/veil/VeilBrowser.sys.mjs   | 161 +++++++
+ browser/components/veil/VeilBrowser.sys.mjs   | 165 +++++++
  browser/components/veil/VeilCumulusID.sys.mjs | 275 ++++++++++++
  browser/components/veil/VeilSidePanel.sys.mjs |  62 ++++
  browser/components/veil/VeilSignIn.sys.mjs    | 111 ++++++
@@ -50,7 +50,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/jar.mn                |  16 +
  browser/components/veil/moz.build             |  18 +
  .../modules/RemotePageAccessManager.sys.mjs   |  16 +
- 29 files changed, 1823 insertions(+), 2 deletions(-)
+ 29 files changed, 1827 insertions(+), 2 deletions(-)
  create mode 100644 browser/components/veil/AboutVeilHomeChild.sys.mjs
  create mode 100644 browser/components/veil/AboutVeilHomeParent.sys.mjs
  create mode 100644 browser/components/veil/VeilAppPanel.sys.mjs
@@ -453,10 +453,10 @@ index 0000000000000000000000000000000000000000..fb86d57bfdbfc45199d01e80f0a7e3c9
 +}
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3836668d7686a872152b59dc516a6cfb1bee0421
+index 0000000000000000000000000000000000000000..d1beec12f08eaf994ca73ae76a14ea87139aedc9
 --- /dev/null
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,165 @@
 +/* VEIL browser hub: wires VEIL's modules into Tor Browser (patches 0002-0006).
 + *
 + * Called from Tor Browser (patch 0002):
@@ -585,11 +585,15 @@ index 0000000000000000000000000000000000000000..3836668d7686a872152b59dc516a6cfb
 +    const chip = win.document.getElementById("veil-anonymous-chip");
 +    if (chip) {
 +      // VeilSignIn always sends an object; only signedIn says who is signed in.
-+      const unsubscribe = lazy.VeilSignIn.subscribe(account => {
++      const show = account => {
 +        const signedIn = account?.signedIn === true;
 +        chip.textContent = signedIn ? "Signed in" : "Anonymous";
 +        chip.toggleAttribute("signed-in", signedIn);
-+      });
++      };
++      const unsubscribe = lazy.VeilSignIn.subscribe(show);
++      // subscribe() only reports changes: a window opened after signing in
++      // would otherwise say "Anonymous".
++      show(lazy.VeilSignIn.account?.());
 +      win.addEventListener("unload", unsubscribe, { once: true });
 +    }
 +  },

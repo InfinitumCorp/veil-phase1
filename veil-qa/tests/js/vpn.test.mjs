@@ -1215,6 +1215,38 @@ test("a directory transport object keeps its own method; an unpublished one leav
   assert.equal(plan.method, "2022-blake3-aes-128-gcm");
 });
 
+test("a TLS node dial connects to the published address and checks the certificate by name, with no DNS", async () => {
+  let sink = null;
+  const dials = [];
+  const transport = {
+    setEventSink(s) { sink = s; },
+    openInputStream() {
+      queueMicrotask(() => sink.onTransportStatus(null, "connected"));
+      return { QueryInterface: () => ({ asyncWait() {} }) };
+    },
+    openOutputStream() { return { QueryInterface: () => ({}) }; },
+    close() {},
+  };
+  const saved = { Cc: globalThis.Cc, Ci: globalThis.Ci, Cr: globalThis.Cr, Services: globalThis.Services };
+  globalThis.Ci = { nsISocketTransport: { STATUS_CONNECTED_TO: "connected" }, nsITimer: { TYPE_ONE_SHOT: 0 } };
+  globalThis.Cr = { NS_OK: 0, NS_ERROR_ABORT: 1 };
+  globalThis.Services = { tm: { currentThread: {} } };
+  globalThis.Cc = {
+    "@mozilla.org/network/socket-transport-service;1": { getService: () => ({
+      QueryInterface: () => ({ createRoutedTransport: (...args) => { dials.push(args); return transport; } }),
+    }) },
+    "@mozilla.org/binaryinputstream;1": { createInstance: () => ({ setInputStream() {} }) },
+    "@mozilla.org/timer;1": { createInstance: () => ({ initWithCallback() {}, cancel() {} }) },
+  };
+  try {
+    const conn = await vpn.firefoxConnect({ host: "45.67.89.10", port: 443, tls: true, servername: "vpn.example.test" });
+    assert.deepEqual(dials, [[["ssl"], "vpn.example.test", 443, "45.67.89.10", 443, null, null]]);
+    conn.close();
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+});
+
 test("a node dial opens the streams before waiting, or Gecko never starts connecting", async () => {
   let sink = null;
   const opened = [];
