@@ -150,6 +150,24 @@ test("/CNDCTR/ asks SCALVS.ai on the user's behalf", async () => {
   assert.equal(asked.init.headers["X-Service-Token"], "svc");
 });
 
+test("a SCALVS.ai answer that isn't text is reported as no answer, not a crash or the wrong reason", async () => {
+  // Valid JSON of the wrong shape (a misconfigured SCALVS_INTERNAL_URL, say):
+  // a reply object with no usable toString threw inside the activity line
+  // (a 500), and null was reported as "couldn't be reached".
+  const cases = [
+    [{ ok: true, body: { reply: { toString: 1 } } }, "(No answer.)"],
+    [{ ok: true, body: null }, "(No answer.)"],
+    [{ ok: true, body: { reply: ["a"] } }, "(No answer.)"],
+    [{ ok: false, status: 502, body: null }, "SCALVS.ai couldn't answer: 502"],
+    [{ ok: false, status: 429, body: { error: { toString: 1 } } }, "SCALVS.ai couldn't answer: 429"],
+  ];
+  for (const [r, expected] of cases) {
+    const fetchImpl = async () => ({ ok: r.ok, status: r.status ?? 200, json: async () => r.body });
+    const { c, acct } = conductor({ scalvsUrl: "http://scalvs.internal", scalvsToken: "svc", fetchImpl });
+    assert.equal(await c.run(acct, "ask scalvs anything?"), `SCALVS.ai — anything?\n${expected}`);
+  }
+});
+
 test("running commands needs a Cumulus://ID sign-in", async () => {
   const { c } = conductor();
   const port = await listen(c.server, 0);

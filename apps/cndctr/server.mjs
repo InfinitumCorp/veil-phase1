@@ -90,9 +90,12 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
       const r = await fetchImpl(`${scalvsUrl}/api/ask`, { method: "POST", signal: AbortSignal.timeout(scalvsTimeoutMs),
         headers: { "Content-Type": "application/json", "X-Service-Token": scalvsToken, ...(sub ? { "X-On-Behalf-Of": sub } : {}) },
         body: JSON.stringify({ messages: [{ role: "user", content: question }] }) });
-      const data = await r.json().catch(() => ({}));
-      if (!r.ok) return `SCALVS.ai couldn't answer: ${data.error || r.status}`;
-      return data.reply || data.notice || "(No answer.)";
+      const data = await r.json().catch(() => null);
+      // Text only: JSON of another shape (null, an object for a reply) must
+      // not become "[object Object]", a thrown TypeError, or "couldn't be reached".
+      const text = key => (data && typeof data === "object" && typeof data[key] === "string" && data[key]) || "";
+      if (!r.ok) return `SCALVS.ai couldn't answer: ${text("error") || r.status}`;
+      return text("reply") || text("notice") || "(No answer.)";
     } catch {
       return "SCALVS.ai couldn't be reached.";
     }
