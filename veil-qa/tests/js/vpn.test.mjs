@@ -278,7 +278,7 @@ test("a directory entry can select Shadowsocks 2022 without dialing VLESS", () =
     servers: [{
       id: "use2-1",
       host: "vpn-use2.infinitumveilvpn.app",
-      address: "203.0.113.10",
+      address: "45.67.89.10",
       modes: ["vless-reality", "shadowsocks-2022", "vless-ws"],
       transports: [
         { protocol: "vless-reality", port: 2053 },
@@ -294,7 +294,7 @@ test("a directory entry can select Shadowsocks 2022 without dialing VLESS", () =
     directory: parsed,
   });
   assert.equal(plan.transport, "shadowsocks-2022");
-  assert.equal(plan.host, "203.0.113.10");
+  assert.equal(plan.host, "45.67.89.10");
   assert.equal(plan.port, 16080);
   assert.equal(plan.tls, false);
   assert.equal(plan.servername, null);
@@ -303,7 +303,7 @@ test("a directory entry can select Shadowsocks 2022 without dialing VLESS", () =
 
 test("HTTP CONNECT to a public node requires TLS, a public address, and a credential", () => {
   const directory = parseServerList({
-    servers: [{ host: "vpn-use2.infinitumveilvpn.app", address: "203.0.113.10", modes: ["proxy"] }],
+    servers: [{ host: "vpn-use2.infinitumveilvpn.app", address: "45.67.89.10", modes: ["proxy"] }],
   });
   assert.throws(() => planEndpoint({
     read: () => undefined,
@@ -314,7 +314,7 @@ test("HTTP CONNECT to a public node requires TLS, a public address, and a creden
     directory,
   });
   assert.equal(plan.transport, "http-connect");
-  assert.equal(plan.host, "203.0.113.10");
+  assert.equal(plan.host, "45.67.89.10");
   assert.equal(plan.port, 443);
   assert.equal(plan.tls, true);
   assert.equal(plan.servername, "vpn-use2.infinitumveilvpn.app");
@@ -329,7 +329,7 @@ test("HTTP CONNECT to a public node requires TLS, a public address, and a creden
   assert.throws(() => planEndpoint({
     read: name => ({
       "veil.vpn.server": "vpn-use2.infinitumveilvpn.app",
-      "veil.vpn.address": "203.0.113.10",
+      "veil.vpn.address": "45.67.89.10",
       "veil.vpn.port": 8443,
       "veil.vpn.username": "veil",
       "veil.vpn.password": "secret",
@@ -513,7 +513,7 @@ test("WebRTC or a direct-fallback pref keeps the tunnel from starting", async ()
     "veil.vpn.enabled": true,
     "media.peerconnection.enabled": true,
     "veil.vpn.server": "vpn-use2.infinitumveilvpn.app",
-    "veil.vpn.address": "203.0.113.10",
+    "veil.vpn.address": "45.67.89.10",
     "veil.vpn.username": "veil",
     "veil.vpn.password": "secret-credential",
   });
@@ -1042,5 +1042,16 @@ test("a server list that declares an oversized length is refused before reading 
     assert.equal(read, false);
   } finally {
     closeAll(binder.servers);
+  }
+});
+
+test("only public unicast IPv4 addresses count as a VPN node's address", () => {
+  for (const ip of ["185.220.101.4", "8.8.8.8", "198.17.255.255", "198.20.0.1", "203.0.114.1", "192.0.1.1"]) {
+    assert.equal(vpn.isPublicIpv4(ip), true, ip);
+  }
+  for (const ip of ["10.0.0.1", "127.0.0.1", "172.16.0.1", "192.168.1.1", "169.254.1.1", "100.64.0.1", "0.1.2.3",
+                    "224.0.0.1", "255.255.255.255", "192.0.0.8", "192.0.2.10", "198.18.0.1", "198.19.255.254",
+                    "198.51.100.7", "203.0.113.9", "not-an-ip"]) {
+    assert.equal(vpn.isPublicIpv4(ip), false, ip);
   }
 });

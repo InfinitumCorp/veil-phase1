@@ -16,11 +16,11 @@ VEIL-Reason: VEIL VPN must be optional, Tor must stay in front of every site, an
 ---
  browser/app/profile/000-tor-browser.js        |   4 +
  browser/components/veil/VeilBrowser.sys.mjs   |   4 +
- browser/components/veil/VeilVpn.sys.mjs       | 799 ++++++++++++++++++
+ browser/components/veil/VeilVpn.sys.mjs       | 806 ++++++++++++++++++
  browser/components/veil/VeilVpnBlake3.sys.mjs | 153 ++++
  browser/components/veil/VeilVpnTunnel.sys.mjs | 489 ++++++++++++
  browser/components/veil/moz.build             |   3 +
- 6 files changed, 1452 insertions(+)
+ 6 files changed, 1459 insertions(+)
  create mode 100644 browser/components/veil/VeilVpn.sys.mjs
  create mode 100644 browser/components/veil/VeilVpnBlake3.sys.mjs
  create mode 100644 browser/components/veil/VeilVpnTunnel.sys.mjs
@@ -76,10 +76,10 @@ index 72eaeebf963df93f80cf557e412be7f5e67ebb93..c4fb5d0b3e5d6430bd7d925ae4419da0
  };
 diff --git a/browser/components/veil/VeilVpn.sys.mjs b/browser/components/veil/VeilVpn.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2d5688e2b94c4f4d13c2f9b89e2a5562d4ebd38b
+index 0000000000000000000000000000000000000000..a99a226fbb9c9fcc037b7d1dc917c6e9debdfd98
 --- /dev/null
 +++ b/browser/components/veil/VeilVpn.sys.mjs
-@@ -0,0 +1,799 @@
+@@ -0,0 +1,806 @@
 +/* Optional VEIL VPN in front of Tor. Off unless veil.vpn.enabled is exactly
 + * true. While it is off this module does not open a socket, fetch a directory,
 + * or change Tor. While it is on, Tor's own upstream proxy is the loopback
@@ -214,6 +214,13 @@ index 0000000000000000000000000000000000000000..2d5688e2b94c4f4d13c2f9b89e2a5562
 +  if (a === 172 && b >= 16 && b <= 31) return false;
 +  if (a === 192 && b === 168) return false;
 +  if (a === 100 && b >= 64 && b <= 127) return false;
++  // IANA special-purpose blocks no VPN node is on: protocol assignments,
++  // documentation (TEST-NET-1/2/3) and benchmarking.
++  const c = Number(host.split(".")[2]);
++  if (a === 192 && b === 0 && (c === 0 || c === 2)) return false;
++  if (a === 198 && (b === 18 || b === 19)) return false;
++  if (a === 198 && b === 51 && c === 100) return false;
++  if (a === 203 && b === 0 && c === 113) return false;
 +  return true;
 +}
 +

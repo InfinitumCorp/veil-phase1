@@ -132,6 +132,13 @@ export function isPublicIpv4(host) {
   if (a === 172 && b >= 16 && b <= 31) return false;
   if (a === 192 && b === 168) return false;
   if (a === 100 && b >= 64 && b <= 127) return false;
+  // IANA special-purpose blocks no VPN node is on: protocol assignments,
+  // documentation (TEST-NET-1/2/3) and benchmarking.
+  const c = Number(host.split(".")[2]);
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return false;
+  if (a === 198 && (b === 18 || b === 19)) return false;
+  if (a === 198 && b === 51 && c === 100) return false;
+  if (a === 203 && b === 0 && c === 113) return false;
   return true;
 }
 
