@@ -68,6 +68,18 @@ def write(path: Path, data: bytes | str) -> None:
     path.write_bytes(data.encode() if isinstance(data, str) else data)
 
 
+def recolor(text: str, old: str, new: str, where: str) -> str:
+    """Replace upstream's colour; stop if upstream no longer has it.
+
+    A silent no-op would ship Tor Browser's purple in a VEIL build. A tree
+    that is already branded (re-run) holds the new text and is left as is."""
+    if old in text:
+        return text.replace(old, new)
+    if new in text:
+        return text
+    raise SystemExit(f"{where}: {old!r} not found; upstream changed, update make_branding.py")
+
+
 def brand(tree: Path, channel: str) -> list[Path]:
     name = NAMES[channel]
     d = tree / "browser" / "branding" / f"tb-{channel}"
@@ -131,11 +143,13 @@ def brand(tree: Path, channel: str) -> list[Path]:
         'pref("devtools.selfxss.count", 0);\n')
 
     manifest = (d / "firefox.VisualElementsManifest.xml").read_text(encoding="utf-8")
-    out["firefox.VisualElementsManifest.xml"] = manifest.replace("BackgroundColor='#271339'", f"BackgroundColor='{INK}'")
+    out["firefox.VisualElementsManifest.xml"] = recolor(
+        manifest, "BackgroundColor='#271339'", f"BackgroundColor='{INK}'", "firefox.VisualElementsManifest.xml")
     css = (d / "content" / "aboutDialog.css").read_text(encoding="utf-8")
-    out["content/aboutDialog.css"] = (css.replace("--about-dialog-background-color: #20123a;",
-                                                  f"--about-dialog-background-color: {INK};")
-                                         .replace("hsla(235, 43%, 10%, 0.5)", "hsla(210, 30%, 8%, 0.5)"))
+    css = recolor(css, "--about-dialog-background-color: #20123a;",
+                  f"--about-dialog-background-color: {INK};", "content/aboutDialog.css")
+    out["content/aboutDialog.css"] = recolor(css, "hsla(235, 43%, 10%, 0.5)", "hsla(210, 30%, 8%, 0.5)",
+                                             "content/aboutDialog.css")
 
     written = []
     for rel, data in sorted(out.items()):
