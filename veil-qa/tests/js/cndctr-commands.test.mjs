@@ -70,6 +70,31 @@ test("daylight-saving time zones keep the wall-clock time", () => {
   }
 });
 
+test("a time skipped by the spring-forward change runs just after it, the same in every zone", () => {
+  // 02:30 doesn't exist in New York on Sun 2025-03-09 (02:00 -> 03:00 EDT), nor
+  // 01:30 in London on Sun 2025-03-30: both run an hour later, never an hour early.
+  const ny = "America/New_York", ldn = "Europe/London", stj = "America/St_Johns";
+  assert.equal(C.zonedToUtc(2025, 3, 9, 2, 30, ny), Date.UTC(2025, 2, 9, 7, 30));    // 03:30 EDT
+  assert.equal(C.zonedToUtc(2025, 3, 30, 1, 30, ldn), Date.UTC(2025, 2, 30, 1, 30)); // 02:30 BST
+  assert.equal(C.zonedToUtc(2025, 3, 9, 2, 30, stj), Date.UTC(2025, 2, 9, 6, 0));    // 03:30 NDT
+  const s = { type: "daily", time: "02:30" };
+  const t = C.nextRun(s, Date.UTC(2025, 2, 8, 12), ny);
+  assert.equal(local(t, ny), "2025-3-9 3:30 sunday");
+  assert.equal(local(C.nextRun(s, t, ny), ny), "2025-3-10 2:30 monday");
+  // Times that exist are unchanged, on both sides of the change.
+  assert.equal(C.zonedToUtc(2025, 3, 9, 1, 30, ny), Date.UTC(2025, 2, 9, 6, 30));
+  assert.equal(C.zonedToUtc(2025, 3, 9, 3, 0, ny), Date.UTC(2025, 2, 9, 7, 0));
+});
+
+test("a time that happens twice when the clocks go back runs at the first of the two", () => {
+  const ny = "America/New_York";                 // Sun 2026-11-01 01:00-02:00 happens twice
+  assert.equal(C.zonedToUtc(2026, 11, 1, 1, 30, ny), Date.UTC(2026, 10, 1, 5, 30)); // 01:30 EDT
+  const s = { type: "daily", time: "01:30" };
+  const first = C.nextRun(s, Date.UTC(2026, 9, 31, 12), ny);
+  assert.equal(first, Date.UTC(2026, 10, 1, 5, 30));
+  assert.equal(local(C.nextRun(s, first, ny), ny), "2026-11-2 1:30 monday");      // not again at 01:30 EST
+});
+
 test("actions", () => {
   assert.deepEqual(C.parseAction("note: buy milk"), { type: "note", text: "buy milk" });
   assert.deepEqual(C.parseAction("ask SCALVS.ai what is Tor?"), { type: "ask", text: "what is Tor?" });

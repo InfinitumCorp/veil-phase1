@@ -20,9 +20,16 @@ export function validTimeZone(tz) {
 }
 
 /** Wall-clock parts of an instant in a time zone. */
+const formatters = new Map();   // one per zone: building one is far slower than using it
+
 export function zonedParts(ms, tz) {
-  const f = new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "numeric",
-    day: "numeric", hour: "numeric", minute: "numeric", weekday: "long" });
+  let f = formatters.get(tz);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "numeric",
+      day: "numeric", hour: "numeric", minute: "numeric", weekday: "long" });
+    if (formatters.size >= 64) formatters.clear();
+    formatters.set(tz, f);
+  }
   const p = Object.fromEntries(f.formatToParts(new Date(ms)).map(x => [x.type, x.value]));
   return { y: +p.year, m: +p.month, d: +p.day, h: +p.hour, mi: +p.minute, weekday: DAYS.indexOf(p.weekday.toLowerCase()) };
 }
@@ -32,13 +39,21 @@ function offsetAt(ms, tz) {
   return Date.UTC(p.y, p.m - 1, p.d, p.h, p.mi) - Math.floor(ms / MS.minute) * MS.minute;
 }
 
-/** The instant a wall-clock time happens in a time zone. */
+/** The instant a wall-clock time happens in a time zone. A time that happens
+ *  twice (clocks go back) is the first of the two. A time the clocks skip
+ *  (spring forward) is read with the offset from before the change, so it
+ *  lands just after it: 02:30 on a 02:00 -> 03:00 night is 03:30, in every
+ *  zone (west of UTC it was 01:30, an hour early). */
 export function zonedToUtc(y, m, d, h, mi, tz) {
   const guess = Date.UTC(y, m - 1, d, h, mi);
-  let t = guess - offsetAt(guess, tz);
-  const again = guess - offsetAt(t, tz);
-  if (again !== t) t = again;
-  return t;
+  const before = offsetAt(guess - MS.day, tz), after = offsetAt(guess + MS.day, tz);
+  const hits = [guess - before, guess - after].filter(t => {
+    const p = zonedParts(t, tz);
+    return p.y === y && p.m === m && p.d === d && p.h === h && p.mi === mi;
+  });
+  if (hits.length) return Math.min(...hits);
+  // Neither offset gives this wall-clock time: the clocks skipped it.
+  return guess - before;
 }
 
 /** Next run strictly after `after` (ms) for a schedule. */
