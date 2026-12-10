@@ -54,12 +54,34 @@ def _names_git_dir(part: str) -> bool:
     return name == ".git" or re.fullmatch(r"git~\d+", name) is not None
 
 
+def check_manifest(manifest) -> None:
+    """{repo, commit, tag: text, files: [{path, id: 40 hex, mode?}]}, or ValueError."""
+    if not isinstance(manifest, dict):
+        raise ValueError("MANIFEST.json is not an object")
+    for field in ("repo", "commit", "tag"):
+        if not isinstance(manifest.get(field), str) or not manifest[field]:
+            raise ValueError(f"MANIFEST.json: {field} missing or not text")
+    files = manifest.get("files")
+    if not isinstance(files, list) or not files:
+        raise ValueError("MANIFEST.json: files missing or not a list")
+    seen = set()
+    for e in files:
+        if not isinstance(e, dict) or not isinstance(e.get("id"), str) or not re.fullmatch(r"[0-9a-f]{40}", e["id"]):
+            raise ValueError(f"MANIFEST.json: bad file entry {e!r}")
+        if e.get("mode", "100644") not in ("100644", "100755"):
+            raise ValueError(f"MANIFEST.json: {e.get('path')!r} has mode {e.get('mode')!r}")
+        if e.get("path") in seen:
+            raise ValueError(f"MANIFEST.json: {e.get('path')!r} listed twice")
+        seen.add(e.get("path"))
+
+
 def load(tar_path: Path) -> tuple[dict, dict[str, bytes]]:
     with tarfile.open(tar_path) as tar:
         members = {m.name: m for m in tar.getmembers() if m.isfile()}
         if "MANIFEST.json" not in members:
             raise ValueError("MANIFEST.json missing")
         manifest = json.loads(tar.extractfile(members["MANIFEST.json"]).read())
+        check_manifest(manifest)
         data = {}
         for entry in manifest["files"]:
             path = entry["path"]
@@ -125,5 +147,8 @@ def import_subset(tar_path: Path, work: Path) -> str:
 if __name__ == "__main__":
     if len(sys.argv) != 3:
         sys.exit(__doc__.strip().splitlines()[-1])
-    commit = import_subset(Path(sys.argv[1]), Path(sys.argv[2]))
+    try:
+        commit = import_subset(Path(sys.argv[1]), Path(sys.argv[2]))
+    except (ValueError, OSError, tarfile.TarError, subprocess.CalledProcessError) as exc:
+        sys.exit(f"import_upstream_subset: {exc}")
     print(f"imported and verified subset of {commit}")
