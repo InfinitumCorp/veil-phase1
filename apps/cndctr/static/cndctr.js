@@ -4,6 +4,9 @@
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   let user = null;
   let seen = 0;                      // newest activity time already shown
+  // The first look only sets where the feed starts. Then everything newer is
+  // shown, also when the account had no activity at all (seen stays 0).
+  let started = false;
 
   function showTasks(tasks) {
     const box = document.getElementById("tasks");
@@ -25,9 +28,10 @@
     const fresh = (activity || []).filter(a => a.at > seen).reverse();
     for (const a of fresh) {
       if (ownLine !== null && a.text === ownLine) { ownLine = null; continue; }
-      if (seen) Infinitum.bubble(feed, "app", a.text);
+      if (started) Infinitum.bubble(feed, "app", a.text);
     }
     if (activity && activity.length) seen = Math.max(seen, activity[0].at);
+    started = true;
   }
 
   async function refresh() {

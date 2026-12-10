@@ -13,6 +13,7 @@ const source = fs.readFileSync(path.join(root, "apps/cndctr/static/cndctr.js"), 
 function page(answers) {
   const shown = [];
   let send = null;
+  let poll = null;
   const el = () => ({ hidden: false, replaceChildren() {}, append() {} });
   const elements = { feed: el(), tasks: el(), "task-list": el(), who: el(), cmd: el(), q: el() };
   const Infinitum = {
@@ -26,10 +27,10 @@ function page(answers) {
     Infinitum, Intl, Math,
     document: { getElementById: id => elements[id], createElement: () => ({}) },
     sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
-    setInterval: () => 0,
+    setInterval: fn => { poll = fn; return 0; },
   });
   vm.runInContext(source, context);
-  return { shown, send: text => send(text) };
+  return { shown, send: text => send(text), poll: () => poll() };
 }
 
 const settle = () => new Promise(r => setTimeout(r, 0));
@@ -56,4 +57,34 @@ test("a reminder that fired while a command ran is shown, and the command's own 
     "app: SCALVS.ai — what changed?\nnothing",
     "app: Reminder: stretch",
   ]);
+});
+
+test("a new account's first reminder shows up when it fires, though the feed started empty", async () => {
+  const user = { sub: "u", name: "U" };
+  let activity = [];
+  const p = page(apiPath => {
+    if (apiPath === "/api/state") return { user, tasks: [], activity };
+    return { reply: "OK, I'll remind you to stretch, in 1 minute.", tasks: [{ text: "stretch" }], activity };   // scheduling logs nothing
+  });
+  await settle();
+  await p.send("in 1 minute remind me to stretch");
+  activity = [{ at: 5000, kind: "remind", text: "Reminder: stretch" }];
+  await p.poll();
+  await settle();
+  assert.deepEqual(p.shown, [
+    "user: in 1 minute remind me to stretch",
+    "app: OK, I'll remind you to stretch, in 1 minute.",
+    "app: Reminder: stretch",
+  ]);
+  await p.poll();
+  await settle();
+  assert.equal(p.shown.length, 3);                                  // shown once
+});
+
+test("activity from before the page opened is not replayed", async () => {
+  const p = page(() => ({ user: { sub: "u" }, tasks: [], activity: [{ at: 1000, kind: "remind", text: "Reminder: old" }] }));
+  await settle();
+  await p.poll();
+  await settle();
+  assert.deepEqual(p.shown, []);
 });
