@@ -18,7 +18,9 @@ struct WebPrivacyPlan: Equatable {
     static let veil = WebPrivacyPlan(
         persistentStore: WebDataPolicy.persistentByDefault,
         javascriptCanOpenWindowsAutomatically: false,
-        fraudulentWebsiteWarning: true,
+        // Safari's check runs in a system service, outside the Tor proxy,
+        // and its lookups depend on the addresses being visited.
+        fraudulentWebsiteWarning: false,
         siteSpecificQuirks: false,
         elementFullscreen: false,
         mediaPlaybackRequiresUserAction: true,
