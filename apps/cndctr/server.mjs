@@ -179,7 +179,13 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
         if (!String(req.headers["content-type"] || "").startsWith("application/json")) return json(res, 415, { error: "Send JSON." });
         const user = auth.user(ctx);
         if (!user) return json(res, 401, { error: "Sign in with Cumulus://ID to run commands." });
-        const body = await readBody(req);
+        // Errors are JSON with the reason: the panel shows `error`, and a
+        // plain-text body left it with only "Request failed (413)".
+        let body;
+        try { body = await readBody(req); } catch (err) {
+          if (!err.status || err.status >= 500) throw err;
+          return json(res, err.status, { error: err.status === 413 ? "That command is too long." : "Send a JSON object." });
+        }
         const acct = account(user.sub);
         if (typeof body.tz === "string" && validTimeZone(body.tz)) acct.tz = body.tz;
         const reply = await run(acct, String(body.text || ""));

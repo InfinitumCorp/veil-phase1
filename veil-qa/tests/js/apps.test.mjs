@@ -387,3 +387,23 @@ test("SCALVS.ai's errors reach the panel and /CNDCTR/ as JSON with the reason, n
     server.closeAllConnections?.();
   }
 });
+
+test("/CNDCTR/'s command errors reach the panel as JSON with the reason, not a bare status", async () => {
+  const { c } = conductor();
+  c.auth.user = () => ({ sub: "user-1", name: "Test" });       // signed in
+  const port = await listen(c.server, 0);
+  const post = body => fetch(`http://127.0.0.1:${port}/api/command`, { method: "POST", headers: { "Content-Type": "application/json" }, body });
+  try {
+    const ok = await post('{"text":"help"}');
+    assert.equal(ok.status, 200);
+    const bad = await post("{not json");
+    assert.equal(bad.status, 400);
+    assert.equal((await bad.json()).error, "Send a JSON object.");
+    const big = await post(JSON.stringify({ text: "x".repeat(70 * 1024) }));
+    assert.equal(big.status, 413);
+    assert.equal((await big.json()).error, "That command is too long.");
+  } finally {
+    c.server.close();
+    c.server.closeAllConnections?.();
+  }
+});
