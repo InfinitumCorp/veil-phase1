@@ -114,7 +114,7 @@ test("a second app signs in without a password (single sign-on)", async () => {
     headers: { "Content-Type": "application/x-www-form-urlencoded", Authorization: "Basic " + Buffer.from("scalvs:s3cret-for-tests-only").toString("base64") },
     body: new URLSearchParams({ grant_type: "authorization_code", code: loc.searchParams.get("code"), redirect_uri: APP_CB, code_verifier: verifier }) });
   assert.equal(tok.status, 200);
-  const { id_token } = await tok.json();
+  const { id_token, access_token } = await tok.json();
   const jwks = await (await fetch(`${issuer}/jwks.json`)).json();
   const claims = verifyJwt(id_token, jwks, { issuer, audience: "scalvs", nonce: "nn" });
   assert.equal(claims.email, "sso@example.com");
@@ -124,6 +124,9 @@ test("a second app signs in without a password (single sign-on)", async () => {
     headers: { "Content-Type": "application/x-www-form-urlencoded", Authorization: "Basic " + Buffer.from("scalvs:s3cret-for-tests-only").toString("base64") },
     body: new URLSearchParams({ grant_type: "authorization_code", code: loc.searchParams.get("code"), redirect_uri: APP_CB, code_verifier: verifier }) });
   assert.equal(again.status, 400);
+  // ...and the replay revokes the token the code already bought.
+  const info = await fetch(`${issuer}/userinfo`, { headers: { Authorization: `Bearer ${access_token}` } });
+  assert.equal(info.status, 401);
 });
 
 test("unregistered return addresses are never redirected to", async () => {

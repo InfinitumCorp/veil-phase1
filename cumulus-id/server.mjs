@@ -386,7 +386,15 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       if (!client) return err(401, "invalid_client");
       if (body.grant_type !== "authorization_code") return err(400, "unsupported_grant_type");
       const entry = codes.get(body.code);
-      codes.delete(body.code);                              // single use
+      if (entry?.used) {
+        // A code presented twice may have been stolen: the token it already
+        // bought is revoked too (RFC 6749 4.1.2).
+        codes.delete(body.code);
+        if (entry.accessToken) accessTokens.delete(entry.accessToken);
+        return err(400, "invalid_grant");
+      }
+      // Single use: kept (until it expires) only to recognise a replay.
+      if (entry) entry.used = true;
       if (!entry || entry.exp < Date.now()) return err(400, "invalid_grant");
       if (entry.client_id !== client.client_id || entry.redirect_uri !== body.redirect_uri) return err(400, "invalid_grant");
       if (entry.code_challenge) {
@@ -407,6 +415,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       }, key);
       const accessToken = randomToken();
       accessTokens.set(accessToken, { sub: user.id, clientId: client.client_id, scope: entry.scope, exp: Date.now() + TOKEN_TTL_S * 1000 });
+      entry.accessToken = accessToken;
       json(res, 200, { access_token: accessToken, token_type: "Bearer", expires_in: TOKEN_TTL_S, id_token: idToken, scope: entry.scope });
     } },
 
