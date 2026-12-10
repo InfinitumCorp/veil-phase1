@@ -3,6 +3,7 @@
   const feed = document.getElementById("feed");
   const history = [];               // this conversation, in this page only
   let busy = false;
+  let queued = null;                // a prompt from the address bar that came while busy
 
   // The server reads only the last 20 messages, 4000 characters each, and
   // takes at most 64 KiB. Sending the whole conversation would, after enough
@@ -38,6 +39,7 @@
       history.pop();
     } finally {
       busy = false;
+      if (queued) { const next = queued; queued = null; ask(next); }
     }
   }
 
@@ -52,4 +54,6 @@
 
   const prompt = Infinitum.takePrompt();      // from "@scalvs …" in the address bar
   if (prompt) ask(prompt);
+  // "@scalvs …" again while SCALVS.ai is open: asked now, or after the answer that is coming.
+  Infinitum.onNewPrompt(text => { if (busy) queued = text; else ask(text); });
 })();

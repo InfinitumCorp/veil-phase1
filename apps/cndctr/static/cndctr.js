@@ -73,4 +73,5 @@
   } catch { /* storage blocked */ }
   const prompt = Infinitum.takePrompt() || (user ? pending : "");   // from "@cndctr …", or held until sign-in
   if (prompt) run(prompt);
+  Infinitum.onNewPrompt(run);                // "@cndctr …" again while /CNDCTR/ is open
 })();

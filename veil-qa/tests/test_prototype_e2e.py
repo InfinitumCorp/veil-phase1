@@ -85,6 +85,16 @@ def test_veil_prototype_end_to_end(demo):
         assert panel.locator(".msg.user").inner_text() == "what is Tor?"
         panel.locator(".msg.notice, .msg.app:not(.thinking)").first.wait_for()
 
+        # Again while SCALVS.ai is open: only the #fragment changes, so the
+        # page isn't reloaded (the first question stays), and it's still asked.
+        page.fill("#address", "")
+        page.click("#address")
+        page.keyboard.type("@scalvs and onion services?")
+        page.keyboard.press("Enter")
+        panel.locator(".msg.user >> nth=1").wait_for()
+        assert panel.locator(".msg.user").all_inner_texts() == ["what is Tor?", "and onion services?"]
+        panel.locator(".msg.notice, .msg.app:not(.thinking)").nth(1).wait_for()
+
         # Sign In: register at Cumulus://ID and come back signed in.
         start.locator("#signin").click()
         cid = page.frame_locator(".pages iframe >> nth=1")

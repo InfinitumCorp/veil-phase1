@@ -18,11 +18,12 @@ class Target {
   }
 }
 
-function load() {
-  const window = new Target();
+function load(page = {}) {
+  const window = page.window || new Target();
+  const location = page.location || { hash: "", pathname: "/", search: "", origin: "http://app.test" };
   const context = vm.createContext({
-    window, location: { hash: "", pathname: "/", search: "", origin: "http://app.test" },
-    history: { replaceState() {} }, BroadcastChannel: class { set onmessage(_) {} },
+    window, location,
+    history: { replaceState() { location.hash = ""; } }, BroadcastChannel: class { set onmessage(_) {} },
   });
   vm.runInContext(`${source}\nthis.Infinitum = Infinitum;`, context);
   return context.Infinitum;
@@ -101,4 +102,21 @@ test("Enter that confirms an input-method candidate does not send", () => {
   assert.equal(textarea.value, "東京");
   textarea.fire("keydown", { key: "Enter", shiftKey: false, isComposing: false });
   assert.deepEqual(sent, ["東京"]);
+});
+
+test("a prompt sent while the app is already open reaches it (only the #fragment changes, so no reload)", () => {
+  const window = new Target();
+  const location = { hash: "#prompt=first", pathname: "/", search: "", origin: "http://app.test" };
+  const Infinitum = load({ window, location });
+  assert.equal(Infinitum.takePrompt(), "first");
+  assert.equal(location.hash, "");
+  const later = [];
+  Infinitum.onNewPrompt(text => later.push(text));
+  location.hash = "#prompt=" + encodeURIComponent("what is Tor?");
+  window.fire("hashchange");
+  location.hash = "#somewhere-else";                       // not a prompt: ignored
+  window.fire("hashchange");
+  location.hash = "#prompt=" + encodeURIComponent("what is Tor?");   // the same question again still counts
+  window.fire("hashchange");
+  assert.deepEqual(later, ["what is Tor?", "what is Tor?"]);
 });

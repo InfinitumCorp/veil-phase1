@@ -13,22 +13,23 @@ const SRC = readFileSync(path.join(here, "../../../apps/scalvs/static/scalvs.js"
 
 function load(reply) {
   const sent = [];
-  let onSend;
+  let onSend, onPrompt;
   const node = () => ({ classList: { add() {} }, remove() {} });
   const Infinitum = {
     api: async (url, body) => {
       if (url === "/api/me") return { user: null };
       sent.push(JSON.parse(JSON.stringify(body)));
-      return { reply: reply(body) };
+      return { reply: await reply(body) };
     },
     bubble: () => node(),
     composer: (_form, _ta, fn) => { onSend = fn; },
     renderWho() {},
     takePrompt: () => "",
+    onNewPrompt: fn => { onPrompt = fn; },
   };
   vm.runInContext(SRC, vm.createContext({ document: { getElementById: () => node() }, Infinitum, TextEncoder }));
   const ask = async text => { assert.equal(onSend(text), true); await new Promise(r => setTimeout(r, 0)); };
-  return { sent, ask };
+  return { sent, ask, prompt: text => onPrompt(text) };
 }
 
 test("a long conversation keeps fitting in a request, so the chat never gets stuck on 'too long'", async () => {
@@ -52,4 +53,20 @@ test("a short conversation is sent whole", async () => {
   assert.deepEqual(sent.at(-1).messages, [
     { role: "user", content: "one" }, { role: "assistant", content: "ok" }, { role: "user", content: "two" },
   ]);
+});
+
+test("'@scalvs …' while SCALVS.ai is open is asked, and one that comes mid-answer waits its turn", async () => {
+  let release;
+  const gate = new Promise(r => { release = r; });
+  const { sent, prompt } = load(() => "ok");
+  prompt("first");                                   // asked at once
+  assert.deepEqual(sent.map(b => b.messages.at(-1).content), ["first"]);
+  const slow = load(async () => { await gate; return "ok"; });
+  slow.prompt("one");
+  slow.prompt("two");                                // comes while "one" is being answered
+  assert.equal(slow.sent.length, 1);
+  release();
+  await new Promise(r => setTimeout(r, 0));
+  await new Promise(r => setTimeout(r, 0));
+  assert.deepEqual(slow.sent.map(b => b.messages.at(-1).content), ["one", "two"]);
 });

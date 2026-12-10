@@ -10,6 +10,19 @@ const Infinitum = (() => {
     try { return decodeURIComponent(m[1]).slice(0, 2000); } catch { return ""; }
   }
 
+  /**
+   * A request typed in the address bar while the app is already open in the
+   * panel: VEIL loads the same address with a new #prompt=..., which only
+   * changes the fragment, so the page isn't reloaded and takePrompt() at
+   * start-up never sees it. fn gets each such prompt.
+   */
+  function onNewPrompt(fn) {
+    window.addEventListener("hashchange", () => {
+      const prompt = takePrompt();
+      if (prompt) fn(prompt);
+    });
+  }
+
   /** Sign in with Cumulus://ID right in the panel; it comes back here signed in. */
   function signIn() {
     location.href = "/auth/login";
@@ -97,5 +110,5 @@ const Infinitum = (() => {
     sync();
   }
 
-  return { takePrompt, signIn, api, renderWho, bubble, composer };
+  return { takePrompt, onNewPrompt, signIn, api, renderWho, bubble, composer };
 })();

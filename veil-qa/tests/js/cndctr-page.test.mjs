@@ -14,6 +14,7 @@ function page(answers) {
   const shown = [];
   let send = null;
   let poll = null;
+  let onPrompt = null;
   const el = () => ({ hidden: false, replaceChildren() {}, append() {} });
   const elements = { feed: el(), tasks: el(), "task-list": el(), who: el(), cmd: el(), q: el() };
   const Infinitum = {
@@ -22,6 +23,7 @@ function page(answers) {
     renderWho() {},
     composer: (form, textarea, onSend) => { send = onSend; },
     takePrompt: () => "",
+    onNewPrompt: fn => { onPrompt = fn; },
   };
   const context = vm.createContext({
     Infinitum, Intl, Math,
@@ -30,7 +32,7 @@ function page(answers) {
     setInterval: fn => { poll = fn; return 0; },
   });
   vm.runInContext(source, context);
-  return { shown, send: text => send(text), poll: () => poll() };
+  return { shown, send: text => send(text), poll: () => poll(), prompt: text => onPrompt(text) };
 }
 
 const settle = () => new Promise(r => setTimeout(r, 0));
@@ -87,4 +89,13 @@ test("activity from before the page opened is not replayed", async () => {
   await p.poll();
   await settle();
   assert.deepEqual(p.shown, []);
+});
+
+test("'@cndctr …' while /CNDCTR/ is open runs the command", async () => {
+  const p = page((apiPath, body) => apiPath === "/api/state"
+    ? { user: { sub: "u" }, tasks: [], activity: [] }
+    : { reply: `ran ${body.text}`, tasks: [], activity: [] });
+  await settle();
+  await p.prompt("list");
+  assert.deepEqual(p.shown, ["user: list", "app: ran list"]);
 });
