@@ -182,6 +182,19 @@ test("passwords are stored as scrypt hashes, never in the clear", () => {
   assert.ok(!checkPassword("wrong", h));
 });
 
+test("a damaged password record never verifies and never throws", () => {
+  const [, N, r, p, salt] = hashPassword("another long password").split("$");
+  for (const stored of [
+    `scrypt$${N}$${r}$${p}$${salt}$`,              // empty hash: would compare equal to an empty result
+    `scrypt$${N}$${r}$${p}$$`,
+    `scrypt$${N}$${r}$${p}`,
+    `scrypt$3$${r}$${p}$${salt}$${"A".repeat(43)}`, // N not a power of two
+    "", "plain-text-password", undefined, null,
+  ]) {
+    assert.equal(checkPassword("anything at all", stored), false, String(stored));
+  }
+});
+
 test("registration rules", () => {
   assert.equal(validateRegistration({ name: "A", email: "a@b.co", password: "0123456789", confirm: "0123456789" }).errors.length, 0);
   assert.ok(validateRegistration({ name: "", email: "nope", password: "short", confirm: "x" }).errors.length >= 4);

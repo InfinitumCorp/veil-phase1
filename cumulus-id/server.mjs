@@ -46,11 +46,20 @@ export function hashPassword(password) {
 }
 
 export function checkPassword(password, stored) {
-  const [alg, N, r, p, salt, hash] = String(stored).split("$");
-  if (alg !== "scrypt") return false;
+  const parts = String(stored).split("$");
+  if (parts.length !== 6 || parts[0] !== "scrypt") return false;
+  const [, N, r, p, salt, hash] = parts;
   const expected = Buffer.from(hash, "base64url");
-  const got = crypto.scryptSync(password, Buffer.from(salt, "base64url"), expected.length, { N: +N, r: +r, p: +p });
-  return crypto.timingSafeEqual(expected, got);
+  const saltBytes = Buffer.from(salt, "base64url");
+  // A damaged record must never verify: an empty hash would make any
+  // password "match" (two empty buffers compare equal).
+  if (expected.length < 16 || saltBytes.length < 8) return false;
+  try {
+    const got = crypto.scryptSync(password, saltBytes, expected.length, { N: +N, r: +r, p: +p, maxmem: 256 * 1024 * 1024 });
+    return crypto.timingSafeEqual(expected, got);
+  } catch {
+    return false;                                   // bad cost parameters in the record
+  }
 }
 
 // A real hash to compare against when the email is unknown, so a missing
