@@ -31,6 +31,18 @@ test("relative times", () => {
   assert.equal(C.parseCommand("in 3 days note x", NOW, TZ).schedule.at, NOW + 3 * 86_400_000);
 });
 
+test("'in N days' keeps the local clock time across a daylight-saving change", () => {
+  const ny = "America/New_York";
+  const before = Date.UTC(2026, 2, 7, 14, 0, 30);           // Sat 2026-03-07 09:00:30 EST; clocks go forward on the 8th
+  const at = C.parseCommand("in 1 day note x", before, ny).schedule.at;
+  assert.equal(local(at, ny), "2026-3-8 9:00 sunday");
+  assert.equal(at, Date.UTC(2026, 2, 8, 13, 0, 30));      // 23 h later, seconds kept
+  const fall = Date.UTC(2026, 9, 31, 13, 0);                // Sat 2026-10-31 09:00 EDT; clocks go back on Nov 1
+  assert.equal(local(C.parseCommand("in 2 days note x", fall, ny).schedule.at, ny), "2026-11-2 9:00 monday");
+  // Hours stay elapsed time.
+  assert.equal(C.parseCommand("in 24 hours note x", before, ny).schedule.at, before + 86_400_000);
+});
+
 test("'at' is the next time that clock time comes round, in the user's zone", () => {
   assert.equal(local(C.parseCommand("at 10pm note x", NOW, TZ).schedule.at), "2026-11-5 22:00 thursday");
   assert.equal(local(C.parseCommand("at 9 note x", NOW, TZ).schedule.at), "2026-11-6 9:00 friday");

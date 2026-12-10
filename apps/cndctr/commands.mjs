@@ -141,10 +141,21 @@ export function parseCommand(input, now, tz) {
   if ((m = /^now (.+)$/i.exec(text))) {
     schedule = once(now); rest = m[1];
   } else if ((m = /^in (\d{1,4}) ?(minutes?|mins?|m|hours?|hrs?|h|days?|d) (.+)$/i.exec(text))) {
-    const unit = m[2][0].toLowerCase() === "m" ? MS.minute : m[2][0].toLowerCase() === "h" ? MS.hour : MS.day;
+    const u = m[2][0].toLowerCase();
     const n = +m[1];
     if (n < 1) return { kind: "error", message: "Use a time at least 1 minute from now." };
-    schedule = once(now + n * unit); rest = m[3];
+    if (u === "d") {
+      // Days are calendar days in the user's zone: "in 1 day" at 9:00 is 9:00
+      // tomorrow, also across a daylight-saving change (24 h would be 8:00 or 10:00).
+      const p = zonedParts(now, tz);
+      const day = new Date(Date.UTC(p.y, p.m - 1, p.d + n));
+      const at = zonedToUtc(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), p.h, p.mi, tz)
+        + (now % MS.minute + MS.minute) % MS.minute;
+      schedule = once(at);
+    } else {
+      schedule = once(now + n * (u === "m" ? MS.minute : MS.hour));
+    }
+    rest = m[3];
   } else if ((m = AT.exec(text))) {
     const time = parseTime(m[1]);
     if (!time) return { kind: "error", message: `I don't understand the time "${m[1]}".` };
