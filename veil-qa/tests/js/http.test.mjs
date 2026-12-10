@@ -8,7 +8,7 @@ import path from "node:path";
 import url from "node:url";
 
 const root = path.join(path.dirname(url.fileURLToPath(import.meta.url)), "../../..");
-const { createApp, send, signer, readBody, json, jsonStore, persistentSecret } = await import(url.pathToFileURL(path.join(root, "infinitum-common/http.mjs")).href);
+const { createApp, send, signer, readBody, json, jsonStore, persistentSecret, listen } = await import(url.pathToFileURL(path.join(root, "infinitum-common/http.mjs")).href);
 
 /** Send one raw request line (Node's client would refuse these) and return the response text. */
 function rawRequest(port, target) {
@@ -111,4 +111,16 @@ test("an empty or truncated secret file is replaced, never used as the key", () 
       assert.equal(fs.readFileSync(path.join(dir, "cookie.key"), "utf8"), next);
     }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("listen rejects when the port is taken, instead of crashing the process", async () => {
+  const first = createApp({ name: "t1", routes: [], log: false });
+  const port = await listen(first, 0);
+  const second = createApp({ name: "t2", routes: [], log: false });
+  try {
+    await assert.rejects(listen(second, port), err => err.code === "EADDRINUSE" && err.message.includes(String(port)));
+    assert.equal(second.listenerCount("error"), 0);
+  } finally {
+    first.close();
+  }
 });

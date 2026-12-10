@@ -214,5 +214,14 @@ export function jsonStore(file, initial) {
 export const randomToken = (bytes = 32) => crypto.randomBytes(bytes).toString("base64url");
 
 export function listen(server, port, host = process.env.INFINITUM_LISTEN_HOST || "127.0.0.1") {
-  return new Promise(resolve => server.listen(port, host, () => resolve(server.address().port)));
+  // A port already in use (EADDRINUSE) rejects, instead of an unhandled
+  // 'error' event that kills the process with no word about which service.
+  return new Promise((resolve, reject) => {
+    const failed = err => reject(Object.assign(err, { message: `cannot listen on ${host}:${port}: ${err.message}` }));
+    server.once("error", failed);
+    server.listen(port, host, () => {
+      server.off("error", failed);
+      resolve(server.address().port);
+    });
+  });
 }
