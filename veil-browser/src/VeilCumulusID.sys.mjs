@@ -98,7 +98,11 @@ export function checkClaims(claims, { issuer, clientId, nonce, nowS }) {
   if (claims.iss !== issuer) throw new CumulusIDError("ID token is from the wrong issuer");
   const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
   if (!aud.includes(clientId)) throw new CumulusIDError("ID token is not for VEIL");
-  if (aud.length > 1 && claims.azp !== clientId) throw new CumulusIDError("ID token azp is not VEIL");
+  // Several audiences: azp must name VEIL. One audience: an azp, if present,
+  // must still name VEIL (OIDC Core 3.1.3.7), not another client.
+  if ((aud.length > 1 || claims.azp !== undefined) && claims.azp !== clientId) {
+    throw new CumulusIDError("ID token azp is not VEIL");
+  }
   if (typeof claims.exp !== "number" || claims.exp + CLOCK_SKEW_S < nowS) throw new CumulusIDError("ID token has expired");
   if (typeof claims.iat === "number" && claims.iat - CLOCK_SKEW_S > nowS) throw new CumulusIDError("ID token is from the future");
   if (claims.nonce !== nonce) throw new CumulusIDError("ID token nonce does not match");

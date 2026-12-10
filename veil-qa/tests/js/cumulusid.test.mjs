@@ -117,6 +117,8 @@ for (const [label, claims, pattern] of [
   ["an expired token", { exp: Math.floor(NOW / 1000) - 3600 }, /expired/],
   ["a replayed nonce", { nonce: "old-nonce" }, /nonce/],
   ["no subject", { sub: "" }, /subject/],
+  ["several audiences and no azp", { aud: [CID.client_id, "other"] }, /azp/],
+  ["an azp naming another client", { azp: "other" }, /azp/],
 ]) {
   test(`refuses an ID token with ${label}`, async () => {
     const s = setup({ claims });
@@ -125,6 +127,14 @@ for (const [label, claims, pattern] of [
     assert.ok(!s.client.signedIn());
   });
 }
+
+test("an ID token whose azp names VEIL is accepted, with one or several audiences", async () => {
+  for (const claims of [{ azp: CID.client_id }, { aud: ["other", CID.client_id], azp: CID.client_id }]) {
+    const s = setup({ claims });
+    await s.client.handleRedirect(s.redirect(await s.begin()));
+    assert.ok(s.client.signedIn());
+  }
+});
 
 test("a redirect can be used only once", async () => {
   const s = setup();
