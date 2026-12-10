@@ -57,6 +57,10 @@ files the patches touch, by git blob id, and import them with
 hash doesn't match. Point `VEIL_UPSTREAM_SUBSET` at the result and
 `VEIL_UPSTREAM_TBB` at a tor-browser-build clone with tag `tbb-16.0-build1`.
 
+Without either tree, `python3 veil-browser/tools/refresh_new_files.py` copies the
+current sources into the files the series itself adds (it leaves alone any file a
+later patch edits). `veil-qa/tests/test_patches.py` fails while the series is stale.
+
 ## Still to check on a full build
 
 - Recut `patches/pending` with `cut_patches.py` once the upstream tree is

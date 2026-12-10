@@ -4,6 +4,8 @@
   const statusBox = document.getElementById("tor-status");
   const statusText = document.getElementById("tor-status-text");
 
+  const STATUS_POLL_MS = 3000;
+
   // VEIL never falls back to a direct connection, so "not connected" means
   // nothing loads until Tor is back.
   const STATUS_TEXT = {
@@ -16,8 +18,13 @@
 
   VeilBridge.on("VEIL:TorStatus", ({ state }) => {
     const known = Object.prototype.hasOwnProperty.call(STATUS_TEXT, state);
-    statusBox.dataset.state = known ? state : "unknown";
-    statusText.textContent = known ? STATUS_TEXT[state] : "Tor status unknown";
+    const shown = known ? state : "unknown";
+    const text = known ? STATUS_TEXT[state] : "Tor status unknown";
+    // Only on a change: this is a live region, and rewriting the same text
+    // would have a screen reader announce it every few seconds.
+    if (statusBox.dataset.state === shown && statusText.textContent === text) return;
+    statusBox.dataset.state = shown;
+    statusText.textContent = text;
   });
 
   const registry = (typeof VEIL_REGISTRY === "object" && VEIL_REGISTRY) || {};
@@ -177,6 +184,10 @@
   document.getElementById("new-circuit").addEventListener("click", () => VeilBridge.send("VEIL:NewCircuit"));
 
   VeilBridge.send("VEIL:GetTorStatus");
+  // The browser answers when asked: keep asking, or a page opened while Tor
+  // was still connecting says so for good, and one opened before the
+  // connection was lost keeps saying "Connected".
+  if (VeilBridge.native) setInterval(() => VeilBridge.send("VEIL:GetTorStatus"), STATUS_POLL_MS);
   VeilBridge.send("VEIL:GetBookmarks");
   VeilBridge.send("VEIL:GetAccount");
 })();

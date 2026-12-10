@@ -191,3 +191,38 @@ def test_new_keeps_the_last_series_entry_when_it_has_no_newline(tmp_path):
     (d / "series").write_text("0001-a.patch", encoding="utf-8")
     assert veil_patches.new(d, "chrome", "Next one") == 0
     assert (d / "series").read_text(encoding="utf-8").splitlines() == ["0001-a.patch", "0002-next-one.patch"]
+
+
+def test_pending_patches_carry_the_current_sources(root, tmp_path):
+    # The browser is built from the patches, not from veil-browser/src. An edit
+    # that isn't recut passes every module test and never reaches the browser.
+    import subprocess
+    pending = root / "veil-browser" / "patches" / "pending"
+    src, glue, chrome = root / "veil-browser" / "src", root / "veil-browser" / "src" / "glue", root / "veil-chrome" / "src"
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    git = ["git", "-C", str(tree), "-c", "core.autocrlf=false"]
+    subprocess.run(["git", "init", "-q", str(tree)], check=True)
+    for patch_file in veil_patches.read_series(pending):
+        # Everything under browser/components/veil is VEIL's own, created by the
+        # series, so it can be rebuilt without an upstream tree.
+        lf = tmp_path / patch_file.name
+        lf.write_bytes(patch_file.read_bytes().replace(b"\r\n", b"\n"))
+        subprocess.run(git + ["apply", "--include=browser/components/veil/*", str(lf)], check=True)
+
+    component = tree / "browser" / "components" / "veil"
+    expected = {}
+    for f in component.glob("*.sys.mjs"):
+        expected[f] = glue / f.name if (glue / f.name).exists() else src / f.name
+    for f in (component / "content").rglob("*"):
+        rel = f.relative_to(component / "content").as_posix()
+        if not f.is_file() or rel.startswith(("generated/", "icons/")):
+            continue                                    # written at build time / by cut_patches.py itself
+        expected[f] = glue / rel if rel == "veil-browser.css" else chrome / rel
+    assert len(expected) > 15
+    stale = [f.relative_to(component).as_posix() for f, source in expected.items()
+             if f.read_text(encoding="utf-8") != source.read_text(encoding="utf-8")]
+    assert stale == [], f"recut the pending patches (make patches): {stale}"
+    shipped = {f.name for f in expected}
+    modules = {p.name for d in (src, glue) for p in d.glob("*.sys.mjs")}
+    assert modules - shipped == set(), "a browser module no patch installs"

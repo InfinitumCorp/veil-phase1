@@ -197,6 +197,11 @@ export class Guard {
 export const VeilAnonymityGuard = {
   _guard: null,
 
+  /** True while the guard is holding the browser offline. */
+  isBlocked() {
+    return this._guard?.blocked === true;
+  },
+
   init() {
     if (this._guard) return this._guard;
     const S = globalThis.Services;

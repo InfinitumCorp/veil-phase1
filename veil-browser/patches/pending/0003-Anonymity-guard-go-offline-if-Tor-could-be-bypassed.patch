@@ -15,10 +15,10 @@ VEIL-Tag: network
 VEIL-Reason: VEIL is always anonymous: a weakened Tor setting must stop traffic, not leak it
 ---
  browser/components/BrowserGlue.sys.mjs        |   6 +
- .../veil/VeilAnonymityGuard.sys.mjs           | 231 ++++++++++++++++++
+ .../veil/VeilAnonymityGuard.sys.mjs           | 236 ++++++++++++++++++
  browser/components/veil/VeilBrowser.sys.mjs   |   2 +
  browser/components/veil/moz.build             |   1 +
- 4 files changed, 240 insertions(+)
+ 4 files changed, 245 insertions(+)
  create mode 100644 browser/components/veil/VeilAnonymityGuard.sys.mjs
 
 diff --git a/browser/components/BrowserGlue.sys.mjs b/browser/components/BrowserGlue.sys.mjs
@@ -40,10 +40,10 @@ index 13112da9038f621cdbbefa7ce5fa50a5e3b7ce81..7c65e5b0ab013f24057ea95c758e3021
      try {
 diff --git a/browser/components/veil/VeilAnonymityGuard.sys.mjs b/browser/components/veil/VeilAnonymityGuard.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..0000000000000000000000000000000000000000
+index 0000000000000000000000000000000000000000..a3e8291807710af2be92c3c7ea9971cc2a00edf9
 --- /dev/null
 +++ b/browser/components/veil/VeilAnonymityGuard.sys.mjs
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,236 @@
 +/* VEIL anonymity guard: VEIL is always anonymous.
 + *
 + * VEIL has one workspace and every connection goes over Tor. This module
@@ -242,6 +242,11 @@ index 0000000000000000000000000000000000000000..00000000000000000000000000000000
 +/** Browser glue: wires Guard to Firefox's Services. Only runs inside VEIL. */
 +export const VeilAnonymityGuard = {
 +  _guard: null,
++
++  /** True while the guard is holding the browser offline. */
++  isBlocked() {
++    return this._guard?.blocked === true;
++  },
 +
 +  init() {
 +    if (this._guard) return this._guard;
