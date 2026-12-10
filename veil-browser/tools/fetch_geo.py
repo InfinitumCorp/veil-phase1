@@ -67,6 +67,11 @@ def check_dataset(ds: dict) -> None:
     for banned in FORBIDDEN:
         if banned in low:
             raise VerifyError(f"{ident}: refusing {banned}; it is not an approved source")
+    # Text fields only: a list or object is a damaged lockfile (a dict lookup
+    # on it, or urlparse, would be a traceback instead of a VerifyError).
+    for key in ("filename", "asset", "url", "sha256sum_url"):
+        if not isinstance(ds.get(key), str):
+            raise VerifyError(f"{ident}: lockfile {key} must be text")
     filename = ds.get("filename")
     asset = ds.get("asset")
     if ALLOWED_FILES.get(filename) != asset:
