@@ -182,3 +182,26 @@ def test_hunk_head_does_not_run_into_the_next_files_header(tmp_path):
     p = tmp_path / "x.patch"
     p.write_text(TWO_FILES.replace("@@ -9,1 +10,1 @@\n-old nine\n+new nine\n", ""), encoding="utf-8")
     assert veil_patches._hunk_head(p, "a.js") == ""
+
+
+FOLDED = ("Subject: [PATCH 2/5] =?UTF-8?q?A=20very=20long=20subject=20line=20that=20goes?=\n"
+          " =?UTF-8?q?=20well=20past=20seventy-eight=20characters,=20=C3=86ther=20ok?=\n")
+LONG = "Subject: [PATCH] A very long plain ascii subject line that goes well past\n seventy-eight characters for sure\n"
+
+
+def test_folded_and_encoded_subjects_are_read_whole(tmp_path):
+    # git format-patch folds a subject over 78 characters onto continuation lines and
+    # RFC 2047-encodes one that isn't ASCII. Only the first raw line was read, so lint
+    # showed "=?UTF-8?q?..." and apply committed a cut-off or still-encoded subject.
+    encoded = patch().replace("Subject: [PATCH] Add page\n", FOLDED)
+    plain = patch(subject="Then c").replace("Subject: [PATCH] Then c\n", LONG).replace("-a\n+b\n", "-b\n+c\n")
+    d = series(tmp_path, {"0001-a.patch": encoded, "0002-b.patch": plain})
+    assert veil_patches.parse_patch(d / "0001-a.patch").subject == \
+        "A very long subject line that goes well past seventy-eight characters, Æther ok"
+    checkout = _checkout(tmp_path / "co")
+    assert veil_patches.apply(d, checkout) == 0
+    import subprocess
+    subjects = subprocess.run(["git", "-C", str(checkout), "log", "--format=%s"], capture_output=True,
+                              check=True).stdout.decode("utf-8").splitlines()
+    assert subjects == ["A very long plain ascii subject line that goes well past seventy-eight characters for sure",
+                        "A very long subject line that goes well past seventy-eight characters, Æther ok", "base"]
