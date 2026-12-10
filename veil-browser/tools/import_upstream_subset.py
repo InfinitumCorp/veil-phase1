@@ -40,6 +40,12 @@ def safe_path(path) -> bool:
     Nothing may be written into the new repository's .git directory."""
     if not isinstance(path, str) or not path or any(c in path for c in "\\:\0"):
         return False
+    # Spelled the way git lists it: "./a", "a//b", "a/./b" or "a/" would be
+    # written to (and committed as) a different name than the manifest's, and
+    # two spellings of one file would both pass the duplicate check.
+    raw = path.split("/")
+    if any(p in ("", ".") for p in raw):
+        return False
     parts = PurePosixPath(path).parts
     return not path.startswith("/") and ".." not in parts and not any(_names_git_dir(p) for p in parts)
 
@@ -66,13 +72,17 @@ def check_manifest(manifest) -> None:
         raise ValueError("MANIFEST.json: files missing or not a list")
     seen = set()
     for e in files:
-        if not isinstance(e, dict) or not isinstance(e.get("id"), str) or not re.fullmatch(r"[0-9a-f]{40}", e["id"]):
+        if (not isinstance(e, dict) or not isinstance(e.get("path"), str)
+                or not isinstance(e.get("id"), str) or not re.fullmatch(r"[0-9a-f]{40}", e["id"])):
             raise ValueError(f"MANIFEST.json: bad file entry {e!r}")
         if e.get("mode", "100644") not in ("100644", "100755"):
             raise ValueError(f"MANIFEST.json: {e.get('path')!r} has mode {e.get('mode')!r}")
-        if e.get("path") in seen:
-            raise ValueError(f"MANIFEST.json: {e.get('path')!r} listed twice")
-        seen.add(e.get("path"))
+        # Case-folded: on Windows and macOS "A.js" and "a.js" are one file,
+        # and the second would silently overwrite the first.
+        key = e["path"].casefold()
+        if key in seen:
+            raise ValueError(f"MANIFEST.json: {e['path']!r} listed twice (names differing only in case count as one)")
+        seen.add(key)
 
 
 def load(tar_path: Path) -> tuple[dict, dict[str, bytes]]:
