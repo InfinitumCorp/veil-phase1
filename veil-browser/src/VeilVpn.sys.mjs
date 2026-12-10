@@ -262,7 +262,16 @@ export function planEndpoint({ read, directory = null, allowLoopback = false, cr
   if (!server && directory) {
     const withHost = directory.filter(entry => entry.host);
     if (!withHost.length) throw new VpnError("directory-has-no-endpoint");
-    const choice = chooseTransport(withHost, transport);
+    // Prefer a row the tunnel can dial as listed (a public IPv4 address and
+    // the published port), so a row with no address listed first does not
+    // stop the VPN with need-address while another row is usable.
+    const dialable = withHost.filter(entry => {
+      const to = address || entry.address || (isIpv4(entry.host) ? entry.host : "");
+      if (!isIpv4(to)) return false;
+      if (allowLoopback && to === "127.0.0.1") return true;
+      return isPublicIpv4(to) && (!entry.port || entry.port === PUBLISHED_PORT[entry.transport]);
+    });
+    const choice = chooseTransport(dialable, transport) || chooseTransport(withHost, transport);
     if (!choice) throw new VpnError("no-supported-transport");
     server = choice.host;
     if (!address) address = choice.address;

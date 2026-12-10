@@ -1123,3 +1123,34 @@ test("a node connection that completes after the bridge closed is closed unused 
     closeAll(binder.servers);
   }
 });
+
+test("the directory row the tunnel can dial wins over one listed first without an address", () => {
+  const key = Buffer.alloc(32, 7).toString("base64");
+  const read = name => ({ "veil.vpn.password": key, "veil.vpn.username": "veil" }[name]);
+  // The first (preferred-transport) row has no address; the second one is usable.
+  const directory = parseServerList({
+    servers: [
+      { host: "vpn-fra1.infinitumveilvpn.app", modes: ["shadowsocks-2022"] },
+      { host: "vpn-use2.infinitumveilvpn.app", address: "45.67.89.10", modes: ["proxy"] },
+    ],
+  });
+  const plan = planEndpoint({ read, directory });
+  assert.equal(plan.transport, "http-connect");
+  assert.equal(plan.host, "45.67.89.10");
+  // A private address is not dialable either; the public row is taken.
+  const mixed = parseServerList({
+    servers: [
+      { host: "vpn-fra1.infinitumveilvpn.app", address: "10.0.0.5", modes: ["shadowsocks-2022"] },
+      { host: "vpn-use2.infinitumveilvpn.app", address: "45.67.89.11", modes: ["shadowsocks-2022"] },
+    ],
+  });
+  assert.equal(planEndpoint({ read, directory: mixed }).host, "45.67.89.11");
+  // A pinned transport still wins; with no usable row of it the error stays need-address.
+  assert.throws(() => planEndpoint({
+    read: name => ({ "veil.vpn.transport": "shadowsocks-2022", "veil.vpn.password": key }[name]),
+    directory,
+  }), err => err.code === "need-address");
+  // No usable row at all: the same error as before.
+  const none = parseServerList({ servers: [{ host: "vpn-fra1.infinitumveilvpn.app", modes: ["shadowsocks-2022"] }] });
+  assert.throws(() => planEndpoint({ read, directory: none }), err => err.code === "need-address");
+});
