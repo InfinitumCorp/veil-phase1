@@ -184,3 +184,43 @@ test("a popup sign-in ends on the page that tells the panel to reload, and sign-
   assert.equal(out.status, 303);
   assert.ok(setCookies(out).some(c => /^app_session=;.*Max-Age=0/.test(c)));
 });
+
+test("a signing key Cumulus://ID withdraws stops being trusted once the cached keys are old", async () => {
+  // The keys were cached for the life of the process: a key rotated out
+  // after a leak kept signing valid sessions until the app was restarted.
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const { loadSigningKey, signJwt } = await import(url.pathToFileURL(path.join(root, "infinitum-common/jwt.mjs")).href);
+  const oldKey = loadSigningKey(fs.mkdtempSync(path.join(os.tmpdir(), "oidc-old-")));
+  const newKey = loadSigningKey(fs.mkdtempSync(path.join(os.tmpdir(), "oidc-new-")));
+  let published = oldKey;
+  let nonce;
+  let jwksCalls = 0;
+  const fetchImpl = async u => {
+    if (String(u).endsWith("/jwks.json")) { jwksCalls += 1; return Response.json({ keys: [published.jwk] }); }
+    const now = Math.floor(Date.now() / 1000);
+    return Response.json({ id_token: signJwt({ iss: issuer, aud: "app", sub: "u3", iat: now, exp: now + 60, nonce }, oldKey) });
+  };
+  const auth = cidClient({ issuer, clientId: "app", clientSecret: "s", redirectUri: "https://app.example.test/cb",
+                           secret: "test-secret", fetchImpl, jwksTtlMs: 50 });
+  const signIn = async () => {
+    const start = fakeRes();
+    auth.login({}, start, { query: new URLSearchParams() });
+    const loc = new URL(start.headers.location);
+    nonce = loc.searchParams.get("nonce");
+    const cookies = parseCookies(setCookies(start).map(c => c.split(";")[0]).join("; "));
+    const res = fakeRes();
+    await auth.callback({}, res, { query: new URLSearchParams({ code: "c", state: loc.searchParams.get("state") }), cookies });
+    return res;
+  };
+  assert.equal((await signIn()).status, 303, "the published key is trusted");
+  assert.equal((await signIn()).status, 303, "and served from the cache while fresh");
+  assert.equal(jwksCalls, 1);
+
+  published = newKey;                        // the old key is withdrawn
+  await new Promise(r => setTimeout(r, 80));
+  const res = await signIn();
+  assert.equal(res.status, 400);
+  assert.match(res.body, /ID token rejected: unknown signing key/);
+  noSession(res);
+});
