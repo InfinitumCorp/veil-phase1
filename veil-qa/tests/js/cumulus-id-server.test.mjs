@@ -303,3 +303,19 @@ test("prompt=none never shows a page, and prompt is a space-separated list", asy
   r = await b.go(auth({ prompt: "none login" }));
   assert.equal(new URL(r.headers.get("location")).searchParams.get("error"), "invalid_request");
 });
+
+test("a token request whose body can't be read is invalid_request as JSON, readable by the browser client", async () => {
+  // RFC 6749 5.2: token errors are JSON. Plain text (and no CORS header) left
+  // VEIL's sign-in with a parse error instead of the reason.
+  const post = (body, type = "application/json") => fetch(`${issuer}/token`, { method: "POST",
+    headers: { "Content-Type": type, Origin: "http://localhost:9999" }, body });
+  for (const r of [await post("{not json"), await post("[]"),
+                   await post("code=" + "x".repeat(70 * 1024), "application/x-www-form-urlencoded")]) {
+    assert.ok(r.status === 400 || r.status === 413, `status ${r.status}`);
+    assert.equal((await r.json()).error, "invalid_request");
+    assert.equal(r.headers.get("access-control-allow-origin"), "http://localhost:9999");
+  }
+  const other = await fetch(`${issuer}/token`, { method: "POST",
+    headers: { "Content-Type": "application/json", Origin: "https://evil.example" }, body: "{not json" });
+  assert.equal(other.headers.get("access-control-allow-origin"), null);
+});

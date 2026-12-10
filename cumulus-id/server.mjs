@@ -379,7 +379,18 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       send(res, 204, "");
     } },
     { method: "POST", path: "/token", handler: async (req, res) => {
-      const body = await readBody(req);
+      // RFC 6749 5.2: errors are JSON. The client isn't known yet, so CORS
+      // follows the preflight's rule (any client's allowed origin).
+      let body;
+      try { body = await readBody(req); } catch (err) {
+        if (!err.status || err.status >= 500) throw err;
+        const origin = req.headers.origin;
+        if (origin && clients.some(c => (c.allowed_origins || []).includes(origin))) {
+          res.setHeader("Access-Control-Allow-Origin", origin);
+          res.setHeader("Vary", "Origin");
+        }
+        return json(res, err.status, { error: "invalid_request" });
+      }
       const client = clientAuth(req, body);
       cors(req, res, client);
       const err = (status, error) => json(res, status, { error });
