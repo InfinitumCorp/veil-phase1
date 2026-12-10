@@ -20,6 +20,38 @@ export const VEIL_NODE_SUFFIX = ".infinitumveilvpn.app";
 export const PUBLIC_DIRECTORY = "https://api.infinitumveilvpn.app/v1/servers";
 /** How long the directory may take before the VPN fails closed instead of waiting forever. */
 export const DIRECTORY_TIMEOUT_MS = 20_000;
+/** Largest server list accepted. The download stops as soon as it is passed. */
+export const DIRECTORY_MAX_BYTES = 1_000_000;
+
+/**
+ * The response body as text, read no further than `max` bytes: an oversized
+ * (or endless) server list is refused while it downloads, not after the whole
+ * thing is held in memory.
+ */
+async function readCapped(response, max, abort) {
+  const tooBig = () => {
+    abort?.abort();
+    return new VpnError("directory");
+  };
+  const declared = Number(response.headers?.get?.("content-length"));
+  if (Number.isFinite(declared) && declared > max) throw tooBig();
+  const reader = response.body?.getReader?.();
+  if (!reader || typeof TextDecoder !== "function") return response.text();
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      reader.cancel().catch(() => {});
+      throw tooBig();
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return text + decoder.decode();
+}
 
 /** Node ids the control API publishes, e.g. use2-1. When an id matches, the node host is derivable. */
 const NODE_ID_RE = /^[a-z]{2,6}[0-9]*-[0-9]{1,2}$/;
@@ -402,12 +434,12 @@ export class VeilVpnController {
           ...(abort ? { signal: abort.signal } : {}),
         });
         if (!response?.ok) throw new VpnError("directory");
-        return response.text();
+        return readCapped(response, DIRECTORY_MAX_BYTES, abort);
       })()]);
     } finally {
       clearTimeout(timer);
     }
-    if (typeof body !== "string" || body.length > 1_000_000) throw new VpnError("directory");
+    if (typeof body !== "string" || body.length > DIRECTORY_MAX_BYTES) throw new VpnError("directory");
     return parseServerList(JSON.parse(body), { allowLoopback: this.allowLoopback });
   }
 
