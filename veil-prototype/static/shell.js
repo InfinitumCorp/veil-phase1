@@ -366,7 +366,10 @@ geoToggle.addEventListener("change", () => {
 });
 if (geoToggle.checked) loadGeoLists();
 
-function go(url) {
+// With extra blocking on, wait for the local list before opening anything, so
+// an address typed while it is still loading is checked like any other.
+async function go(url) {
+  if (readExtraBlocking(localStorage)) await loadGeoLists();
   if (navigationBlocked(url)) return;
   if (!active) newTab(url); else navigate(active, url);
 }

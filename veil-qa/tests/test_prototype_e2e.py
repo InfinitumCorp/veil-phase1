@@ -37,9 +37,12 @@ def _start_demo(root, data_dir, env):
     return proc, ports, proc.stdout.readline()
 
 
-@pytest.fixture
-def demo(root, tmp_path):
-    env = {"PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": str(tmp_path)}
+# A geosite list with one entry: category-ads, domain ads.example.
+GEOSITE_ADS = bytes.fromhex("0a1f0a0c63617465676f72792d616473120f0802120b6164732e6578616d706c65")
+
+
+def _run_demo(root, tmp_path, extra_env=None):
+    env = {"PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": str(tmp_path), **(extra_env or {})}
     if os.name == "nt":  # Windows processes need these to start at all
         env.update({k: os.environ[k] for k in ("SYSTEMROOT", "PATH", "TEMP", "TMP") if k in os.environ})
     # A port found free can be taken by another process before the demo binds
@@ -52,7 +55,24 @@ def demo(root, tmp_path):
         proc.wait(timeout=10)
         if "EADDRINUSE" not in line + rest or attempt == 2:
             pytest.fail(line + rest)
-    yield f"http://localhost:{ports['veil']}"
+    return proc, f"http://localhost:{ports['veil']}"
+
+
+@pytest.fixture
+def demo(root, tmp_path):
+    proc, address = _run_demo(root, tmp_path)
+    yield address
+    proc.terminate()
+    proc.wait(timeout=10)
+
+
+@pytest.fixture
+def geo_demo(root, tmp_path):
+    geo = tmp_path / "geo"
+    geo.mkdir()
+    (geo / "geosite.dat").write_bytes(GEOSITE_ADS)
+    proc, address = _run_demo(root, tmp_path, {"VEIL_GEO_DIR": str(geo)})
+    yield address
     proc.terminate()
     proc.wait(timeout=10)
 
@@ -137,4 +157,44 @@ def test_veil_prototype_end_to_end(demo):
         assert page.locator("#panel").is_hidden()
         b.close()
 
+    assert errors == [], errors
+
+
+@pytest.mark.skipif(_browser() is None or shutil.which("node") is None, reason="needs Chrome and Node")
+def test_extra_blocking_waits_for_the_local_list(geo_demo):
+    """With extra blocking on, an address typed while the local geosite list
+    is still loading is checked against it once it has loaded: a listed
+    address is never requested, and others still open."""
+    from playwright.sync_api import sync_playwright
+
+    errors, held, requested = [], [], []
+    with sync_playwright() as p:
+        b = p.chromium.launch(executable_path=_browser(), args=["--no-sandbox"])
+        ctx = b.new_context()
+        ctx.add_init_script('localStorage.setItem("veil.geosite.extraBlocking", "1")')
+        page = ctx.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("request", lambda r: requested.append(r.url))
+        page.route("**/geo/geosite.dat", lambda route: held.append(route))
+        page.goto(geo_demo)
+        page.locator("#address").wait_for()
+        page.wait_for_function("window.veilPrototype !== undefined")
+        assert len(held) == 1                          # the list is still loading
+
+        page.click("#address")
+        page.keyboard.type("ads.example")
+        page.keyboard.press("Enter")
+        page.wait_for_timeout(300)
+        held[0].continue_()
+        page.locator("#toast >> text=Blocked ads.example").wait_for()
+        assert page.locator(".tab .title").all_inner_texts() == ["New tab"]
+
+        page.click("#address")
+        page.keyboard.type("other.example")
+        page.keyboard.press("Enter")
+        page.locator(".tab .title >> text=other.example").wait_for()
+        b.close()
+
+    assert not [u for u in requested if "ads.example" in u], requested
+    assert any("other.example" in u for u in requested), requested
     assert errors == [], errors
