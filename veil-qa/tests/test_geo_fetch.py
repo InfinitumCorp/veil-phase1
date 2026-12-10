@@ -211,3 +211,32 @@ def test_a_misshapen_dataset_field_is_a_verify_error_not_a_traceback(tmp_path, f
     lock.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(fetch_geo.VerifyError):
         fetch_geo.load_lock(lock)
+
+
+def test_a_failed_write_changes_nothing(tmp_path, monkeypatch):
+    lock = json.loads(json.dumps(fetch_geo.load_lock(fetch_geo.DEFAULT_LOCK)))
+    tiny = {"geoip.dat": b"g", "dlc.dat": b"s"}
+    sha = __import__("hashlib").sha256
+    for ds, asset in zip(lock["datasets"], tiny):
+        ds["sha256"] = sha(tiny[asset]).hexdigest()
+
+    def read(url):
+        name = url.rsplit("/", 1)[-1]
+        if name.endswith(".sha256sum"):
+            asset = name[: -len(".sha256sum")]
+            return f"{sha(tiny[asset]).hexdigest()}  {asset}\n".encode()
+        return tiny[name]
+
+    (tmp_path / "geoip.dat").write_bytes(b"old")
+    real = type(tmp_path).write_bytes
+
+    def full_disk(self, data):
+        if "geosite" in self.name:
+            raise OSError("No space left on device")
+        return real(self, data)
+
+    monkeypatch.setattr(type(tmp_path), "write_bytes", full_disk)
+    with pytest.raises(fetch_geo.VerifyError, match="could not write the cache"):
+        fetch_geo.install(lock, tmp_path, read)
+    assert [p.name for p in tmp_path.iterdir()] == ["geoip.dat"]
+    assert (tmp_path / "geoip.dat").read_bytes() == b"old"

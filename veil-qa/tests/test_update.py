@@ -30,8 +30,14 @@ def env(tmp_path, root):
     (art / "sha256sums.txt").write_text("".join(
         f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in sorted(art.iterdir())),
         encoding="utf-8")
-    (tmp_path / "pin.lock").write_text(PIN, encoding="utf-8")
+    write_pin(tmp_path, PIN)
     return tmp_path, keys, art
+
+
+def write_pin(tmp, text):
+    """work/pin.lock, and the copy build.sh puts beside the artifacts."""
+    for p in (tmp / "pin.lock", tmp / "artifacts" / "pin.lock"):
+        p.write_text(text, encoding="utf-8")
 
 
 def make(env, channel="release", version="1.1.0", signer=None):
@@ -212,14 +218,14 @@ def test_cli_verify_takes_channel_and_target(env, capsys):
 ])
 def test_manifests_refuse_unreviewed_or_unverified_builds(env, channel, version, extra, error):
     tmp, _, art = env
-    (tmp / "pin.lock").write_text(BASE_PIN + extra, encoding="utf-8")
+    write_pin(tmp, BASE_PIN + extra)
     with pytest.raises(rm.ManifestError, match=error):
         rm.create(channel, version, "linux-x86_64", art, tmp / "pin.lock")
 
 
 def test_pending_patches_may_go_to_nightly(env):
     tmp, _, art = env
-    (tmp / "pin.lock").write_text(BASE_PIN + "veil_patches=pending-review\nupstream_verified=yes\n", encoding="utf-8")
+    write_pin(tmp, BASE_PIN + "veil_patches=pending-review\nupstream_verified=yes\n")
     m = rm.create("nightly", "1.2.0-nightly.1", "linux-x86_64", art, tmp / "pin.lock")
     assert set(m["upstream"]) == set(rm.PIN_KEYS)
 
@@ -300,3 +306,19 @@ def test_misshapen_channels_file_is_an_error_not_a_crash(env, cfg):
     (tmp / "channels.json").write_text(cfg, encoding="utf-8")
     with pytest.raises(rm.ManifestError):
         rm.verify(make(env), tmp / "channels.json")
+
+
+def test_the_pin_must_be_the_one_beside_the_artifacts(env):
+    tmp, _, art = env
+    # A later, clean bootstrap's pin must not vouch for an unreviewed build.
+    (art / "pin.lock").write_text(BASE_PIN + "veil_patches=pending-review\nupstream_verified=no\n", encoding="utf-8")
+    with pytest.raises(rm.ManifestError, match="not the pin these artifacts were built from"):
+        rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
+
+
+@pytest.mark.parametrize("name", ["pin.lock", "sha256sums.txt"])
+def test_a_manifest_needs_what_build_sh_wrote(env, name):
+    tmp, _, art = env
+    (art / name).unlink()
+    with pytest.raises(rm.ManifestError, match=f"no {name}"):
+        rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")

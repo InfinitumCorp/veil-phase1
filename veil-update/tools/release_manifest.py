@@ -131,6 +131,13 @@ def create(channel: str, version: str, target: str, artifacts: Path, pin: Path) 
     check_channel_version(channel, parse_version(version))
     upstream = read_pin(pin)
     check_provenance(channel, upstream)
+    # build.sh leaves its own copy of the pin beside what it built. --pin from
+    # a later bootstrap would vouch for these files with another tree's record.
+    beside = artifacts / "pin.lock"
+    if not beside.is_file():
+        raise ManifestError(f"no pin.lock in {artifacts}; use the directory build.sh wrote")
+    if read_pin(beside) != upstream:
+        raise ManifestError(f"{pin} is not the pin these artifacts were built from ({beside} differs)")
     files = sorted(p for p in artifacts.iterdir()
                    if p.is_file() and p.name not in ("sha256sums.txt", "pin.lock"))
     if not files:
@@ -139,8 +146,9 @@ def create(channel: str, version: str, target: str, artifacts: Path, pin: Path) 
     # build.sh's sums are what the two builders compared (Gate 1): sign those
     # files, not ones changed, added or lost since.
     sums = artifacts / "sha256sums.txt"
-    if sums.is_file():
-        check_against_sums(hashes, sums)
+    if not sums.is_file():
+        raise ManifestError(f"no sha256sums.txt in {artifacts}; use the directory build.sh wrote")
+    check_against_sums(hashes, sums)
     return {
         "schema": 1,
         "channel": channel,

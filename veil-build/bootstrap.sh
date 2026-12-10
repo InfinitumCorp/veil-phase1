@@ -153,6 +153,10 @@ if [[ -d "$BUILD_PATCHES" ]]; then
   python3 "$ROOT/veil-browser/tools/veil_patches.py" apply "${APPLY_FLAGS[@]}" \
     "$BUILD_PATCHES" "$WORK_DIR/tor-browser-build"
 fi
+# Without that series (or with an empty one) tor-browser-build ignores
+# rbm.local.conf and builds stock Tor Browser, with Tor's update server.
+grep -q veil_browser_commit "$WORK_DIR/tor-browser-build/projects/firefox/config" 2>/dev/null \
+  || die "the patch series did not point tor-browser-build at VEIL's browser (the reviewed build series is incomplete; --pending applies the series awaiting review)"
 
 # The app registry ships only if its signature verifies. tor-browser-build
 # builds from git, so the generated files are committed on the VEIL branch.
