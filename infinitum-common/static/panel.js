@@ -64,7 +64,11 @@ const Infinitum = (() => {
     return d;
   }
 
-  /** Enter sends, Shift+Enter adds a line; the box grows with its text. */
+  /**
+   * Enter sends, Shift+Enter adds a line; the box grows with its text.
+   * onSend may return false (not a promise) to decline the text, for example
+   * while an answer is still coming: the text then stays in the box.
+   */
   function composer(form, textarea, onSend) {
     const button = form.querySelector(".send");
     const sync = () => {
@@ -82,7 +86,10 @@ const Infinitum = (() => {
       if (!text) return;
       textarea.value = "";
       sync();
-      onSend(text);
+      if (onSend(text) === false) {
+        textarea.value = text;
+        sync();
+      }
     });
     sync();
   }

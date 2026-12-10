@@ -30,7 +30,13 @@
     }
   }
 
-  Infinitum.composer(document.getElementById("ask"), document.getElementById("q"), ask);
+  // While an answer is coming, a new question stays in the box instead of
+  // being cleared and dropped.
+  Infinitum.composer(document.getElementById("ask"), document.getElementById("q"), text => {
+    if (busy) return false;
+    ask(text);
+    return true;
+  });
   Infinitum.api("/api/me").then(({ user }) => Infinitum.renderWho(document.getElementById("who"), user)).catch(() => {});
 
   const prompt = Infinitum.takePrompt();      // from "@scalvs …" in the address bar
