@@ -325,3 +325,46 @@ test("many /CNDCTR/ users asking in the same minute are not refused as one", asy
   const keys = Array.from({ length: 30 }, (_, i) => clientKey({ socket: {}, headers: { "x-on-behalf-of": `sub-${i}` } }, { fromService: true }));
   assert.equal(keys.filter(k => limited(k)).length, 0);
 });
+
+test("a reminder that comes due while an earlier pass's question is still out runs on the next tick", async () => {
+  let release;
+  const gate = new Promise(r => { release = r; });
+  const fetchImpl = async () => { await gate; return { ok: true, json: async () => ({ reply: "done" }) }; };
+  const { c, acct, clock } = conductor({ scalvsUrl: "http://scalvs.internal", scalvsToken: "svc", fetchImpl });
+  await c.run(acct, "in 1 minute ask scalvs what changed?");
+  await c.run(acct, "in 2 minutes remind me to stretch");
+  clock.t += 60_000;
+  const first = c.tick();                                      // its question waits on SCALVS.ai
+  await new Promise(r => setImmediate(r));
+  clock.t += 60_000;
+  await c.tick();                                              // not blocked by the first pass's question
+  assert.equal(acct.activity[0].text, "Reminder: stretch");
+  release();
+  await first;
+  assert.equal(acct.activity.filter(a => a.kind === "ask").length, 1);
+});
+
+test("a damaged task is dropped with a note, and doesn't stop anyone else's tasks", async () => {
+  const { c, acct, clock } = conductor();
+  const other = c.account("user-2");
+  other.tz = "UTC";
+  await c.run(acct, "every day at 21:01 remind me to stretch");
+  await c.run(acct, "in 1 minute note broken");
+  await c.run(other, "in 1 minute remind me to drink water");
+  acct.tasks[0].schedule = { type: "daily", time: null };     // hand-edited store: nextRun throws
+  acct.tasks[1].action = null;                                  // and an action that can't be read
+  clock.t += 60_000;
+  const errors = [];
+  const original = console.error;
+  console.error = (...args) => errors.push(args.join(" "));
+  try {
+    await c.tick();
+  } finally {
+    console.error = original;
+  }
+  assert.equal(other.activity[0].text, "Reminder: drink water");
+  assert.equal(acct.tasks.length, 0);
+  assert.equal(acct.activity.filter(a => a.kind === "error").length, 2);
+  assert.equal(errors.length, 2);
+  await c.tick();                                                // the scheduler keeps going
+});
