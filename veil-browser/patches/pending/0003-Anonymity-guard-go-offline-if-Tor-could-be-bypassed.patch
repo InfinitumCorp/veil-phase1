@@ -15,10 +15,10 @@ VEIL-Tag: network
 VEIL-Reason: VEIL is always anonymous: a weakened Tor setting must stop traffic, not leak it
 ---
  browser/components/BrowserGlue.sys.mjs        |   6 +
- .../veil/VeilAnonymityGuard.sys.mjs           | 216 ++++++++++++++++++
+ .../veil/VeilAnonymityGuard.sys.mjs           | 231 ++++++++++++++++++
  browser/components/veil/VeilBrowser.sys.mjs   |   2 +
  browser/components/veil/moz.build             |   1 +
- 4 files changed, 225 insertions(+)
+ 4 files changed, 240 insertions(+)
  create mode 100644 browser/components/veil/VeilAnonymityGuard.sys.mjs
 
 diff --git a/browser/components/BrowserGlue.sys.mjs b/browser/components/BrowserGlue.sys.mjs
@@ -43,7 +43,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..0000000000000000000000000000000000000000
 --- /dev/null
 +++ b/browser/components/veil/VeilAnonymityGuard.sys.mjs
-@@ -0,0 +1,216 @@
+@@ -0,0 +1,231 @@
 +/* VEIL anonymity guard: VEIL is always anonymous.
 + *
 + * VEIL has one workspace and every connection goes over Tor. This module
@@ -68,6 +68,13 @@ index 0000000000000000000000000000000000000000..00000000000000000000000000000000
 + *   VeilAnonymityGuard.init();
 + */
 +
++/** Whether Gecko will really send traffic to this SOCKS host and port. An
++ *  empty host is the socks rule's problem, not the port's. */
++export function socksPortUsable(port, host) {
++  const h = String(host ?? "").trim();
++  return h === "" || /^(file:|\\\\\.\\pipe\\)/i.test(h) || (Number.isInteger(port) && port > 0 && port <= 65535);
++}
++
 +// Each rule names one preference and says what a safe value is. All of
 +// these are standard Firefox network preferences that stock Tor Browser
 +// already sets to the safe value.
@@ -81,6 +88,14 @@ index 0000000000000000000000000000000000000000..00000000000000000000000000000000
 +    pref: "network.proxy.socks",
 +    ok: v => typeof v === "string" && v.trim() !== "",
 +    why: "a Tor SOCKS proxy must be configured",
++  },
++  {
++    // Gecko uses the SOCKS proxy only with a port, or when the "host" is a
++    // Unix socket or named pipe (which has none). Otherwise it connects
++    // directly.
++    pref: "network.proxy.socks_port",
++    ok: (v, read) => socksPortUsable(v, read("network.proxy.socks")),
++    why: "Tor's SOCKS port must be set",
 +  },
 +  {
 +    pref: "network.proxy.socks_version",
@@ -153,7 +168,7 @@ index 0000000000000000000000000000000000000000..00000000000000000000000000000000
 +    }
 +    let ok = false;
 +    try {
-+      ok = typeof value !== "symbol" && rule.ok(value);
++      ok = typeof value !== "symbol" && rule.ok(value, readPref);
 +    } catch {
 +      ok = false;
 +    }
