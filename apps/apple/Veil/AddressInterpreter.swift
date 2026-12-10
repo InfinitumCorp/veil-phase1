@@ -246,6 +246,7 @@ enum HostPolicy {
         if a == 169 && b == 254 { return true }
         if a == 172 && (16...31).contains(b) { return true }
         if a == 192 && b == 168 { return true }
+        if a == 100 && (64...127).contains(b) { return true }            // 100.64.0.0/10 shared (carrier NAT, tailnets)
         if a >= 224 { return true }
         return false
     }

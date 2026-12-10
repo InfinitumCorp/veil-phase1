@@ -93,6 +93,10 @@ final class AddressInterpreterTests: XCTestCase {
         XCTAssertFalse(HostPolicy.isNonGlobal("8.8.8.8"))
         XCTAssertFalse(HostPolicy.isNonGlobal("example.com"))
         XCTAssertTrue(HostPolicy.isNonGlobal("0177.0.0.1"))
+        XCTAssertTrue(HostPolicy.isNonGlobal("100.64.0.1"))
+        XCTAssertTrue(HostPolicy.isNonGlobal("100.127.255.254"))
+        XCTAssertFalse(HostPolicy.isNonGlobal("100.63.0.1"))
+        XCTAssertFalse(HostPolicy.isNonGlobal("100.128.0.1"))
     }
 
     func testPublicHostNamesStartingLikeIPv6PrefixesAreAllowed() {
