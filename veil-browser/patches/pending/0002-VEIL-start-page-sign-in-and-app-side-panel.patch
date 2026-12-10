@@ -44,13 +44,13 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/content/i18n/i18n.css |  24 ++
  browser/components/veil/content/i18n/i18n.js  | 322 ++++++++++++++++++
  browser/components/veil/content/i18n/start.js |  16 +
- .../components/veil/content/shared/bridge.js  |  65 ++++
+ .../components/veil/content/shared/bridge.js  |  75 ++++
  .../components/veil/content/shared/veil.css   | 165 ++++++++++
  .../components/veil/content/veil-browser.css  |  28 ++
  browser/components/veil/jar.mn                |  16 +
  browser/components/veil/moz.build             |  18 +
  .../modules/RemotePageAccessManager.sys.mjs   |  16 +
- 29 files changed, 1789 insertions(+), 2 deletions(-)
+ 29 files changed, 1799 insertions(+), 2 deletions(-)
  create mode 100644 browser/components/veil/AboutVeilHomeChild.sys.mjs
  create mode 100644 browser/components/veil/AboutVeilHomeParent.sys.mjs
  create mode 100644 browser/components/veil/VeilAppPanel.sys.mjs
@@ -1746,10 +1746,10 @@ index 0000000000000000000000000000000000000000..b8fa67fcf9f8b0f41a607d9ebd1479d4
 +export const t = i18n.t;
 diff --git a/browser/components/veil/content/shared/bridge.js b/browser/components/veil/content/shared/bridge.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..3ed7376f6579e751b6d39ef4e2058f5901664b56
+index 0000000000000000000000000000000000000000..df347d42acbdcf95dbb55eaa3a247f889c48543b
 --- /dev/null
 +++ b/browser/components/veil/content/shared/bridge.js
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,75 @@
 +/* Bridge between a VEIL dashboard page and the browser.
 + *
 + * In the shipped browser these pages are privileged about: pages, and the
@@ -1799,8 +1799,18 @@ index 0000000000000000000000000000000000000000..3ed7376f6579e751b6d39ef4e2058f59
 +    listeners.get(name).push(fn);
 +  }
 +
++  // Every listener gets a plain object (a message with no payload must not
++  // break a listener that destructures it), and one listener that throws
++  // never keeps the others from running.
 +  function emit(name, data) {
-+    for (const fn of listeners.get(name) || []) fn(data);
++    const payload = data !== null && typeof data === "object" ? data : {};
++    for (const fn of (listeners.get(name) || []).slice()) {
++      try {
++        fn(payload);
++      } catch (e) {
++        console.error(`VEIL bridge: ${name} listener failed`, e);
++      }
++    }
 +  }
 +
 +  // Preview mode: fixed, local answers so the page can be designed and
