@@ -106,11 +106,21 @@ function navigate(tab, url) {
 $("new-tab").addEventListener("click", () => { newTab(); $("address").focus(); });
 $("back").addEventListener("click", () => step(-1));
 $("forward").addEventListener("click", () => step(1));
-$("reload").addEventListener("click", () => { if (active) active.frame.src = active.history[active.index]; });
-function step(d) {
+$("reload").addEventListener("click", reload);
+// Back, forward and reload request the page again, so extra blocking (which may
+// have been turned on since it was opened) is checked as for a typed address.
+async function reload() {
+  if (readExtraBlocking(localStorage)) await loadGeoLists();
+  if (!active) return;
+  const url = active.history[active.index];
+  if (!navigationBlocked(url)) active.frame.src = url;
+}
+async function step(d) {
+  if (readExtraBlocking(localStorage)) await loadGeoLists();
   if (!active) return;
   const i = active.index + d;
   if (i < 0 || i >= active.history.length) return;
+  if (navigationBlocked(active.history[i])) return;
   active.index = i;
   active.frame.src = active.history[i];
   active.title = titleFor(active.history[i]);
