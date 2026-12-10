@@ -88,13 +88,19 @@ export const VeilSignIn = {
   setAccount({ signedIn, name = "" }) {
     state.signedIn = signedIn === true;
     state.name = state.signedIn && typeof name === "string" ? name.slice(0, 64) : "";
-    for (const fn of listeners) fn(this.account());
+    // One broken start page must not keep the others showing a stale account.
+    for (const fn of listeners) {
+      try { fn(this.account()); } catch (err) { console.error("VeilSignIn listener failed", err); }
+    }
   },
 
   /** New Identity forgets the account along with every other session. */
   onNewIdentity(cumulusId = null) {
-    if (cumulusId) cumulusId.forget();
-    this.setAccount({ signedIn: false });
+    try {
+      if (cumulusId) cumulusId.forget();
+    } finally {
+      this.setAccount({ signedIn: false });                // signed out even if forget() failed
+    }
   },
 
   /** Start pages subscribe to update "Sign In" / "Signed in" live. */
