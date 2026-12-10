@@ -56,12 +56,16 @@ export function verifyJwt(token, jwks, { issuer, audience, nonce, nowS = Math.fl
   if (header.alg !== "RS256") throw new Error("unexpected algorithm");
   const jwk = (jwks.keys || []).find(k => k.kid === header.kid);
   if (!jwk) throw new Error("unknown signing key");
+  // RS256 only ever verifies with an RSA key: an EC or symmetric entry under
+  // the same kid must not be used with whatever algorithm it implies.
+  if (jwk.kty !== "RSA" || (jwk.alg !== undefined && jwk.alg !== "RS256")) throw new Error("unusable signing key");
   const key = crypto.createPublicKey({ key: jwk, format: "jwk" });
   if (!crypto.verify("RSA-SHA256", Buffer.from(signed), key, signature)) throw new Error("bad signature");
   if (payload.iss !== issuer) throw new Error("wrong issuer");
   const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
   if (!aud.includes(audience)) throw new Error("wrong audience");
   if (typeof payload.exp !== "number" || payload.exp + skewS < nowS) throw new Error("expired");
+  if (payload.nbf !== undefined && (typeof payload.nbf !== "number" || payload.nbf - skewS > nowS)) throw new Error("not yet valid");
   if (nonce !== undefined && payload.nonce !== nonce) throw new Error("nonce mismatch");
   return payload;
 }
