@@ -82,12 +82,12 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
   }
 
   /** Run every task that is due. Exposed for tests. */
-  let ticking = null;
   function tick() {
-    // One pass at a time: an "ask" can outlast the tick interval, and a second
-    // pass must not run the same due task again.
-    ticking ||= runDue().finally(() => { ticking = null; });
-    return ticking;
+    // Passes may overlap: a pass picks its due tasks and advances their
+    // schedules synchronously before it awaits anything, so a later pass
+    // never runs the same task again, and a reminder that comes due while an
+    // earlier pass waits on SCALVS.ai is not held up behind that question.
+    return runDue();
   }
   async function runDue() {
     const t = now();
@@ -97,9 +97,21 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     const due = [];
     for (const [sub, acct] of Object.entries(store.get().accounts)) {
       subOf.set(acct, sub);
+      if (!acct || !Array.isArray(acct.tasks)) continue;
       for (const task of [...acct.tasks]) {
-        if (task.next === null || task.next > t) continue;
-        task.next = task.schedule.type === "once" ? null : nextRun(task.schedule, t, acct.tz);
+        if (!task || typeof task !== "object") { acct.tasks = acct.tasks.filter(x => x !== task); continue; }
+        if (task.next === null || !(task.next <= t)) continue;
+        try {
+          if (!task.action || typeof task.action.type !== "string") throw new Error("task has no readable action");
+          task.next = task.schedule?.type === "once" ? null : nextRun(task.schedule, t, acct.tz);
+        } catch (err) {
+          // A damaged task (a hand-edited or old store) is dropped with a note
+          // to its owner; it must not stop anyone else's tasks.
+          acct.tasks = acct.tasks.filter(x => x !== task);
+          console.error("[cndctr] dropped a damaged task:", err?.message || err);
+          if (Array.isArray(acct.activity)) log(acct, "A scheduled task couldn't be read and was removed.", "error");
+          continue;
+        }
         if (task.next === null) acct.tasks = acct.tasks.filter(x => x !== task);
         due.push({ acct, task });
       }
