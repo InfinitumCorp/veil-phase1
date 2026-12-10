@@ -106,3 +106,18 @@ test("decodeJwt exposes header and payload", () => {
   assert.equal(d.header.kid, key.kid);
   assert.equal(d.payload.sub, "u1");
 });
+
+test("a header or claims part that is not a JSON object, or a damaged key set, is a clear refusal", () => {
+  const enc = v => Buffer.from(typeof v === "string" ? v : JSON.stringify(v)).toString("base64url");
+  const [h, b, s] = signJwt(claims(), key).split(".");
+  for (const bad of [null, 7, [1], "not json"]) {
+    assert.throws(() => verifyJwt(`${enc(bad)}.${b}.${s}`, jwks, opts), { message: "malformed token" });
+    assert.throws(() => verifyJwt(`${h}.${enc(bad)}.${s}`, jwks, opts), { message: "malformed token" });
+  }
+  const t = signJwt(claims(), key);
+  for (const set of [null, {}, { keys: null }, { keys: [null, 3] }]) {
+    assert.throws(() => verifyJwt(t, set, opts), { message: "unknown signing key" });
+  }
+  assert.throws(() => verifyJwt(t, { keys: [{ ...key.jwk, use: "enc" }] }, opts), { message: "unusable signing key" });
+  assert.equal(verifyJwt(t, { keys: [null, key.jwk] }, opts).sub, "u1");
+});

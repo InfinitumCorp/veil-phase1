@@ -56,9 +56,17 @@ export function signJwt(payload, { privateKey, kid }) {
 export function decodeJwt(token) {
   const parts = String(token).split(".");
   if (parts.length !== 3) throw new Error("malformed token");
+  // Header and claims must be JSON objects: "null", a number or an array
+  // would surface later as a TypeError message instead of a clear refusal.
+  const part = s => {
+    let v;
+    try { v = JSON.parse(Buffer.from(s, "base64url").toString()); } catch { throw new Error("malformed token"); }
+    if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("malformed token");
+    return v;
+  };
   return {
-    header: JSON.parse(Buffer.from(parts[0], "base64url").toString()),
-    payload: JSON.parse(Buffer.from(parts[1], "base64url").toString()),
+    header: part(parts[0]),
+    payload: part(parts[1]),
     signed: `${parts[0]}.${parts[1]}`,
     signature: Buffer.from(parts[2], "base64url"),
   };
@@ -71,11 +79,14 @@ export function decodeJwt(token) {
 export function verifyJwt(token, jwks, { issuer, audience, nonce, nowS = Math.floor(Date.now() / 1000), skewS = 120 }) {
   const { header, payload, signed, signature } = decodeJwt(token);
   if (header.alg !== "RS256") throw new Error("unexpected algorithm");
-  const jwk = (jwks.keys || []).find(k => k.kid === header.kid);
+  const keys = Array.isArray(jwks?.keys) ? jwks.keys : [];
+  const jwk = keys.find(k => k && typeof k === "object" && k.kid === header.kid);
   if (!jwk) throw new Error("unknown signing key");
   // RS256 only ever verifies with an RSA key: an EC or symmetric entry under
-  // the same kid must not be used with whatever algorithm it implies.
-  if (jwk.kty !== "RSA" || (jwk.alg !== undefined && jwk.alg !== "RS256")) throw new Error("unusable signing key");
+  // the same kid must not be used with whatever algorithm it implies, nor an
+  // encryption key (use "enc", RFC 7517 4.2) for signatures.
+  if (jwk.kty !== "RSA" || (jwk.alg !== undefined && jwk.alg !== "RS256")
+      || (jwk.use !== undefined && jwk.use !== "sig")) throw new Error("unusable signing key");
   const key = crypto.createPublicKey({ key: jwk, format: "jwk" });
   if (!crypto.verify("RSA-SHA256", Buffer.from(signed), key, signature)) throw new Error("bad signature");
   if (payload.iss !== issuer) throw new Error("wrong issuer");
