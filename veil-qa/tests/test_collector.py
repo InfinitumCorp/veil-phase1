@@ -89,3 +89,44 @@ def test_collector_server_is_quiet(root, capfd):
         server.shutdown()
         server.server_close()
     assert capfd.readouterr().err == ""
+
+
+# Tor Browser clamps performance.now() to 100 ms, and a browser may block
+# canvas reads. Neither may hang the collector or make the result random.
+_COARSE_TIMER_AND_BLOCKED_CANVAS = """
+(() => {
+  const now = performance.now.bind(performance);
+  performance.now = () => Math.floor(now() / 100) * 100;
+  HTMLCanvasElement.prototype.toDataURL = () => {
+    throw new DOMException("blocked", "SecurityError");
+  };
+})();
+"""
+
+
+@pytest.mark.skipif(_browser() is None, reason="no headless Chrome/Chromium available")
+def test_collector_handles_coarse_timer_and_blocked_canvas(root):
+    from playwright.sync_api import sync_playwright
+    sys.path.insert(0, str(root / "veil-qa" / "browser"))
+    import fingerprint_diff
+
+    server, url = fingerprint_diff.serve_collector()
+    try:
+        with sync_playwright() as p:
+            b = p.chromium.launch(executable_path=_browser(), args=["--no-sandbox"])
+            try:
+                page = b.new_page()
+                page.add_init_script(_COARSE_TIMER_AND_BLOCKED_CANVAS)
+                page.goto(url)
+                page.wait_for_function("document.title === 'done'", timeout=30000)
+                fp = page.evaluate("window.__veilFingerprint")
+            finally:
+                b.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert fp["canvas"] == "error:SecurityError"
+    # The tick, not "no tick seen" (null) on most runs and 100 on a few.
+    assert fp["timerResolutionMs"] == 100
+    assert fingerprint_diff.incomplete(fp, "veil") == []
