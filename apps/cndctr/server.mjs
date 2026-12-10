@@ -38,7 +38,32 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
                                              enumerable: true, writable: true, configurable: true });
     }
     subOf.set(accounts[sub], sub);
-    return accounts[sub];
+    return repair(accounts[sub]);
+  };
+
+  // An account from a hand-edited or old store: missing lists are made empty,
+  // and a task that can't be described is dropped with a note to its owner
+  // (as the scheduler does once it is due). Otherwise one such task made the
+  // panel (/api/state) and "list" fail with a 500 until it came due.
+  const repair = acct => {
+    for (const key of ["tasks", "notes", "activity"]) if (!Array.isArray(acct[key])) acct[key] = [];
+    if (typeof acct.tz !== "string" || !validTimeZone(acct.tz)) acct.tz = "UTC";
+    const readable = task => {
+      try {
+        return !!task && typeof task === "object" && typeof task.action?.type === "string" &&
+               typeof describeAction(task.action) === "string" && typeof describeSchedule(task.schedule, acct.tz) === "string";
+      } catch { return false; }
+    };
+    const kept = acct.tasks.filter(readable);
+    for (let n = acct.tasks.length - kept.length; n > 0; n--) {
+      console.error("[cndctr] dropped a damaged task: it can't be read");
+      log(acct, "A scheduled task couldn't be read and was removed.", "error");
+    }
+    if (kept.length !== acct.tasks.length) {
+      acct.tasks = kept;
+      store.save();
+    }
+    return acct;
   };
 
   const log = (acct, text, kind = "info") => {

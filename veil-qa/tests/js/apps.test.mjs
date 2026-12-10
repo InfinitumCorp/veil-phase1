@@ -431,3 +431,32 @@ test("moving to another time zone moves recurring tasks to the new local time at
   await c.tick();
   assert.equal(acct.activity.filter(a => a.kind === "remind").length, 0);
 });
+
+test("a damaged task that isn't due yet doesn't break the panel or \"list\"; it's dropped with a note", async () => {
+  const { c, acct } = conductor();
+  c.auth.user = () => ({ sub: "user-1", name: "Test" });
+  await c.run(acct, "every day at 9 remind me to plan the day");
+  await c.run(acct, "every monday at 10 note weekly review");
+  acct.tasks[0].schedule = { type: "weekly", day: 12, time: "10:00" };   // hand-edited store
+  acct.tasks.push(null);
+  const errors = [];
+  const original = console.error;
+  console.error = (...args) => errors.push(args.join(" "));
+  const port = await listen(c.server, 0);
+  try {
+    const state = await fetch(`http://127.0.0.1:${port}/api/state`);
+    assert.equal(state.status, 200);
+    const body = await state.json();
+    assert.deepEqual(body.tasks.map(t => t.text), ['save the note "weekly review" every Monday at 10:00']);
+    assert.equal(body.activity[0].text, "A scheduled task couldn't be read and was removed.");
+    const list = await fetch(`http://127.0.0.1:${port}/api/command`, { method: "POST", headers: { "Content-Type": "application/json" },
+                                                                    body: JSON.stringify({ text: "list" }) });
+    assert.equal(list.status, 200);
+    assert.match((await list.json()).reply, /^1\. save the note "weekly review"/);
+  } finally {
+    console.error = original;
+    c.server.close();
+    c.server.closeAllConnections?.();
+  }
+  assert.equal(errors.length, 2);
+});
