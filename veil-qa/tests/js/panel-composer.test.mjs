@@ -89,3 +89,16 @@ test("Shift+Enter and empty text send nothing", () => {
   form.fire("submit");
   assert.deepEqual(sent, []);
 });
+
+test("Enter that confirms an input-method candidate does not send", () => {
+  const { form, textarea } = composerParts();
+  const sent = [];
+  load().composer(form, textarea, text => { sent.push(text); });
+  textarea.value = "東京";
+  textarea.fire("keydown", { key: "Enter", shiftKey: false, isComposing: true });
+  textarea.fire("keydown", { key: "Process", shiftKey: false, keyCode: 229 });
+  assert.deepEqual(sent, []);
+  assert.equal(textarea.value, "東京");
+  textarea.fire("keydown", { key: "Enter", shiftKey: false, isComposing: false });
+  assert.deepEqual(sent, ["東京"]);
+});

@@ -78,6 +78,9 @@ const Infinitum = (() => {
     };
     textarea.addEventListener("input", sync);
     textarea.addEventListener("keydown", e => {
+      // Enter that confirms an input-method candidate (Chinese, Japanese,
+      // Korean...) is part of typing, not a send.
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); }
     });
     form.addEventListener("submit", e => {
