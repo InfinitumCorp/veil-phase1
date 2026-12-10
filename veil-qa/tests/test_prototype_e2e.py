@@ -26,21 +26,33 @@ def _free_port():
         return s.getsockname()[1]
 
 
-@pytest.fixture
-def demo(root, tmp_path):
+def _start_demo(root, data_dir, env):
     ports = {k: _free_port() for k in ("cid", "scalvs", "cndctr", "veil")}
     # import() takes a URL: a bare C:\ path is not one, so pass a file:// URL.
     demo_url = (root / "veil-prototype" / "run-demo.mjs").as_uri()
     script = (f'import({json.dumps(demo_url)}).then(m => m.startDemo('
-              f'{{dataDir: {json.dumps(str(tmp_path))}, ports: {json.dumps(ports)}, quiet: true}}))'
+              f'{{dataDir: {json.dumps(str(data_dir))}, ports: {json.dumps(ports)}, quiet: true}}))'
               '.then(() => console.log("ready"))')
+    proc = subprocess.Popen(["node", "-e", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            encoding="utf-8", env=env)
+    return proc, ports, proc.stdout.readline()
+
+
+@pytest.fixture
+def demo(root, tmp_path):
     env = {"PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": str(tmp_path)}
     if os.name == "nt":  # Windows processes need these to start at all
         env.update({k: os.environ[k] for k in ("SYSTEMROOT", "PATH", "TEMP", "TMP") if k in os.environ})
-    proc = subprocess.Popen(["node", "-e", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                            encoding="utf-8", env=env)
-    line = proc.stdout.readline()
-    assert "ready" in line, line + proc.stdout.read()
+    # A port found free can be taken by another process before the demo binds
+    # it (busy CI or build machines): start again on fresh ports, a few times.
+    for attempt in range(3):
+        proc, ports, line = _start_demo(root, tmp_path, env)
+        if "ready" in line:
+            break
+        rest = proc.stdout.read()
+        proc.wait(timeout=10)
+        if "EADDRINUSE" not in line + rest or attempt == 2:
+            pytest.fail(line + rest)
     yield f"http://localhost:{ports['veil']}"
     proc.terminate()
     proc.wait(timeout=10)
