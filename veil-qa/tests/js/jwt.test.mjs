@@ -50,8 +50,12 @@ test("a signed token verifies and returns its claims", () => {
   assert.equal(p.sub, "u1");
 });
 
-test("an audience list containing the client is accepted", () => {
-  assert.equal(verifyJwt(signJwt(claims({ aud: ["other", "app"] }), key), jwks, opts).sub, "u1");
+test("an audience list containing the client is accepted when azp names the client", () => {
+  assert.equal(verifyJwt(signJwt(claims({ aud: ["other", "app"], azp: "app" }), key), jwks, opts).sub, "u1");
+  assert.equal(verifyJwt(signJwt(claims({ azp: "app" }), key), jwks, opts).sub, "u1");
+  for (const extra of [{ aud: ["other", "app"] }, { aud: ["other", "app"], azp: "other" }, { azp: "other" }]) {
+    assert.throws(() => verifyJwt(signJwt(claims(extra), key), jwks, opts), { message: "wrong authorized party" });
+  }
 });
 
 test("claim checks", () => {

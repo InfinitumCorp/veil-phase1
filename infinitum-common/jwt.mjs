@@ -81,6 +81,10 @@ export function verifyJwt(token, jwks, { issuer, audience, nonce, nowS = Math.fl
   if (payload.iss !== issuer) throw new Error("wrong issuer");
   const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
   if (!aud.includes(audience)) throw new Error("wrong audience");
+  // OIDC Core 3.1.3.7: a token for several audiences names the one it was
+  // issued to in azp, and an azp naming another client is refused (as VEIL's
+  // own client, VeilCumulusID.checkClaims, does).
+  if ((aud.length > 1 || payload.azp !== undefined) && payload.azp !== audience) throw new Error("wrong authorized party");
   if (typeof payload.exp !== "number" || payload.exp + skewS < nowS) throw new Error("expired");
   if (payload.nbf !== undefined && (typeof payload.nbf !== "number" || payload.nbf - skewS > nowS)) throw new Error("not yet valid");
   if (nonce !== undefined && payload.nonce !== nonce) throw new Error("nonce mismatch");
