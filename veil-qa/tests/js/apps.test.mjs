@@ -493,3 +493,20 @@ test("a hand-edited /CNDCTR/ store: a missing table is created, a broken one sto
   assert.deepEqual(c.account("user-1").tasks, []);
   assert.equal(await c.run(c.account("user-1"), "remind me to stretch"), "Reminder: stretch");
 });
+
+test("\"cancel 2\" cancels the task shown as 2, even if a one-off task ran and left the list since", async () => {
+  const { c, acct, clock } = conductor();
+  await c.run(acct, "in 1 minute remind me to stretch");
+  await c.run(acct, "every day at 9 remind me to plan the day");
+  await c.run(acct, "every monday at 10 note weekly review");
+  assert.match(await c.run(acct, "list"), /^1\. remind you to stretch.*\n2\. remind you to plan the day.*\n3\. save the note "weekly review"/);
+  clock.t += 60_000;
+  await c.tick();                                                // task 1 runs and leaves the list
+  assert.equal(acct.tasks.length, 2);
+  assert.match(await c.run(acct, "cancel 1"), /no task 1/);     // the one that already ran
+  assert.equal(await c.run(acct, "cancel 2"), "Cancelled: remind you to plan the day.");
+  assert.deepEqual(acct.tasks.map(t => t.action.text), ["weekly review"]);
+  // The reply to a cancel carries the new list, so numbers now count from it.
+  assert.equal(await c.run(acct, "cancel 1"), 'Cancelled: save the note "weekly review".');
+  assert.equal(acct.tasks.length, 0);
+});

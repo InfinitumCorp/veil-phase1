@@ -168,7 +168,14 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
   const timer = tickMs ? setInterval(() => tick().catch(err => console.error("[cndctr]", err)), tickMs) : null;
   timer?.unref();
 
-  const view = acct => ({
+  // The task numbers each person last saw (the panel's list or "list"), so
+  // "cancel 2" cancels the task shown as 2 even if a one-off task has run and
+  // left the list since (which shifted every later number by one). In memory
+  // only: after a restart, numbers are positions again.
+  const shown = new WeakMap();                       // account -> [task id]
+  const remember = acct => shown.set(acct, acct.tasks.map(t => t?.id));
+
+  const view = acct => (remember(acct), {
     tz: acct.tz,
     tasks: acct.tasks.map((t, i) => ({ n: i + 1, text: `${describeAction(t.action)} ${describeSchedule(t.schedule, acct.tz)}`,
                                        next: t.next })),
@@ -193,14 +200,19 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     if (c.kind === "help") return HELP;
     if (c.kind === "error") return c.message;
     if (c.kind === "list") {
+      remember(acct);
       if (!acct.tasks.length) return "No scheduled tasks.";
       return acct.tasks.map((t, i) => `${i + 1}. ${describeAction(t.action)}, ${describeSchedule(t.schedule, acct.tz)}`).join("\n");
     }
     if (c.kind === "notes") return acct.notes.length ? acct.notes.slice(0, 20).map(n => `• ${n.text}`).join("\n") : "No notes yet.";
     if (c.kind === "cancel") {
-      const task = acct.tasks[c.n - 1];
+      const ids = shown.get(acct);
+      const id = ids && ids[c.n - 1];
+      const task = ids && id !== undefined ? acct.tasks.find(t => t.id === id)
+                 : ids && c.n > ids.length ? undefined : acct.tasks[c.n - 1];
       if (!task) return `There's no task ${c.n}. Type "list" to see them.`;
-      acct.tasks.splice(c.n - 1, 1);
+      acct.tasks.splice(acct.tasks.indexOf(task), 1);
+      remember(acct);
       return `Cancelled: ${describeAction(task.action)}.`;
     }
     // A task: run it now, or schedule it.
