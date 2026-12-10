@@ -43,18 +43,25 @@ def keys():
         shutil.rmtree(home, ignore_errors=True)
 
 
-def upstream(path, tag, env, key=None):
+def upstream(path, tag, env, key=None, signed_name=None):
+    """A bare repo with refs/tags/<tag>. signed_name: the tag object inside
+    carries that name instead (an old signed tag re-published as <tag>)."""
     work = path.with_suffix(".work")
     sh("git", "init", "-q", str(work))
     g = ["git", "-C", str(work), "-c", "user.name=Up", "-c", "user.email=up@example.test",
          "-c", "gpg.format=openpgp", "-c", "commit.gpgSign=false"] + (["-c", f"user.signingkey={key}"] if key else [])
     sh(*g, "commit", "-q", "--allow-empty", "-m", "base", env=env)
-    sh(*g, "tag", "-s" if key else "-a", "-m", tag, tag, env=env)
+    if signed_name:
+        sh(*g, "tag", "-s" if key else "-a", "-m", signed_name, signed_name, env=env)
+        obj = sh("git", "-C", str(work), "rev-parse", f"refs/tags/{signed_name}").strip()
+        sh("git", "-C", str(work), "update-ref", f"refs/tags/{tag}", obj)
+    else:
+        sh(*g, "tag", "-s" if key else "-a", "-m", tag, tag, env=env)
     sh("git", "clone", "-q", "--bare", str(work), str(path))
     return path.as_uri()
 
 
-def bootstrap(root, tmp_path, env, build_key, browser_key, allowed, keyring_keys):
+def bootstrap(root, tmp_path, env, build_key, browser_key, allowed, keyring_keys, browser_signed_name=None):
     copy = tmp_path / "veil"
     shutil.copytree(root / "veil-build", copy / "veil-build", ignore=shutil.ignore_patterns("*.gpg"))
     for name, fpr in keyring_keys.items():
@@ -63,7 +70,7 @@ def bootstrap(root, tmp_path, env, build_key, browser_key, allowed, keyring_keys
     conf = copy / "veil-build" / "veil.conf"
     values = {
         "TOR_BROWSER_BUILD_URL": upstream(tmp_path / "build.git", BUILD_TAG, env, build_key),
-        "TOR_BROWSER_URL": upstream(tmp_path / "browser.git", BROWSER_TAG, env, browser_key),
+        "TOR_BROWSER_URL": upstream(tmp_path / "browser.git", BROWSER_TAG, env, browser_key, browser_signed_name),
         "TOR_BROWSER_BUILD_TAG": BUILD_TAG,
         "TOR_BROWSER_TAG": BROWSER_TAG,
         "UPSTREAM_SIGNER_FPRS": f'"{" ".join(allowed)}"',
@@ -136,3 +143,12 @@ def test_short_key_id_in_conf_does_not_match(root, tmp_path, keys):
                   {"upstream": fpr["upstream"]})
     assert r.returncode != 0
     assert "full 40-character" in r.stderr
+
+
+def test_an_older_signed_tag_republished_under_the_pinned_name_is_refused(root, tmp_path, keys):
+    env, fpr = keys
+    old = "tor-browser-153.5.0esr-15.0-1-build1"
+    r = bootstrap(root, tmp_path, env, fpr["upstream"], fpr["upstream"], [fpr["upstream"]], {"upstream": fpr["upstream"]},
+                  browser_signed_name=old)
+    assert r.returncode != 0
+    assert f"refs/tags/{BROWSER_TAG} holds a signed tag named '{old}'" in r.stderr, r.stdout + r.stderr
