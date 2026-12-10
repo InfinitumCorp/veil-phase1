@@ -62,10 +62,18 @@ export async function startDemo({ dataDir = path.join(HERE, ".demo-data"), ports
   };
   const veil = createPrototype({ registry, frameSources: [url("cid"), url("scalvs"), url("cndctr")] });
 
-  await listen(cid.server, p.cid);
-  await listen(scalvs.server, p.scalvs);
-  await listen(cndctr.server, p.cndctr);
-  await listen(veil, p.veil);
+  const servers = [cid.server, scalvs.server, cndctr.server, veil];
+  const close = () => { cndctr.stop(); for (const s of servers) if (s.listening) s.close(); };
+  try {
+    await listen(cid.server, p.cid);
+    await listen(scalvs.server, p.scalvs);
+    await listen(cndctr.server, p.cndctr);
+    await listen(veil, p.veil);
+  } catch (err) {
+    // A port already in use: stop what did start, so nothing half-runs.
+    close();
+    throw err;
+  }
   if (!quiet) {
     console.log(`Cumulus://ID   ${url("cid")}`);
     console.log(`SCALVS.ai      ${url("scalvs")}${process.env.ANTHROPIC_API_KEY ? "" : "   (no model: set ANTHROPIC_API_KEY for real answers)"}`);
@@ -74,7 +82,7 @@ export async function startDemo({ dataDir = path.join(HERE, ".demo-data"), ports
   }
   return {
     urls: { cid: url("cid"), scalvs: url("scalvs"), cndctr: url("cndctr"), veil: url("veil") },
-    close: () => { cndctr.stop(); for (const s of [cid.server, scalvs.server, cndctr.server, veil]) s.close(); },
+    close,
   };
 }
 
