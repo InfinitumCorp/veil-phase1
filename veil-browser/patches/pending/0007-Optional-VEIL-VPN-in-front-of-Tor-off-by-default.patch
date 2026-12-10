@@ -40,7 +40,7 @@ index 1f3b19195a2c3ad936450814423079efa55a7432..62041ef8185ac9f4e9dc74a79a24b855
  // tor-browser#43864, tor-browser#40899: general browser support url.
  pref("browser.base-browser-support-url", "https://support.torproject.org/tor-browser");
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
-index 72eaeebf963df93f80cf557e412be7f5e67ebb93..c4fb5d0b3e5d6430bd7d925ae4419da06a438022 100644
+index 854b57d4972b8f0b0d5f914c7feb163568c710ed..9b3d6b8cbe887b2b81a9ca371afc67d0ba6dc25b 100644
 --- a/browser/components/veil/VeilBrowser.sys.mjs
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
 @@ -10,6 +10,7 @@
@@ -59,19 +59,19 @@ index 72eaeebf963df93f80cf557e412be7f5e67ebb93..c4fb5d0b3e5d6430bd7d925ae4419da0
    AppPanel: "moz-src:///browser/components/veil/VeilAppPanel.sys.mjs",
    appEntry: "moz-src:///browser/components/veil/VeilAppPanel.sys.mjs",
    CumulusID: "moz-src:///browser/components/veil/VeilCumulusID.sys.mjs",
-@@ -81,6 +83,7 @@ export const VeilBrowser = {
-   init() {
-     registry = loadRegistry();
+@@ -84,6 +86,7 @@ export const VeilBrowser = {
+     // sign-in, VPN), even if a later startup step fails.
+     Services.obs.addObserver(() => this.onNewIdentity(), NEW_IDENTITY_TOPIC);
      lazy.VeilAnonymityGuard.init();
 +    lazy.VeilVpn.init();
-     cumulusId = new lazy.CumulusID({
-       registry,
-       openTab: (url, opts) => {
-@@ -139,5 +142,6 @@ export const VeilBrowser = {
-   onNewIdentity() {
-     for (const win of Services.wm.getEnumerator("navigator:browser")) panels.get(win)?.onNewIdentity();
-     lazy.VeilSignIn.onNewIdentity(cumulusId);
-+    lazy.VeilVpn.onNewIdentity();
+     // A sign-in setup the browser can't use leaves sign-in off; it must not
+     // stop the rest of VEIL from starting.
+     try {
+@@ -159,5 +162,6 @@ export const VeilBrowser = {
+       step("an app panel", () => panels.get(win)?.onNewIdentity());
+     }
+     step("sign-in", () => lazy.VeilSignIn.onNewIdentity(cumulusId));
++    step("the VPN", () => lazy.VeilVpn.onNewIdentity());
    },
  };
 diff --git a/browser/components/veil/VeilVpn.sys.mjs b/browser/components/veil/VeilVpn.sys.mjs

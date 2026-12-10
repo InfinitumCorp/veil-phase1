@@ -33,7 +33,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  .../veil/AboutVeilHomeChild.sys.mjs           |   9 +
  .../veil/AboutVeilHomeParent.sys.mjs          |  85 +++++
  browser/components/veil/VeilAppPanel.sys.mjs  | 120 +++++++
- browser/components/veil/VeilBrowser.sys.mjs   | 141 +++++++
+ browser/components/veil/VeilBrowser.sys.mjs   | 161 +++++++
  browser/components/veil/VeilCumulusID.sys.mjs | 275 ++++++++++++
  browser/components/veil/VeilSidePanel.sys.mjs |  62 ++++
  browser/components/veil/VeilSignIn.sys.mjs    | 111 ++++++
@@ -50,7 +50,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/jar.mn                |  16 +
  browser/components/veil/moz.build             |  18 +
  .../modules/RemotePageAccessManager.sys.mjs   |  16 +
- 29 files changed, 1799 insertions(+), 2 deletions(-)
+ 29 files changed, 1819 insertions(+), 2 deletions(-)
  create mode 100644 browser/components/veil/AboutVeilHomeChild.sys.mjs
  create mode 100644 browser/components/veil/AboutVeilHomeParent.sys.mjs
  create mode 100644 browser/components/veil/VeilAppPanel.sys.mjs
@@ -453,10 +453,10 @@ index 0000000000000000000000000000000000000000..fb86d57bfdbfc45199d01e80f0a7e3c9
 +}
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2603b79bd5bbd5ce17afdc98c9d5471d715a45e5
+index 0000000000000000000000000000000000000000..3836668d7686a872152b59dc516a6cfb1bee0421
 --- /dev/null
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,161 @@
 +/* VEIL browser hub: wires VEIL's modules into Tor Browser (patches 0002-0006).
 + *
 + * Called from Tor Browser (patch 0002):
@@ -538,17 +538,26 @@ index 0000000000000000000000000000000000000000..2603b79bd5bbd5ce17afdc98c9d5471d
 +
 +  init() {
 +    registry = loadRegistry();
-+    cumulusId = new lazy.CumulusID({
-+      registry,
-+      openTab: (url, opts) => {
-+        const win = Services.wm.getMostRecentBrowserWindow();
-+        win.gBrowser.selectedTab = win.gBrowser.addTrustedTab(url, opts);
-+      },
-+      // The parent process's fetch goes through Tor like everything else.
-+      fetch: (url, init) => fetch(url, init),
-+    });
-+    Services.obs.addObserver(redirectObserver, "http-on-modify-request");
++    // First: New Identity must always reach VEIL's own state (panels,
++    // sign-in, VPN), even if a later startup step fails.
 +    Services.obs.addObserver(() => this.onNewIdentity(), NEW_IDENTITY_TOPIC);
++    // A sign-in setup the browser can't use leaves sign-in off; it must not
++    // stop the rest of VEIL from starting.
++    try {
++      cumulusId = new lazy.CumulusID({
++        registry,
++        openTab: (url, opts) => {
++          const win = Services.wm.getMostRecentBrowserWindow();
++          win.gBrowser.selectedTab = win.gBrowser.addTrustedTab(url, opts);
++        },
++        // The parent process's fetch goes through Tor like everything else.
++        fetch: (url, init) => fetch(url, init),
++      });
++    } catch (err) {
++      cumulusId = null;
++      console.error("VEIL: Cumulus://ID sign-in is not available in this build.", err);
++    }
++    Services.obs.addObserver(redirectObserver, "http-on-modify-request");
 +  },
 +
 +  onWindowLoaded(win) {
@@ -593,9 +602,20 @@ index 0000000000000000000000000000000000000000..2603b79bd5bbd5ce17afdc98c9d5471d
 +    return cumulusId;
 +  },
 +
++  /** Every step runs even if an earlier one throws: one broken window must
++   * not leave the user signed in or the VPN session in place. */
 +  onNewIdentity() {
-+    for (const win of Services.wm.getEnumerator("navigator:browser")) panels.get(win)?.onNewIdentity();
-+    lazy.VeilSignIn.onNewIdentity(cumulusId);
++    const step = (what, fn) => {
++      try {
++        fn();
++      } catch (err) {
++        console.error(`VEIL: New Identity could not reset ${what}.`, err);
++      }
++    };
++    for (const win of Services.wm.getEnumerator("navigator:browser")) {
++      step("an app panel", () => panels.get(win)?.onNewIdentity());
++    }
++    step("sign-in", () => lazy.VeilSignIn.onNewIdentity(cumulusId));
 +  },
 +};
 diff --git a/browser/components/veil/VeilCumulusID.sys.mjs b/browser/components/veil/VeilCumulusID.sys.mjs

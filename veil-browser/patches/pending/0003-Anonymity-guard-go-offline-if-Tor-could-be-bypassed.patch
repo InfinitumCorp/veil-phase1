@@ -261,7 +261,7 @@ index 0000000000000000000000000000000000000000..00000000000000000000000000000000
 +  },
 +};
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
-index 2603b79bd5bbd5ce17afdc98c9d5471d715a45e5..72eaeebf963df93f80cf557e412be7f5e67ebb93 100644
+index 3836668d7686a872152b59dc516a6cfb1bee0421..854b57d4972b8f0b0d5f914c7feb163568c710ed 100644
 --- a/browser/components/veil/VeilBrowser.sys.mjs
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
 @@ -17,6 +17,7 @@
@@ -272,14 +272,14 @@ index 2603b79bd5bbd5ce17afdc98c9d5471d715a45e5..72eaeebf963df93f80cf557e412be7f5
    AppPanel: "moz-src:///browser/components/veil/VeilAppPanel.sys.mjs",
    appEntry: "moz-src:///browser/components/veil/VeilAppPanel.sys.mjs",
    CumulusID: "moz-src:///browser/components/veil/VeilCumulusID.sys.mjs",
-@@ -79,6 +80,7 @@ export const VeilBrowser = {
- 
-   init() {
-     registry = loadRegistry();
+@@ -82,6 +83,7 @@ export const VeilBrowser = {
+     // First: New Identity must always reach VEIL's own state (panels,
+     // sign-in, VPN), even if a later startup step fails.
+     Services.obs.addObserver(() => this.onNewIdentity(), NEW_IDENTITY_TOPIC);
 +    lazy.VeilAnonymityGuard.init();
-     cumulusId = new lazy.CumulusID({
-       registry,
-       openTab: (url, opts) => {
+     // A sign-in setup the browser can't use leaves sign-in off; it must not
+     // stop the rest of VEIL from starting.
+     try {
 diff --git a/browser/components/veil/moz.build b/browser/components/veil/moz.build
 index f56e2a223c9a387bbc11240c2b43a33fb7b67951..7c96f00f3365a533962ab4444eaff683c24305a5 100644
 --- a/browser/components/veil/moz.build
