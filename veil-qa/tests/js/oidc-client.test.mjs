@@ -148,3 +148,39 @@ test("a name or email claim that isn't text is left out of the session, which st
   const session = parseCookies(setCookies(res).map(c => c.split(";")[0]).join("; ")).app_session;
   assert.deepEqual(auth.user({ cookies: { app_session: session } }), { sub: "u1", name: "", email: "" });
 });
+
+test("a popup sign-in ends on the page that tells the panel to reload, and sign-out clears the session", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const { loadSigningKey, signJwt } = await import(url.pathToFileURL(path.join(root, "infinitum-common/jwt.mjs")).href);
+  const key = loadSigningKey(fs.mkdtempSync(path.join(os.tmpdir(), "oidc-popup-")));
+  let nonce;
+  const fetchImpl = async u => {
+    if (String(u).endsWith("/jwks.json")) return Response.json({ keys: [key.jwk] });
+    const now = Math.floor(Date.now() / 1000);
+    return Response.json({ id_token: signJwt({ iss: issuer, aud: "app", sub: "u2", iat: now, exp: now + 60, nonce,
+                                               name: "Ada", email: "ada@example.com" }, key) });
+  };
+  const auth = cidClient({ issuer, clientId: "app", clientSecret: "s", redirectUri: "https://app.example.test/cb",
+                           secret: "test-secret", fetchImpl });
+  const start = fakeRes();
+  auth.login({}, start, { query: new URLSearchParams({ popup: "1" }) });
+  const loc = new URL(start.headers.location);
+  nonce = loc.searchParams.get("nonce");
+  assert.equal(loc.searchParams.get("code_challenge_method"), "S256");
+  const cookies = parseCookies(setCookies(start).map(c => c.split(";")[0]).join("; "));
+  const res = fakeRes();
+  await auth.callback({}, res, { query: new URLSearchParams({ code: "c", state: loc.searchParams.get("state") }), cookies });
+  assert.equal(res.status, 200, res.body);
+  assert.match(res.body, /<script src="\/static\/common\/popup-done\.js"><\/script>/);
+  const set = setCookies(res);
+  assert.ok(set.some(c => /^cid_tx=;.*Max-Age=0/.test(c)), "the sign-in transaction is cleared");
+  const session = parseCookies(set.map(c => c.split(";")[0]).join("; ")).app_session;
+  assert.deepEqual(auth.user({ cookies: { app_session: session } }), { sub: "u2", name: "Ada", email: "ada@example.com" });
+
+  // Sign-out clears the session cookie.
+  const out = fakeRes();
+  auth.logout({}, out);
+  assert.equal(out.status, 303);
+  assert.ok(setCookies(out).some(c => /^app_session=;.*Max-Age=0/.test(c)));
+});
