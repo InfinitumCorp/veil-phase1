@@ -205,3 +205,22 @@ def test_folded_and_encoded_subjects_are_read_whole(tmp_path):
                               check=True).stdout.decode("utf-8").splitlines()
     assert subjects == ["A very long plain ascii subject line that goes well past seventy-eight characters for sure",
                         "A very long subject line that goes well past seventy-eight characters, Æther ok", "base"]
+
+
+def test_new_numbers_after_the_highest_patch_not_the_count(tmp_path):
+    # The pending series skips 0005, so six entries end at 0007: the count gave
+    # "0007-..." a second time.
+    d = tmp_path / "patches"
+    d.mkdir()
+    (d / "series").write_text("0001-a.patch\n0002-b.patch\n0004-d.patch\n", encoding="utf-8")
+    assert veil_patches.new(d, "chrome", "Next one") == 0
+    assert (d / "0005-next-one.patch").is_file()
+    assert (d / "series").read_text(encoding="utf-8").splitlines()[-1] == "0005-next-one.patch"
+
+
+def test_new_keeps_the_last_series_entry_when_it_has_no_newline(tmp_path):
+    d = tmp_path / "patches"
+    d.mkdir()
+    (d / "series").write_text("0001-a.patch", encoding="utf-8")
+    assert veil_patches.new(d, "chrome", "Next one") == 0
+    assert (d / "series").read_text(encoding="utf-8").splitlines() == ["0001-a.patch", "0002-next-one.patch"]

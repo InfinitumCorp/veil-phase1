@@ -291,7 +291,9 @@ def new(patch_dir: Path, tag: str, subject: str) -> int:
         print(f"new: unknown tag '{tag}'", file=sys.stderr)
         return 2
     series = read_series(patch_dir) if (patch_dir / "series").exists() else []
-    number = len(series) + 1
+    # After the highest number in use, not the count: a series may skip one (0005).
+    numbers = [int(m.group(1)) for m in (re.match(r"(\d+)-", p.name) for p in series) if m]
+    number = max(numbers, default=0) + 1
     slug = re.sub(r"[^a-z0-9]+", "-", subject.lower()).strip("-")[:48]
     path = patch_dir / f"{number:04d}-{slug}.patch"
     reviewers = "Reviewed-by: FIRST REVIEWER <first@example.invalid>\n"
@@ -307,8 +309,11 @@ def new(patch_dir: Path, tag: str, subject: str) -> int:
         f"{reviewers}"
         "---\n"
         "Replace this template with `git format-patch` output for the commit.\n", encoding="utf-8", newline="\n")
-    with (patch_dir / "series").open("a", encoding="utf-8", newline="\n") as fh:
-        fh.write(path.name + "\n")
+    listing = patch_dir / "series"
+    # A series whose last line has no newline would run into the new entry.
+    lead = "\n" if listing.exists() and listing.read_bytes()[-1:] not in (b"", b"\n") else ""
+    with listing.open("a", encoding="utf-8", newline="\n") as fh:
+        fh.write(lead + path.name + "\n")
     print(f"created {path} (template: replace with real format-patch output)")
     return 0
 
