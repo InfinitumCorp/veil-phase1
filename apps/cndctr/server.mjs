@@ -35,6 +35,7 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
       Object.defineProperty(accounts, sub, { value: { tz: "UTC", tasks: [], notes: [], activity: [] },
                                              enumerable: true, writable: true, configurable: true });
     }
+    subOf.set(accounts[sub], sub);
     return accounts[sub];
   };
 
@@ -44,11 +45,14 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     return text;
   };
 
-  async function askScalvs(question) {
+  // The Cumulus://ID subject each account belongs to, for SCALVS.ai's per-person rate limit.
+  const subOf = new WeakMap();
+
+  async function askScalvs(question, sub) {
     if (!scalvsUrl) return "SCALVS.ai isn't linked to /CNDCTR/ on this server.";
     try {
       const r = await fetchImpl(`${scalvsUrl}/api/ask`, { method: "POST", signal: AbortSignal.timeout(scalvsTimeoutMs),
-        headers: { "Content-Type": "application/json", "X-Service-Token": scalvsToken },
+        headers: { "Content-Type": "application/json", "X-Service-Token": scalvsToken, ...(sub ? { "X-On-Behalf-Of": sub } : {}) },
         body: JSON.stringify({ messages: [{ role: "user", content: question }] }) });
       const data = await r.json().catch(() => ({}));
       if (!r.ok) return `SCALVS.ai couldn't answer: ${data.error || r.status}`;
@@ -69,7 +73,7 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
       return log(acct, `Saved note: ${a.text}`, "note");
     }
     if (a.type === "ask") {
-      const answer = await askScalvs(a.text);
+      const answer = await askScalvs(a.text, subOf.get(acct));
       return log(acct, `SCALVS.ai — ${a.text}\n${answer}`, "ask");
     }
     return "";
@@ -86,7 +90,8 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
   async function runDue() {
     const t = now();
     let changed = false;
-    for (const acct of Object.values(store.get().accounts)) {
+    for (const [sub, acct] of Object.entries(store.get().accounts)) {
+      subOf.set(acct, sub);
       for (const task of [...acct.tasks]) {
         // Cancelled while an earlier task of this pass was running: skip it.
         if (!acct.tasks.includes(task)) continue;

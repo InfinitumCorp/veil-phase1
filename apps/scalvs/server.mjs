@@ -111,9 +111,17 @@ export function createRateLimiter({ windowMs, max }, now = Date.now) {
  * that header is the client's own claim and would let it pick a fresh bucket
  * per request. Keys are prefixed so a user id can never share an address's
  * bucket (or the service's).
+ *
+ * /CNDCTR/ asks for many people with one service token, so it names the person
+ * in X-On-Behalf-Of (their Cumulus://ID subject) and each person keeps their
+ * own bucket, shared with their own questions. The header only counts with a
+ * valid service token; without one it is ignored.
  */
 export function clientKey(req, { user, fromService, trustProxy = false }) {
-  if (fromService) return "service";
+  if (fromService) {
+    const onBehalfOf = req.headers?.["x-on-behalf-of"];
+    return typeof onBehalfOf === "string" && onBehalfOf && onBehalfOf.length <= 256 ? `user:${onBehalfOf}` : "service";
+  }
   if (user && typeof user.sub === "string" && user.sub) return `user:${user.sub}`;
   let addr = req.socket?.remoteAddress || "";
   if (trustProxy) {

@@ -272,3 +272,31 @@ test("an account subject such as __proto__ gets its own account, not Object.prot
   assert.equal(c.account("__proto__"), acct);
   assert.ok(Object.hasOwn(c.account("constructor"), "tasks"));
 });
+
+test("/CNDCTR/'s asks count against each person's SCALVS.ai bucket, not one shared bucket", async () => {
+  const req = headers => ({ socket: { remoteAddress: "10.0.0.2" }, headers });
+  // Only with a valid service token does X-On-Behalf-Of pick the bucket.
+  assert.equal(clientKey(req({ "x-on-behalf-of": "sub-1" }), { fromService: true }), "user:sub-1");
+  assert.equal(clientKey(req({ "x-on-behalf-of": "sub-1" }), {}), "addr:10.0.0.2");
+  assert.equal(clientKey(req({ "x-on-behalf-of": "" }), { fromService: true }), "service");
+  assert.equal(clientKey(req({ "x-on-behalf-of": "x".repeat(257) }), { fromService: true }), "service");
+  assert.equal(clientKey(req({}), { fromService: true }), "service");
+
+  // /CNDCTR/ names the account's subject, both for commands and for scheduled runs.
+  const seen = [];
+  const fetchImpl = async (u, init) => { seen.push(init.headers["X-On-Behalf-Of"]); return { ok: true, json: async () => ({ reply: "ok" }) }; };
+  const { c, acct, clock } = conductor({ scalvsUrl: "http://scalvs.internal", scalvsToken: "svc", fetchImpl });
+  await c.run(acct, "ask scalvs now?");
+  const other = c.account("user-2");
+  other.tz = "UTC";
+  await c.run(other, "in 1 minute ask scalvs later?");
+  clock.t += 60_000;
+  await c.tick();
+  assert.deepEqual(seen, ["user-1", "user-2"]);
+});
+
+test("many /CNDCTR/ users asking in the same minute are not refused as one", async () => {
+  const limited = createRateLimiter({ windowMs: 60_000, max: 20 }, () => 0);
+  const keys = Array.from({ length: 30 }, (_, i) => clientKey({ socket: {}, headers: { "x-on-behalf-of": `sub-${i}` } }, { fromService: true }));
+  assert.equal(keys.filter(k => limited(k)).length, 0);
+});
