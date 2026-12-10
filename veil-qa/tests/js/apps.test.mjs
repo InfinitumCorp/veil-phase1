@@ -528,3 +528,43 @@ test("\"cancel 2\" cancels the task shown as 2, even if a one-off task ran and l
   assert.equal(await c.run(acct, "cancel 1"), 'Cancelled: save the note "weekly review".');
   assert.equal(acct.tasks.length, 0);
 });
+
+// ---- /CNDCTR/ across clock changes ----
+
+const { zonedToUtc, zonedParts, nextRun } = await import(url.pathToFileURL(path.join(root, "apps/cndctr/commands.mjs")).href);
+
+const wall = (ms, tz) => {
+  const p = zonedParts(ms, tz);
+  return `${p.m}-${p.d} ${p.h}:${String(p.mi).padStart(2, "0")}`;
+};
+
+test("a time the clocks skip moves forward and stays on its day; a repeated time is the first one", () => {
+  // Santiago jumps from 00:00 to 01:00 on 5 September 2027.
+  assert.equal(wall(zonedToUtc(2027, 9, 5, 0, 30, "America/Santiago"), "America/Santiago"), "9-5 1:30");
+  assert.equal(wall(zonedToUtc(2027, 3, 14, 2, 30, "America/New_York"), "America/New_York"), "3-14 3:30");
+  assert.equal(wall(zonedToUtc(2027, 3, 28, 1, 30, "Europe/London"), "Europe/London"), "3-28 2:30");
+  // 01:30 happens twice in New York on 7 November 2027: EDT comes first.
+  assert.equal(zonedToUtc(2027, 11, 7, 1, 30, "America/New_York"), Date.UTC(2027, 10, 7, 5, 30));
+  assert.equal(zonedToUtc(2027, 6, 1, 9, 0, "Asia/Kathmandu"), Date.UTC(2027, 5, 1, 3, 15));
+});
+
+test("a weekly task at a skipped midnight keeps running", () => {
+  const tz = "America/Santiago";
+  const weekly = { type: "weekly", day: 0, time: "00:00" };
+  const first = nextRun(weekly, Date.UTC(2027, 7, 25, 12), tz);
+  assert.equal(wall(first, tz), "8-29 0:00");
+  const second = nextRun(weekly, first, tz);
+  assert.equal(wall(second, tz), "9-5 1:00");
+  assert.equal(wall(nextRun(weekly, second, tz), tz), "9-12 0:00");
+});
+
+test("a daily task runs exactly once on each day around a midnight clock change", () => {
+  const tz = "America/Santiago";
+  let t = Date.UTC(2027, 8, 2, 12);
+  const days = [];
+  for (let i = 0; i < 4; i++) {
+    t = nextRun({ type: "daily", time: "00:30" }, t, tz);
+    days.push(zonedParts(t, tz).d);
+  }
+  assert.deepEqual(days, [3, 4, 5, 6]);
+});

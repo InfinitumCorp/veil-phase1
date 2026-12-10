@@ -32,13 +32,19 @@ function offsetAt(ms, tz) {
   return Date.UTC(p.y, p.m - 1, p.d, p.h, p.mi) - Math.floor(ms / MS.minute) * MS.minute;
 }
 
-/** The instant a wall-clock time happens in a time zone. */
+/**
+ * The instant a wall-clock time happens in a time zone. A time that happens
+ * twice (clocks going back) is the first one; a time that never happens
+ * (clocks jumping forward) moves forward by the jump, so it stays on the same
+ * day even when the jump is at midnight.
+ */
 export function zonedToUtc(y, m, d, h, mi, tz) {
   const guess = Date.UTC(y, m - 1, d, h, mi);
-  let t = guess - offsetAt(guess, tz);
-  const again = guess - offsetAt(t, tz);
-  if (again !== t) t = again;
-  return t;
+  // The offsets on either side of any clock change near this time.
+  const before = guess - offsetAt(guess - MS.day, tz);
+  const after = guess - offsetAt(guess + MS.day, tz);
+  const real = [before, after].filter(t => t + offsetAt(t, tz) === guess);
+  return real.length ? Math.min(...real) : before;
 }
 
 /** Next run strictly after `after` (ms) for a schedule. */
@@ -62,7 +68,8 @@ export function nextRun(schedule, after, tz) {
     const day = new Date(Date.UTC(start.y, start.m - 1, start.d + k));
     const t = zonedToUtc(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), hh, mm, tz);
     if (t <= after) continue;
-    const wd = zonedParts(t, tz).weekday;
+    // The weekday of the date asked for, not of the instant it resolved to.
+    const wd = day.getUTCDay();
     if (schedule.type === "daily") return t;
     if (schedule.type === "weekdays" && wd >= 1 && wd <= 5) return t;
     if (schedule.type === "weekly" && wd === schedule.day) return t;
