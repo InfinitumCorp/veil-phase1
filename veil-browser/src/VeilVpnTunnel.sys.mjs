@@ -69,7 +69,9 @@ export function buffered(conn) {
     async exact(n) {
       while (buf.length < n) await fill();
       const out = buf.slice(0, n);
-      buf = buf.slice(n);
+      // A view, not a copy: copying the rest on every call made reading a
+      // proxy's reply byte by byte quadratic in what the node sent with it.
+      buf = buf.subarray(n);
       return out;
     },
     /** Bytes already read from the socket and not yet consumed. Does not wait. */

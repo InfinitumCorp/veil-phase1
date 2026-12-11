@@ -1266,3 +1266,17 @@ test("a Shadowsocks 2022 request out of time, or with neither padding nor payloa
     assert.equal(req.host, "guard.example");
   }
 });
+
+test("an HTTP CONNECT reply with a megabyte behind it is read quickly, and the bytes after it are kept", async () => {
+  // The reply is read a byte at a time; each read used to copy everything
+  // buffered behind it (8 KB of header x 1 MB = gigabytes copied, ~10 s).
+  const body = new Uint8Array(1 << 20).map((_, i) => i & 0xff);
+  const head = new TextEncoder().encode("HTTP/1.1 200 Connection established\r\nX: " + "a".repeat(8000) + "\r\n\r\n");
+  const all = tunnel.concat(head, body);
+  let sent = false;
+  const reader = buffered({ async readSome() { if (sent) return null; sent = true; return all; } });
+  const started = Date.now();
+  await tunnel.readHttpConnect(reader);
+  assert.ok(Date.now() - started < 3000, `took ${Date.now() - started} ms`);
+  assert.deepEqual(reader.take(), body);
+});
