@@ -91,9 +91,13 @@ export function createApp({ name, csp = DEFAULT_CSP, frameAncestors = "'none'", 
     // A page another site opened or linked to. Its #prompt= is that site's
     // text, not something the person typed, so the page is told not to run it
     // (panel.js), and the opener loses its handle so it can't send more later.
-    // Frames are left alone (frame-ancestors says who may embed), and so is
-    // /auth/, where the sign-in popup needs its opener.
-    if (req.headers["sec-fetch-site"] === "cross-site" && req.headers["sec-fetch-dest"] === "document"
+    // The same goes for a frame another site navigated here: a page in one of
+    // the prototype's tabs can send its own frame to the app. Only a deployment
+    // where the browser shell is itself another site (CROSS_SITE) frames the
+    // app that way legitimately. /auth/ is left alone: the sign-in popup needs
+    // its opener.
+    const dest = req.headers["sec-fetch-dest"];
+    if (req.headers["sec-fetch-site"] === "cross-site" && (dest === "document" || (dest === "iframe" && !CROSS_SITE))
         && !url.pathname.startsWith("/auth/")) {
       res.setHeader("Server-Timing", "cross-site");
       res.setHeader("Cross-Origin-Opener-Policy", "same-origin");

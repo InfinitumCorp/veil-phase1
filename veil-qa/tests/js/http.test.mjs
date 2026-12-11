@@ -193,7 +193,7 @@ test("/static/ serves files from the static folder only, whatever the path spell
   }
 });
 
-test("a page another site navigated to is marked and cut off from its opener; frames and sign-in aren't", async () => {
+test("a page or frame another site navigated here is marked and cut off from its opener; sign-in isn't", async () => {
   const server = createApp({ name: "t", log: false, routes: [
     { method: "GET", path: "/", handler: (req, res) => send(res, 200, "ok") },
     { method: "GET", path: "/auth/callback", handler: (req, res) => send(res, 200, "ok") },
@@ -207,8 +207,9 @@ test("a page another site navigated to is marked and cut off from its opener; fr
     const marked = await get("/", "cross-site", "document");
     assert.equal(marked["server-timing"], "cross-site");
     assert.equal(marked["cross-origin-opener-policy"], "same-origin");
+    assert.equal((await get("/", "cross-site", "iframe"))["server-timing"], "cross-site");
     for (const [path, site, dest] of [["/", "none", "document"], ["/", "same-origin", "document"],
-      ["/", "cross-site", "iframe"], ["/auth/callback", "cross-site", "document"]]) {
+      ["/", "same-site", "iframe"], ["/", "cross-site", "empty"], ["/auth/callback", "cross-site", "document"]]) {
       const h = await get(path, site, dest);
       assert.equal(h["server-timing"], undefined, `${path} ${site} ${dest}`);
       assert.equal(h["cross-origin-opener-policy"], undefined, `${path} ${site} ${dest}`);
