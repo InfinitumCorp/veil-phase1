@@ -20,6 +20,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cut_patches  # noqa: E402
 import veil_patches  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -42,6 +43,16 @@ def source_for(path: str) -> Path | None:
         source = CHROME / rel[len("content/"):]
         return source if source.is_file() else None
     return None
+
+
+def body_for(path: str, source: Path) -> bytes:
+    """The content cut_patches.py would write to `path` from `source`."""
+    body = source.read_bytes().replace(b"\r\n", b"\n")
+    if path == COMPONENT + "content/home/home.html":
+        # The browser's copy has chrome:// addresses; the source's relative
+        # ones would leave the start page with no style or scripts.
+        body = cut_patches.browser_home_html(body.decode("utf-8")).encode("utf-8")
+    return body
 
 
 def sections(text: str) -> list[str]:
@@ -104,8 +115,7 @@ def refresh(patch_dir: Path) -> list[str]:
             source = source_for(path)
             if source is None or "\nnew file mode " not in parts[i] or path in edited_later:
                 continue
-            body = source.read_bytes().replace(b"\r\n", b"\n")
-            updated = rewrite(parts[i], body)
+            updated = rewrite(parts[i], body_for(path, source))
             if updated == parts[i]:
                 continue
             parts[0] = restat(parts[0], path, added_lines(parts[i]), added_lines(updated))

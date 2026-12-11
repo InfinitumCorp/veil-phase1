@@ -252,3 +252,13 @@ def test_template_placeholders_and_self_review_do_not_pass(tmp_path, capsys):
     errors = veil_patches.parse_patch(own).errors
     assert any("own patch" in e for e in errors)
     assert any("needs 2 distinct reviewer(s), found 1" in e for e in errors)
+
+
+def test_refresh_new_files_changes_nothing_in_an_up_to_date_series(root, tmp_path):
+    # It copied home.html as written, undoing cut_patches.py's chrome://
+    # addresses: the start page would load no style and no scripts.
+    import shutil
+    import refresh_new_files
+    pending = tmp_path / "pending"
+    shutil.copytree(root / "veil-browser" / "patches" / "pending", pending)
+    assert refresh_new_files.refresh(pending) == []
