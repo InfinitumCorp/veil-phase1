@@ -91,6 +91,14 @@ test("SCALVS.ai rate-limit buckets: X-Forwarded-For only when a proxy is trusted
   assert.notEqual(clientKey(req("10.0.0.2"), { user: { sub: "service" } }), "service");
   assert.notEqual(clientKey(req("10.0.0.2"), { user: { sub: "addr:10.0.0.2" } }), clientKey(req("10.0.0.2"), {}));
   assert.equal(clientKey(req(undefined), { user: { sub: "" } }), "addr:unknown");
+  // IPv6: one bucket per /64 (a host can rotate through its whole /64).
+  assert.equal(clientKey(req("2001:db8:1:2::1"), {}), "addr:2001:db8:1:2::/64");
+  assert.equal(clientKey(req("2001:db8:1:2:aaaa:bbbb:cccc:dddd"), {}), clientKey(req("2001:db8:1:2::1"), {}));
+  assert.equal(clientKey(req("2001:0db8:0001:0002::ffff"), {}), "addr:2001:db8:1:2::/64");
+  assert.notEqual(clientKey(req("2001:db8:1:3::1"), {}), clientKey(req("2001:db8:1:2::1"), {}));
+  assert.equal(clientKey(req("::1"), {}), "addr:0:0:0:0::/64");
+  assert.equal(clientKey(req("fe80::1%eth0"), {}), "addr:fe80:0:0:0::/64");
+  assert.equal(clientKey(req("::ffff:203.0.113.5"), {}), "addr:203.0.113.5");
 });
 
 // ---- /CNDCTR/ ----
