@@ -1,4 +1,6 @@
 """Gate 1: two builders must agree byte for byte."""
+import hashlib
+
 import compare_builds
 
 PIN = "tor_browser_version=16.0\ntor_browser_commit=abc123\n"
@@ -8,8 +10,8 @@ H1, H2 = "a" * 64, "b" * 64
 def builder(tmp_path, name, sums, pin=PIN):
     d = tmp_path / name
     d.mkdir()
-    (d / "pin.lock").write_text(pin)
-    (d / "sha256sums.txt").write_text("".join(f"{h}  {n}\n" for n, h in sums.items()))
+    (d / "pin.lock").write_text(pin, encoding="utf-8")
+    (d / "sha256sums.txt").write_text("".join(f"{h}  {n}\n" for n, h in sums.items()), encoding="utf-8")
     return d
 
 
@@ -50,5 +52,48 @@ def test_empty_build_is_not_reproducible(tmp_path):
 def test_malformed_sums_is_bad_input(tmp_path):
     a = builder(tmp_path, "a", {"x": H1})
     b = builder(tmp_path, "b", {"x": H1})
-    (b / "sha256sums.txt").write_text("not-a-hash  x\n")
+    (b / "sha256sums.txt").write_text("not-a-hash  x\n", encoding="utf-8")
     assert compare_builds.main([str(a), str(b)]) == 2
+
+
+def test_empty_pins_are_bad_input(tmp_path):
+    # Two empty pin.lock files "match", but prove nothing about the source.
+    a = builder(tmp_path, "a", {"x": H1}, pin="\n")
+    b = builder(tmp_path, "b", {"x": H1}, pin="\n")
+    assert compare_builds.main([str(a), str(b)]) == 2
+
+
+def test_non_hex_digest_is_bad_input(tmp_path):
+    a = builder(tmp_path, "a", {"x": "z" * 64})
+    b = builder(tmp_path, "b", {"x": "z" * 64})
+    assert compare_builds.main([str(a), str(b)]) == 2
+
+
+def test_duplicate_pin_is_bad_input(tmp_path):
+    # The later value would hide the earlier one: A pins abc123 *and* def456.
+    a = builder(tmp_path, "a", {"x": H1}, pin=PIN + "tor_browser_commit=def456\n")
+    b = builder(tmp_path, "b", {"x": H1}, pin=PIN.replace("abc123", "def456"))
+    assert compare_builds.main([str(a), str(b)]) == 2
+
+
+def test_empty_pin_value_is_bad_input(tmp_path):
+    # A commit pin that bootstrap.sh failed to fill is empty on both builders:
+    # equal, but it says nothing about which commit was built.
+    pin = PIN.replace("abc123", "")
+    a = builder(tmp_path, "a", {"x": H1}, pin=pin)
+    b = builder(tmp_path, "b", {"x": H1}, pin=pin)
+    assert compare_builds.main([str(a), str(b)]) == 2
+
+
+def test_an_artifact_changed_after_hashing_fails(tmp_path):
+    # The two sum files agree, but one builder's file is no longer the one hashed.
+    good = hashlib.sha256(b"browser").hexdigest()
+    a = builder(tmp_path, "a", {"x.tar.xz": good})
+    b = builder(tmp_path, "b", {"x.tar.xz": good})
+    (a / "x.tar.xz").write_bytes(b"browser")
+    (b / "x.tar.xz").write_bytes(b"browser")
+    assert compare_builds.compare(a, b)["identical"]
+    (b / "x.tar.xz").write_bytes(b"swapped")
+    report = compare_builds.compare(a, b)
+    assert not report["identical"] and report["altered"] == [str(b / "x.tar.xz")]
+    assert compare_builds.main([str(a), str(b)]) == 1

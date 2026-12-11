@@ -8,11 +8,16 @@ Separate keys per channel mean an alpha key can never sign a release.
 
     release_manifest.py create  --channel C --version V --target T --artifacts DIR --pin PIN.LOCK -o OUT.json
     release_manifest.py sign    MANIFEST.json PRIVKEY
-    release_manifest.py verify  MANIFEST.json --channels CHANNELS.json [--artifacts DIR] [--installed VERSION]
+    release_manifest.py verify  MANIFEST.json --channels CHANNELS.json [--channel C] [--target T]
+                                [--artifacts DIR] [--installed VERSION]
 
 verify fails on: bad signature, a key from another channel, an artifact whose
 hash or size differs, a missing artifact, or a version not newer than the
-installed one (downgrade or replay).
+installed one (downgrade or replay). The manifest names its own channel, and
+its signature is checked with that channel's key, so a client must also say
+which channel it follows (--channel): otherwise a manifest signed with the
+alpha key, saying "alpha", would be accepted by a release client. --target
+likewise refuses a valid manifest built for another platform.
 """
 from __future__ import annotations
 
@@ -20,6 +25,7 @@ import argparse
 import base64
 import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -30,7 +36,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey, Ed25519PublicKey)
 
 CHANNELS = ("release", "alpha", "nightly")
-VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-(alpha|nightly)\.(\d+))?$")
+# re.ASCII: \d must not accept other scripts' digits ("١.٢.٠" is not 1.2.0).
+VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-(alpha|nightly)\.(\d+))?$", re.ASCII)
 PIN_KEYS = ("tor_browser_version", "tor_browser_build_tag", "tor_browser_build_commit",
             "tor_browser_tag", "tor_browser_commit", "veil_browser_head")
 
@@ -45,12 +52,30 @@ def parse_version(v: str) -> tuple:
     A pre-release sorts before the plain version it leads to:
     1.2.0-alpha.3 < 1.2.0-nightly.1 < 1.2.0
     """
-    m = VERSION_RE.match(v or "")
+    m = VERSION_RE.fullmatch(v) if isinstance(v, str) else None
     if not m:
         raise ManifestError(f"bad version '{v}' (want MAJOR.MINOR.PATCH[-alpha.N|-nightly.N])")
     major, minor, patch, pre, num = m.groups()
     pre_rank = {"alpha": 0, "nightly": 1, None: 2}[pre]
     return int(major), int(minor), int(patch), pre_rank, int(num or 0)
+
+
+def check_channel_version(channel: str, parsed: tuple) -> None:
+    """release versions are plain; alpha/nightly versions carry their own
+    channel's suffix (an alpha manifest can't claim a release or nightly version)."""
+    pre = {0: "alpha", 1: "nightly", 2: None}[parsed[3]]
+    if channel == "release":
+        if pre is not None:
+            raise ManifestError("release channel versions cannot carry a pre-release suffix")
+    elif pre != channel:
+        raise ManifestError(f"{channel} versions need a -{channel}.N suffix")
+
+
+def check_target(target) -> None:
+    """A platform name such as linux-x86_64: a client compares it with its own,
+    so an empty or non-string target could never be matched (or printed)."""
+    if not isinstance(target, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", target, re.ASCII):
+        raise ManifestError(f"bad target {target!r} (want a platform name such as linux-x86_64)")
 
 
 def canonical(obj) -> bytes:
@@ -67,51 +92,128 @@ def sha256_file(path: Path) -> str:
 
 def read_pin(path: Path) -> dict:
     pin = {}
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         if "=" in line:
             k, v = line.split("=", 1)
-            pin[k.strip()] = v.strip()
+            k = k.strip()
+            # "upstream_verified=no" then "=yes" must not pass the provenance
+            # check: a pin that says two things is refused, not read last-wins.
+            if k in pin:
+                raise ManifestError(f"pin.lock names {k} twice")
+            pin[k] = v.strip()
     missing = [k for k in PIN_KEYS if not pin.get(k)]
     if missing:
         raise ManifestError(f"pin.lock missing {missing}")
-    return {k: pin[k] for k in PIN_KEYS}
+    return pin
+
+
+def check_provenance(channel: str, pin: dict) -> None:
+    """Only builds from signature-checked upstream sources are served on any
+    channel, and the release channel only serves reviewed VEIL patches
+    (bootstrap.sh records both in pin.lock)."""
+    if pin.get("upstream_verified") != "yes":
+        raise ManifestError("pin.lock: upstream tags were not signature-checked "
+                            "(bootstrap.sh --skip-verify, or an old pin.lock); re-run bootstrap.sh")
+    if channel == "release" and pin.get("veil_patches") != "reviewed":
+        raise ManifestError("pin.lock: the release channel needs the reviewed VEIL patch series, "
+                            f"not '{pin.get('veil_patches', 'unknown')}'")
+
+
+def check_against_sums(hashes: dict, sums: Path) -> None:
+    listed = {}
+    for line in sums.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        parts = line.strip().split(maxsplit=1)
+        if len(parts) != 2:
+            raise ManifestError(f"{sums.name}: not a sha256sum line: {line!r}")
+        listed[parts[1].lstrip("*")] = parts[0].lower()
+    wrong = sorted(n for n in set(hashes) | set(listed) if hashes.get(n) != listed.get(n))
+    if wrong:
+        raise ManifestError(f"artifacts do not match {sums.name}: {', '.join(wrong)}")
 
 
 def create(channel: str, version: str, target: str, artifacts: Path, pin: Path) -> dict:
     if channel not in CHANNELS:
         raise ManifestError(f"unknown channel '{channel}'")
-    parsed = parse_version(version)
-    if channel == "release" and parsed[3] != 2:
-        raise ManifestError("release channel versions cannot carry a pre-release suffix")
-    if channel != "release" and parsed[3] == 2:
-        raise ManifestError(f"{channel} versions need a -{channel}.N suffix")
+    check_channel_version(channel, parse_version(version))
+    check_target(target)
+    upstream = read_pin(pin)
+    check_provenance(channel, upstream)
+    # build.sh leaves its own copy of the pin beside what it built. --pin from
+    # a later bootstrap would vouch for these files with another tree's record.
+    beside = artifacts / "pin.lock"
+    if not beside.is_file():
+        raise ManifestError(f"no pin.lock in {artifacts}; use the directory build.sh wrote")
+    built = read_pin(beside)
+    # build.sh adds these two to its copy; work/pin.lock doesn't have them.
+    own = ("channel", "target")
+    if {k: v for k, v in built.items() if k not in own} != {k: v for k, v in upstream.items() if k not in own}:
+        raise ManifestError(f"{pin} is not the pin these artifacts were built from ({beside} differs)")
+    for key, wanted in (("channel", channel), ("target", target)):
+        if built.get(key) != wanted:
+            raise ManifestError(f"these artifacts were built for {key} '{built.get(key, 'unrecorded')}', "
+                                f"not '{wanted}' ({beside}; re-run build.sh if it records none)")
     files = sorted(p for p in artifacts.iterdir()
                    if p.is_file() and p.name not in ("sha256sums.txt", "pin.lock"))
     if not files:
         raise ManifestError(f"no artifacts in {artifacts}")
+    hashes = {p.name: sha256_file(p) for p in files}
+    # build.sh's sums are what the two builders compared (Gate 1): sign those
+    # files, not ones changed, added or lost since.
+    sums = artifacts / "sha256sums.txt"
+    if not sums.is_file():
+        raise ManifestError(f"no sha256sums.txt in {artifacts}; use the directory build.sh wrote")
+    check_against_sums(hashes, sums)
     return {
         "schema": 1,
         "channel": channel,
         "version": version,
         "target": target,
-        "upstream": read_pin(pin),
-        "artifacts": [{"name": p.name, "sha256": sha256_file(p), "size": p.stat().st_size}
+        "upstream": {k: upstream[k] for k in PIN_KEYS},
+        "artifacts": [{"name": p.name, "sha256": hashes[p.name], "size": p.stat().st_size}
                       for p in files],
     }
 
 
 def sign(manifest: dict, key: Ed25519PrivateKey) -> dict:
+    if not isinstance(manifest, dict):
+        raise ManifestError("manifest is not a JSON object")
     body = {k: v for k, v in manifest.items() if k != "signature"}
     sig = key.sign(canonical(body))
     return {**body, "signature": base64.b64encode(sig).decode()}
 
 
+PASSPHRASE_ENV = "VEIL_SIGNING_KEY_PASSPHRASE"
+
+
+def load_private_key(data: bytes) -> Ed25519PrivateKey:
+    """An Ed25519 signing key in PEM. A key encrypted at rest is opened with
+    the passphrase in $VEIL_SIGNING_KEY_PASSPHRASE (never on the command line,
+    where other users could read it from the process list)."""
+    pw = os.environ.get(PASSPHRASE_ENV)
+    try:
+        key = serialization.load_pem_private_key(data, password=pw.encode() if pw else None)
+    except TypeError:
+        # cryptography raises TypeError both for an encrypted key without a
+        # passphrase and for a passphrase given with a plain key.
+        raise ManifestError(f"the signing key is encrypted: set {PASSPHRASE_ENV}" if not pw
+                            else f"the signing key is not encrypted: unset {PASSPHRASE_ENV}")
+    except ValueError:
+        raise ManifestError("could not read the signing key (wrong passphrase, or not a PEM private key)")
+    if not isinstance(key, Ed25519PrivateKey):
+        raise ManifestError("not an Ed25519 private key")
+    return key
+
+
 def load_channel_key(channels_path: Path, channel: str) -> Ed25519PublicKey:
-    cfg = json.loads(channels_path.read_text())
+    cfg = json.loads(channels_path.read_text(encoding="utf-8"))
     try:
         rel = cfg["channels"][channel]["manifest_key"]
-    except KeyError:
+    except (KeyError, TypeError):                     # TypeError: wrong shape (a list, a string)
         raise ManifestError(f"channel '{channel}' not defined in {channels_path.name}")
+    if not isinstance(rel, str):
+        raise ManifestError(f"channel '{channel}' manifest_key is not a file name")
     key = serialization.load_pem_public_key((channels_path.parent / rel).read_bytes())
     if not isinstance(key, Ed25519PublicKey):
         raise ManifestError(f"{rel} is not an Ed25519 key")
@@ -119,12 +221,15 @@ def load_channel_key(channels_path: Path, channel: str) -> Ed25519PublicKey:
 
 
 def verify(manifest: dict, channels_path: Path, artifacts: Path | None = None,
-           installed: str | None = None) -> None:
-    if manifest.get("schema") != 1:
+           installed: str | None = None, *, expected_channel: str | None = None,
+           expected_target: str | None = None) -> None:
+    if not isinstance(manifest, dict) or manifest.get("schema") != 1:
         raise ManifestError("unsupported manifest schema")
     channel = manifest.get("channel")
     if channel not in CHANNELS:
         raise ManifestError(f"unknown channel '{channel}'")
+    if expected_channel is not None and channel != expected_channel:
+        raise ManifestError(f"manifest is for the {channel} channel, not {expected_channel}")
     sig_b64 = manifest.get("signature")
     if not isinstance(sig_b64, str):
         raise ManifestError("manifest is not signed")
@@ -138,13 +243,36 @@ def verify(manifest: dict, channels_path: Path, artifacts: Path | None = None,
     except InvalidSignature:
         raise ManifestError(f"signature invalid for the {channel} channel key")
 
-    new_version = parse_version(manifest.get("version", ""))
+    check_target(manifest.get("target"))
+    if expected_target is not None and manifest.get("target") != expected_target:
+        raise ManifestError(f"manifest is for {manifest.get('target')}, not {expected_target}")
+
+    new_version = parse_version(manifest.get("version"))
+    check_channel_version(channel, new_version)
+
+    entries = manifest.get("artifacts")
+    if not isinstance(entries, list) or not entries:
+        raise ManifestError("manifest lists no artifacts")
+    seen = set()
+    for art in entries:
+        name = art.get("name") if isinstance(art, dict) else None
+        # ':' would name a drive ("C:x") or an NTFS stream ("x:y") on Windows
+        if (not isinstance(name, str) or not name or name in (".", "..")
+                or any(c in name for c in "/\\:\0")):
+            raise ManifestError(f"bad artifact name {name!r}")
+        if name in seen:
+            raise ManifestError(f"artifact {name} listed twice")
+        seen.add(name)
+        size, digest = art.get("size"), art.get("sha256")
+        if (type(size) is not int or size < 0
+                or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+            raise ManifestError(f"bad size or hash for {name}")
     if installed is not None and new_version <= parse_version(installed):
         raise ManifestError(
             f"version {manifest['version']} is not newer than installed {installed} (downgrade or replay)")
 
     if artifacts is not None:
-        for art in manifest.get("artifacts", []):
+        for art in entries:
             path = artifacts / art["name"]
             if not path.is_file():
                 raise ManifestError(f"artifact missing: {art['name']}")
@@ -164,24 +292,25 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("sign"); p.add_argument("manifest", type=Path); p.add_argument("key", type=Path)
     p = sub.add_parser("verify"); p.add_argument("manifest", type=Path)
     p.add_argument("--channels", type=Path, required=True)
+    p.add_argument("--channel", choices=CHANNELS, help="the channel this client follows")
+    p.add_argument("--target", help="the platform this client runs on")
     p.add_argument("--artifacts", type=Path); p.add_argument("--installed")
     args = ap.parse_args(argv)
 
     try:
         if args.cmd == "create":
             m = create(args.channel, args.version, args.target, args.artifacts, args.pin)
-            args.out.write_text(json.dumps(m, indent=2) + "\n")
+            args.out.write_text(json.dumps(m, indent=2) + "\n", encoding="utf-8", newline="\n")
             print(f"wrote {args.out} ({len(m['artifacts'])} artifacts, unsigned)")
         elif args.cmd == "sign":
-            key = serialization.load_pem_private_key(args.key.read_bytes(), password=None)
-            if not isinstance(key, Ed25519PrivateKey):
-                raise ManifestError("not an Ed25519 private key")
-            m = sign(json.loads(args.manifest.read_text()), key)
-            args.manifest.write_text(json.dumps(m, indent=2) + "\n")
+            key = load_private_key(args.key.read_bytes())
+            m = sign(json.loads(args.manifest.read_text(encoding="utf-8")), key)
+            args.manifest.write_text(json.dumps(m, indent=2) + "\n", encoding="utf-8", newline="\n")
             print(f"signed {args.manifest}")
         else:
-            m = json.loads(args.manifest.read_text())
-            verify(m, args.channels, args.artifacts, args.installed)
+            m = json.loads(args.manifest.read_text(encoding="utf-8"))
+            verify(m, args.channels, args.artifacts, args.installed,
+                   expected_channel=args.channel, expected_target=args.target)
             print(f"ok: {m['channel']} {m['version']} for {m['target']}, signature valid")
         return 0
     except (ManifestError, OSError, json.JSONDecodeError, ValueError) as exc:

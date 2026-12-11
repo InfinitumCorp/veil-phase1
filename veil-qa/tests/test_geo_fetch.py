@@ -1,7 +1,6 @@
 """The geo fetch lock, the offline loader policy, and the settings switch."""
 import json
 import subprocess
-from pathlib import Path
 
 import pytest
 
@@ -22,7 +21,7 @@ ROUTE_TOKENS = ("network.proxy", "failover_direct", "dns.lookup", "node:dns", "o
 
 
 def test_lockfile_pins_the_v2fly_releases(root):
-    lock = json.loads((root / "veil-browser/data/geo/geo-lock.json").read_text())
+    lock = json.loads((root / "veil-browser/data/geo/geo-lock.json").read_text(encoding="utf-8"))
     assert lock["cache_dir"] == "veil-browser/data/geo/cache"
     geoip, geosite = lock["datasets"]
     assert geoip["project"] == "v2fly/geoip"
@@ -143,7 +142,7 @@ def test_forbidden_sources_and_hosts_are_refused():
 
 
 def test_notices_attribute_both_datasets(root):
-    text = (root / "THIRD_PARTY_NOTICES").read_text()
+    text = (root / "THIRD_PARTY_NOTICES").read_text(encoding="utf-8")
     for needle in (
         "v2fly/geoip", "v2fly/domain-list-community", GEOIP_SHA, GEOSITE_SHA,
         "CC-BY-SA-4.0", "CC-BY-4.0", "MIT License", "Copyright (c) 2018-2019 V2Ray",
@@ -157,19 +156,19 @@ def test_notices_attribute_both_datasets(root):
 
 
 def test_settings_switch_is_off_and_local(root):
-    page = (root / "veil-prototype/static/index.html").read_text()
+    page = (root / "veil-prototype/static/index.html").read_text(encoding="utf-8")
     assert 'id="geosite-extra"' in page
     assert "Block extra ad and tracker domains" in page
     start = page.index('id="geosite-extra"')
     tag = page[page.rfind("<input", 0, start):page.find(">", start) + 1]
     assert "checked" not in tag
-    shell = (root / "veil-prototype/static/shell.js").read_text()
+    shell = (root / "veil-prototype/static/shell.js").read_text(encoding="utf-8")
     assert "readExtraBlocking(localStorage)" in shell
     assert "if (navigationBlocked(url)) return;" in shell
     assert "fetch(LOCAL_GEOSITE_PATH)" in shell
     assert "github.com" not in shell
     assert "dns.lookup" not in shell
-    server = (root / "veil-prototype/server.mjs").read_text()
+    server = (root / "veil-prototype/server.mjs").read_text(encoding="utf-8")
     assert "geoip.dat" in server and "geosite.dat" in server
     assert "https://github.com" not in server
 
@@ -181,7 +180,7 @@ def test_product_code_does_not_route_on_geo_data(root):
         for path in base.rglob("*"):
             if path.suffix not in {".mjs", ".js", ".py"} or not path.is_file():
                 continue
-            text = path.read_text(errors="replace")
+            text = path.read_text(errors="replace", encoding="utf-8")
             if not any(mark in text for mark in ("VeilGeoData", "geoip.dat", "geosite.dat", "parseGeoSite")):
                 continue
             # The fetch script is the maintainer downloader. It must not describe a route.
@@ -193,3 +192,51 @@ def test_product_code_does_not_route_on_geo_data(root):
                 if token in text:
                     offenders.append(f"{path.relative_to(root)} contains {token}")
     assert offenders == []
+
+
+@pytest.mark.parametrize("text", ["[]", "null", '{"version": 1, "datasets": [null, 1]}', '"geo"'])
+def test_a_damaged_lockfile_is_a_verify_error_not_a_traceback(tmp_path, text):
+    lock = tmp_path / "geo-lock.json"
+    lock.write_text(text, encoding="utf-8")
+    with pytest.raises(fetch_geo.VerifyError):
+        fetch_geo.load_lock(lock)
+
+
+@pytest.mark.parametrize("field,value", [("filename", []), ("filename", {}), ("url", 5), ("sha256sum_url", None),
+                                         ("asset", ["dlc.dat"])])
+def test_a_misshapen_dataset_field_is_a_verify_error_not_a_traceback(tmp_path, field, value):
+    data = json.loads(fetch_geo.DEFAULT_LOCK.read_text(encoding="utf-8"))
+    data["datasets"][0][field] = value
+    lock = tmp_path / "geo-lock.json"
+    lock.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(fetch_geo.VerifyError):
+        fetch_geo.load_lock(lock)
+
+
+def test_a_failed_write_changes_nothing(tmp_path, monkeypatch):
+    lock = json.loads(json.dumps(fetch_geo.load_lock(fetch_geo.DEFAULT_LOCK)))
+    tiny = {"geoip.dat": b"g", "dlc.dat": b"s"}
+    sha = __import__("hashlib").sha256
+    for ds, asset in zip(lock["datasets"], tiny):
+        ds["sha256"] = sha(tiny[asset]).hexdigest()
+
+    def read(url):
+        name = url.rsplit("/", 1)[-1]
+        if name.endswith(".sha256sum"):
+            asset = name[: -len(".sha256sum")]
+            return f"{sha(tiny[asset]).hexdigest()}  {asset}\n".encode()
+        return tiny[name]
+
+    (tmp_path / "geoip.dat").write_bytes(b"old")
+    real = type(tmp_path).write_bytes
+
+    def full_disk(self, data):
+        if "geosite" in self.name:
+            raise OSError("No space left on device")
+        return real(self, data)
+
+    monkeypatch.setattr(type(tmp_path), "write_bytes", full_disk)
+    with pytest.raises(fetch_geo.VerifyError, match="could not write the cache"):
+        fetch_geo.install(lock, tmp_path, read)
+    assert [p.name for p in tmp_path.iterdir()] == ["geoip.dat"]
+    assert (tmp_path / "geoip.dat").read_bytes() == b"old"

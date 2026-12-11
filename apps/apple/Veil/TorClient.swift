@@ -73,8 +73,7 @@ final class EmbeddedTorClient: ObservableObject {
 
     func stop() async {
         #if os(macOS)
-        process?.terminate()
-        process = nil
+        await terminateProcess()
         #endif
         await daemon.stop()
         receive(TorDaemonUpdate(progress: readiness.progress, summary: VeilCopy.statusError, circuitEstablished: false, threadAlive: false))
@@ -196,10 +195,33 @@ final class EmbeddedTorClient: ObservableObject {
         }
     }
 
+    #if os(macOS)
+    /// Stops the Tor process this client launched and gives it a moment to
+    /// release its SOCKS port, so a restart does not find the port taken.
+    private func terminateProcess() async {
+        guard let old = process else { return }
+        old.terminate()
+        process = nil
+        for _ in 0..<40 where old.isRunning {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+    }
+    #endif
+
     private func launch(_ executable: URL) async {
         #if os(macOS)
+        await terminateProcess()
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("veil-tor-\(UUID().uuidString)", isDirectory: true)
+        // Something already answering on the SOCKS port is not the Tor we
+        // are about to start; adopting it would send pages through an
+        // unknown local proxy. Our tor would also fail to bind and exit.
+        if await Self.portIsOpen(configuration.socksEndpoint) {
+            state = .error
+            socksEndpoint = nil
+            diagnostics = "The bundled Tor client did not start. Browsing stays paused."
+            return
+        }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let plan = TorLaunchPlan.make(configuration: configuration, directory: directory)
@@ -210,7 +232,17 @@ final class EmbeddedTorClient: ObservableObject {
             process.currentDirectoryURL = directory
             try process.run()
             self.process = process
-            let open = await Self.portIsOpen(configuration.socksEndpoint)
+            // Tor needs a moment to bind its SOCKS port: probe until it
+            // answers, the process exits, or the time runs out.
+            var open = false
+            let deadline = Date().addingTimeInterval(20)
+            while process.isRunning, Date() < deadline {
+                if await Self.portIsOpen(configuration.socksEndpoint) {
+                    open = true
+                    break
+                }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
             guard open, process.isRunning else {
                 process.terminate()
                 self.process = nil
@@ -247,6 +279,11 @@ final class EmbeddedTorClient: ObservableObject {
                     connection.cancel()
                 case .failed, .cancelled:
                     gate.resume(false)
+                case .waiting:
+                    // Refused (nothing listening yet): NWConnection waits
+                    // for a network change instead of failing.
+                    gate.resume(false)
+                    connection.cancel()
                 default:
                     break
                 }

@@ -20,7 +20,6 @@ Cumulus://ID sign-in flow, and the side panel for VEIL's apps.
 
 VEIL-Tag: chrome
 VEIL-Reason: VEIL's start page and apps replace about:tor
-Reviewed-by: Release engineering <release@theinfinitumcorporation.com>
 ---
  browser/app/profile/000-tor-browser.js        |   2 +-
  browser/base/content/browser-init.js          |   5 +
@@ -32,26 +31,26 @@ Reviewed-by: Release engineering <release@theinfinitumcorporation.com>
  browser/components/about/components.conf      |   1 +
  browser/components/moz.build                  |   1 +
  .../veil/AboutVeilHomeChild.sys.mjs           |   9 +
- .../veil/AboutVeilHomeParent.sys.mjs          |  85 +++++
+ .../veil/AboutVeilHomeParent.sys.mjs          |  96 +++++
  browser/components/veil/VeilAppPanel.sys.mjs  | 120 +++++++
- browser/components/veil/VeilBrowser.sys.mjs   | 118 +++++++
- browser/components/veil/VeilCumulusID.sys.mjs | 214 ++++++++++++
+ browser/components/veil/VeilBrowser.sys.mjs   | 165 +++++++
+ browser/components/veil/VeilCumulusID.sys.mjs | 279 ++++++++++++
  browser/components/veil/VeilSidePanel.sys.mjs |  62 ++++
- browser/components/veil/VeilSignIn.sys.mjs    | 101 ++++++
+ browser/components/veil/VeilSignIn.sys.mjs    | 111 ++++++
  .../veil/content/generated/.gitignore         |   3 +
  .../components/veil/content/home/home.html    |  60 ++++
- browser/components/veil/content/home/home.js  | 178 ++++++++++
+ browser/components/veil/content/home/home.js  | 193 ++++++++++
  .../components/veil/content/i18n/catalogs.js  |  35 ++
  browser/components/veil/content/i18n/i18n.css |  24 ++
- browser/components/veil/content/i18n/i18n.js  | 311 ++++++++++++++++++
+ browser/components/veil/content/i18n/i18n.js  | 322 ++++++++++++++++++
  browser/components/veil/content/i18n/start.js |  16 +
- .../components/veil/content/shared/bridge.js  |  65 ++++
+ .../components/veil/content/shared/bridge.js  |  75 ++++
  .../components/veil/content/shared/veil.css   | 165 ++++++++++
  .../components/veil/content/veil-browser.css  |  28 ++
  browser/components/veil/jar.mn                |  16 +
  browser/components/veil/moz.build             |  18 +
  .../modules/RemotePageAccessManager.sys.mjs   |  16 +
- 29 files changed, 1684 insertions(+), 2 deletions(-)
+ 29 files changed, 1853 insertions(+), 2 deletions(-)
  create mode 100644 browser/components/veil/AboutVeilHomeChild.sys.mjs
  create mode 100644 browser/components/veil/AboutVeilHomeParent.sys.mjs
  create mode 100644 browser/components/veil/VeilAppPanel.sys.mjs
@@ -237,10 +236,10 @@ index 0000000000000000000000000000000000000000..c247ba78df15ff81b53fa52fbfb70157
 +export class AboutVeilHomeChild extends RemotePageChild {}
 diff --git a/browser/components/veil/AboutVeilHomeParent.sys.mjs b/browser/components/veil/AboutVeilHomeParent.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b4136d17709bacf5524092e01788616e2b57a605
+index 0000000000000000000000000000000000000000..19e2b5202f8c3902a9bc2f7c4de31ff1954f085e
 --- /dev/null
 +++ b/browser/components/veil/AboutVeilHomeParent.sys.mjs
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,96 @@
 +/* about:veil-home, parent side (patch 0002).
 + *
 + * Answers the start page's bridge messages. The page can only send the
@@ -253,6 +252,7 @@ index 0000000000000000000000000000000000000000..b4136d17709bacf5524092e01788616e
 +  PlacesUtils: "resource://gre/modules/PlacesUtils.sys.mjs",
 +  TorConnect: "moz-src:///toolkit/modules/TorConnect.sys.mjs",
 +  TorDomainIsolator: "moz-src:///toolkit/components/tor-launcher/TorDomainIsolator.sys.mjs",
++  VeilAnonymityGuard: "moz-src:///browser/components/veil/VeilAnonymityGuard.sys.mjs",
 +  VeilBrowser: "moz-src:///browser/components/veil/VeilBrowser.sys.mjs",
 +  VeilSignIn: "moz-src:///browser/components/veil/VeilSignIn.sys.mjs",
 +});
@@ -266,6 +266,18 @@ index 0000000000000000000000000000000000000000..b4136d17709bacf5524092e01788616e
 +  ProviderStopped: "error",
 +  RegionNotFound: "error",
 +};
++
++/** What the start page should say about the connection. */
++function torState() {
++  // The guard first: Tor can be bootstrapped while VEIL is held offline, and
++  // the page must not say "Connected" then.
++  try {
++    if (lazy.VeilAnonymityGuard.isBlocked()) return "blocked";
++  } catch (err) {
++    console.error("VEIL: the anonymity guard's state can't be read.", err);
++  }
++  return TOR_STATES[lazy.TorConnect.stageName] || "connecting";
++}
 +
 +export class AboutVeilHomeParent extends JSWindowActorParent {
 +  #unsubscribe = null;
@@ -288,11 +300,9 @@ index 0000000000000000000000000000000000000000..b4136d17709bacf5524092e01788616e
 +
 +  async receiveMessage({ name, data }) {
 +    switch (name) {
-+      case "VEIL:GetTorStatus": {
-+        const state = TOR_STATES[lazy.TorConnect.stageName] || "connecting";
-+        this.#send("VEIL:TorStatus", { state });
++      case "VEIL:GetTorStatus":
++        this.#send("VEIL:TorStatus", { state: torState() });
 +        break;
-+      }
 +      case "VEIL:GetBookmarks": {
 +        const tree = await lazy.PlacesUtils.promiseBookmarksTree(lazy.PlacesUtils.bookmarks.toolbarGuid);
 +        const items = (tree.children || []).filter(c => c.uri && /^https?:/.test(c.uri)).slice(0, 12)
@@ -454,10 +464,10 @@ index 0000000000000000000000000000000000000000..fb86d57bfdbfc45199d01e80f0a7e3c9
 +}
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ed5f98e7bc4c3cfdff0cfe6132fe5e834411f26d
+index 0000000000000000000000000000000000000000..d1beec12f08eaf994ca73ae76a14ea87139aedc9
 --- /dev/null
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,165 @@
 +/* VEIL browser hub: wires VEIL's modules into Tor Browser (patches 0002-0006).
 + *
 + * Called from Tor Browser (patch 0002):
@@ -478,6 +488,7 @@ index 0000000000000000000000000000000000000000..ed5f98e7bc4c3cfdff0cfe6132fe5e83
 +const lazy = {};
 +ChromeUtils.defineESModuleGetters(lazy, {
 +  AppPanel: "moz-src:///browser/components/veil/VeilAppPanel.sys.mjs",
++  appEntry: "moz-src:///browser/components/veil/VeilAppPanel.sys.mjs",
 +  CumulusID: "moz-src:///browser/components/veil/VeilCumulusID.sys.mjs",
 +  VeilSignIn: "moz-src:///browser/components/veil/VeilSignIn.sys.mjs",
 +  createSidePanel: "moz-src:///browser/components/veil/VeilSidePanel.sys.mjs",
@@ -492,12 +503,21 @@ index 0000000000000000000000000000000000000000..ed5f98e7bc4c3cfdff0cfe6132fe5e83
 +let registry = { apps: [] };
 +let cumulusId = null;
 +
++// Never throws: a missing or damaged registry must not stop init() before the
++// protections it starts. VEIL then runs with no apps and says so in the console.
 +function loadRegistry() {
-+  const xhr = new XMLHttpRequest();          // chrome:// is local and synchronous-safe at startup
-+  xhr.open("GET", REGISTRY_URL, false);
-+  xhr.overrideMimeType("application/json");
-+  xhr.send();
-+  return JSON.parse(xhr.responseText);
++  try {
++    const xhr = new XMLHttpRequest();        // chrome:// is local and synchronous-safe at startup
++    xhr.open("GET", REGISTRY_URL, false);
++    xhr.overrideMimeType("application/json");
++    xhr.send();
++    const parsed = JSON.parse(xhr.responseText);
++    if (!Array.isArray(parsed?.apps)) throw new Error("registry has no apps list");
++    return parsed;
++  } catch (err) {
++    console.error("VEIL: app registry not loaded; running without apps.", err);
++    return { apps: [] };
++  }
 +}
 +
 +/** Catch the Cumulus://ID redirect before the request leaves the browser. */
@@ -508,6 +528,10 @@ index 0000000000000000000000000000000000000000..ed5f98e7bc4c3cfdff0cfe6132fe5e83
 +    const url = channel.URI.spec;
 +    if (!cumulusId.isRedirect(url)) return;
 +    channel.cancel(Cr.NS_BINDING_ABORTED);    // the code never goes to any server
++    // Only a tab's own navigation is a sign-in redirect. A page that loads the
++    // address as an image, script or frame must not finish (or spoil) a
++    // sign-in, and must not get its tab closed.
++    if (channel.loadInfo?.externalContentPolicyType !== Ci.nsIContentPolicy.TYPE_DOCUMENT) return;
 +    const browser = channel.loadInfo?.browsingContext?.top?.embedderElement;
 +    const win = browser?.ownerGlobal;
 +    const tab = win?.gBrowser?.getTabForBrowser(browser);
@@ -525,17 +549,26 @@ index 0000000000000000000000000000000000000000..ed5f98e7bc4c3cfdff0cfe6132fe5e83
 +
 +  init() {
 +    registry = loadRegistry();
-+    cumulusId = new lazy.CumulusID({
-+      registry,
-+      openTab: (url, opts) => {
-+        const win = Services.wm.getMostRecentBrowserWindow();
-+        win.gBrowser.selectedTab = win.gBrowser.addTrustedTab(url, opts);
-+      },
-+      // The parent process's fetch goes through Tor like everything else.
-+      fetch: (url, init) => fetch(url, init),
-+    });
-+    Services.obs.addObserver(redirectObserver, "http-on-modify-request");
++    // First: New Identity must always reach VEIL's own state (panels,
++    // sign-in, VPN), even if a later startup step fails.
 +    Services.obs.addObserver(() => this.onNewIdentity(), NEW_IDENTITY_TOPIC);
++    // A sign-in setup the browser can't use leaves sign-in off; it must not
++    // stop the rest of VEIL from starting.
++    try {
++      cumulusId = new lazy.CumulusID({
++        registry,
++        openTab: (url, opts) => {
++          const win = Services.wm.getMostRecentBrowserWindow();
++          win.gBrowser.selectedTab = win.gBrowser.addTrustedTab(url, opts);
++        },
++        // The parent process's fetch goes through Tor like everything else.
++        fetch: (url, init) => fetch(url, init),
++      });
++    } catch (err) {
++      cumulusId = null;
++      console.error("VEIL: Cumulus://ID sign-in is not available in this build.", err);
++    }
++    Services.obs.addObserver(redirectObserver, "http-on-modify-request");
 +  },
 +
 +  onWindowLoaded(win) {
@@ -543,9 +576,16 @@ index 0000000000000000000000000000000000000000..ed5f98e7bc4c3cfdff0cfe6132fe5e83
 +    const side = lazy.createSidePanel(win, {
 +      onClose: () => appPanel.close(),
 +      onOpenInTab: () => {
-+        const app = registry.apps.find(a => a.id === appPanel.openId);
++        // The same checked address the panel loads (https, no credentials):
++        // a trusted tab must never open an unchecked registry value.
++        let entry = null;
++        try {
++          entry = lazy.appEntry(registry, appPanel.openId);
++        } catch (err) {
++          console.error("VEIL: app can't be opened in a tab.", err);
++        }
 +        appPanel.close();
-+        if (app) win.gBrowser.selectedTab = win.gBrowser.addTrustedTab(app.url);
++        if (entry) win.gBrowser.selectedTab = win.gBrowser.addTrustedTab(entry.url);
 +      },
 +      onResize: px => appPanel.resize(px),
 +    });
@@ -555,10 +595,16 @@ index 0000000000000000000000000000000000000000..ed5f98e7bc4c3cfdff0cfe6132fe5e83
 +    // The "Anonymous" chip: anonymous unless signed in to Cumulus://ID.
 +    const chip = win.document.getElementById("veil-anonymous-chip");
 +    if (chip) {
-+      const unsubscribe = lazy.VeilSignIn.subscribe(account => {
-+        chip.textContent = account ? "Signed in" : "Anonymous";
-+        chip.toggleAttribute("signed-in", !!account);
-+      });
++      // VeilSignIn always sends an object; only signedIn says who is signed in.
++      const show = account => {
++        const signedIn = account?.signedIn === true;
++        chip.textContent = signedIn ? "Signed in" : "Anonymous";
++        chip.toggleAttribute("signed-in", signedIn);
++      };
++      const unsubscribe = lazy.VeilSignIn.subscribe(show);
++      // subscribe() only reports changes: a window opened after signing in
++      // would otherwise say "Anonymous".
++      show(lazy.VeilSignIn.account?.());
 +      win.addEventListener("unload", unsubscribe, { once: true });
 +    }
 +  },
@@ -571,17 +617,28 @@ index 0000000000000000000000000000000000000000..ed5f98e7bc4c3cfdff0cfe6132fe5e83
 +    return cumulusId;
 +  },
 +
++  /** Every step runs even if an earlier one throws: one broken window must
++   * not leave the user signed in or the VPN session in place. */
 +  onNewIdentity() {
-+    for (const win of Services.wm.getEnumerator("navigator:browser")) panels.get(win)?.onNewIdentity();
-+    lazy.VeilSignIn.onNewIdentity(cumulusId);
++    const step = (what, fn) => {
++      try {
++        fn();
++      } catch (err) {
++        console.error(`VEIL: New Identity could not reset ${what}.`, err);
++      }
++    };
++    for (const win of Services.wm.getEnumerator("navigator:browser")) {
++      step("an app panel", () => panels.get(win)?.onNewIdentity());
++    }
++    step("sign-in", () => lazy.VeilSignIn.onNewIdentity(cumulusId));
 +  },
 +};
 diff --git a/browser/components/veil/VeilCumulusID.sys.mjs b/browser/components/veil/VeilCumulusID.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..fb2c7887f652eba45d4a04c5f0fa0f845aa43134
+index 0000000000000000000000000000000000000000..accdbac6bf22be8e4b0ed38596965302f442f7f9
 --- /dev/null
 +++ b/browser/components/veil/VeilCumulusID.sys.mjs
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,279 @@
 +/* VEIL sign-in with Cumulus://ID.
 + *
 + * "Sign In" on the start page runs a standard OpenID Connect sign-in
@@ -661,11 +718,16 @@ index 0000000000000000000000000000000000000000..fb2c7887f652eba45d4a04c5f0fa0f84
 +export function decodeIdToken(jwt) {
 +  const parts = typeof jwt === "string" ? jwt.split(".") : [];
 +  if (parts.length !== 3) throw new CumulusIDError("ID token is malformed");
++  let claims;
 +  try {
-+    return JSON.parse(b64urlDecode(parts[1]));
++    claims = JSON.parse(b64urlDecode(parts[1]));
 +  } catch {
 +    throw new CumulusIDError("ID token payload is unreadable");
 +  }
++  if (!claims || typeof claims !== "object" || Array.isArray(claims)) {
++    throw new CumulusIDError("ID token payload is not a claims object");
++  }
++  return claims;
 +}
 +
 +/**
@@ -677,11 +739,41 @@ index 0000000000000000000000000000000000000000..fb2c7887f652eba45d4a04c5f0fa0f84
 +  if (claims.iss !== issuer) throw new CumulusIDError("ID token is from the wrong issuer");
 +  const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
 +  if (!aud.includes(clientId)) throw new CumulusIDError("ID token is not for VEIL");
-+  if (aud.length > 1 && claims.azp !== clientId) throw new CumulusIDError("ID token azp is not VEIL");
++  // Several audiences: azp must name VEIL. One audience: an azp, if present,
++  // must still name VEIL (OIDC Core 3.1.3.7), not another client.
++  if ((aud.length > 1 || claims.azp !== undefined) && claims.azp !== clientId) {
++    throw new CumulusIDError("ID token azp is not VEIL");
++  }
 +  if (typeof claims.exp !== "number" || claims.exp + CLOCK_SKEW_S < nowS) throw new CumulusIDError("ID token has expired");
 +  if (typeof claims.iat === "number" && claims.iat - CLOCK_SKEW_S > nowS) throw new CumulusIDError("ID token is from the future");
 +  if (claims.nonce !== nonce) throw new CumulusIDError("ID token nonce does not match");
 +  if (typeof claims.sub !== "string" || !claims.sub) throw new CumulusIDError("ID token has no subject");
++}
++
++// How long the token exchange may take before the sign-in is given up on.
++const TOKEN_TIMEOUT_MS = 60_000;
++
++function timers() {
++  if (typeof globalThis.setTimeout === "function") return globalThis;
++  return globalThis.ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
++}
++
++/** Run work(signal), rejecting (and aborting the signal) after `ms`. */
++async function withDeadline(work, ms) {
++  const { setTimeout, clearTimeout } = timers();
++  const abort = typeof AbortController === "function" ? new AbortController() : null;
++  let timer;
++  const expired = new Promise((_, reject) => {
++    timer = setTimeout(() => {
++      abort?.abort();
++      reject(new CumulusIDError("Cumulus://ID did not answer in time"));
++    }, ms);
++  });
++  try {
++    return await Promise.race([expired, work(abort?.signal)]);
++  } finally {
++    clearTimeout(timer);
++  }
 +}
 +
 +export class CumulusID {
@@ -689,14 +781,17 @@ index 0000000000000000000000000000000000000000..fb2c7887f652eba45d4a04c5f0fa0f84
 +   * deps: { registry, openTab(url, opts), fetch(url, init), now(), crypto }
 +   * fetch must be the browser's own fetch, which goes over Tor.
 +   */
-+  constructor({ registry, openTab, fetch, now = () => Date.now(), crypto = globalThis.crypto, allowLoopbackHttp = false }) {
++  constructor({ registry, openTab, fetch, now = () => Date.now(), crypto = globalThis.crypto, allowLoopbackHttp = false,
++                tokenTimeoutMs = TOKEN_TIMEOUT_MS }) {
 +    this.config = readConfig(registry, { allowLoopbackHttp });
 +    this.openTab = openTab;
 +    this.fetch = fetch;
++    this.tokenTimeoutMs = tokenTimeoutMs;
 +    this.now = now;
 +    this.crypto = crypto;
 +    this.pending = null;
 +    this.session = null;      // { sub, name, idToken, accessToken, expiresAt } in memory only
++    this.generation = 0;      // bumped by forget(): a sign-in started before it must not land after it
 +  }
 +
 +  get enabled() {
@@ -743,31 +838,57 @@ index 0000000000000000000000000000000000000000..fb2c7887f652eba45d4a04c5f0fa0f84
 +  async handleRedirect(address) {
 +    if (!this.isRedirect(address)) throw new CumulusIDError("not the Cumulus://ID redirect address");
 +    const pending = this.pending;
-+    this.pending = null;                       // one use only, success or failure
 +    if (!pending) throw new CumulusIDError("no sign-in was started");
-+    if (this.now() - pending.startedAt > PENDING_TTL_MS) throw new CumulusIDError("sign-in took too long; try again");
++    if (this.now() - pending.startedAt > PENDING_TTL_MS) {
++      this.pending = null;
++      throw new CumulusIDError("sign-in took too long; try again");
++    }
++    // Checked before the sign-in is used up: any page can send a navigation to
++    // the redirect address with a made-up state, and that must not cancel the
++    // sign-in the user is doing in the other tab.
++    if (new URL(address).searchParams.get("state") !== pending.state) {
++      throw new CumulusIDError("sign-in state does not match");
++    }
++    this.pending = null;                       // one use only from here, success or failure
++    const generation = this.generation;
++    const stillCurrent = () => {
++      // New Identity (or Sign Out) while the token request was in flight:
++      // the old account must not come back into the new identity.
++      if (this.generation !== generation) throw new CumulusIDError("sign-in was cancelled by New Identity");
++    };
 +
 +    const params = new URL(address).searchParams;
-+    if (params.get("state") !== pending.state) throw new CumulusIDError("sign-in state does not match");
 +    if (params.get("error")) throw new CumulusIDError(`Cumulus://ID refused sign-in: ${params.get("error")}`);
 +    const code = params.get("code");
 +    if (!code) throw new CumulusIDError("Cumulus://ID returned no code");
 +
-+    const response = await this.fetch(this.config.token_url, {
-+      method: "POST",
-+      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-+      body: new URLSearchParams({
-+        grant_type: "authorization_code",
-+        code,
-+        redirect_uri: this.config.redirect_uri,
-+        client_id: this.config.client_id,
-+        code_verifier: pending.verifier,
-+      }).toString(),
-+      credentials: "omit",
-+      referrerPolicy: "no-referrer",
-+    });
-+    if (!response.ok) throw new CumulusIDError(`token request failed (${response.status})`);
-+    const tokens = await response.json();
++    // One deadline for the whole exchange (over Tor a circuit can stall):
++    // a token endpoint that never answers fails this sign-in instead of
++    // leaving it hanging.
++    const tokens = await withDeadline(async signal => {
++      const response = await this.fetch(this.config.token_url, {
++        method: "POST",
++        headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
++        body: new URLSearchParams({
++          grant_type: "authorization_code",
++          code,
++          redirect_uri: this.config.redirect_uri,
++          client_id: this.config.client_id,
++          code_verifier: pending.verifier,
++        }).toString(),
++        credentials: "omit",
++        referrerPolicy: "no-referrer",
++        ...(signal ? { signal } : {}),
++      });
++      stillCurrent();
++      if (!response.ok) throw new CumulusIDError(`token request failed (${response.status})`);
++      try {
++        return await response.json();
++      } catch {
++        throw new CumulusIDError("token response is unreadable");
++      }
++    }, this.tokenTimeoutMs);
++    stillCurrent();
 +    if (!tokens || typeof tokens.id_token !== "string") throw new CumulusIDError("no ID token returned");
 +
 +    const claims = decodeIdToken(tokens.id_token);
@@ -792,6 +913,7 @@ index 0000000000000000000000000000000000000000..fb2c7887f652eba45d4a04c5f0fa0f84
 +
 +  /** Sign out, and New Identity: forget everything. */
 +  forget() {
++    this.generation += 1;
 +    this.pending = null;
 +    this.session = null;
 +  }
@@ -866,10 +988,10 @@ index 0000000000000000000000000000000000000000..6d7b6e6db6afb5e8b23ce05362d1e318
 +}
 diff --git a/browser/components/veil/VeilSignIn.sys.mjs b/browser/components/veil/VeilSignIn.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ce9b0531a15aa67a21689dff456c4b3f48314f82
+index 0000000000000000000000000000000000000000..cc9cd710d3fdecbb2dc68c06d58e020c0d0b9c5d
 --- /dev/null
 +++ b/browser/components/veil/VeilSignIn.sys.mjs
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,111 @@
 +/* VEIL Sign In: the browser side of the "Sign In" link on the start page.
 + *
 + * VEIL stays anonymous at the network level whether or not the user signs
@@ -942,7 +1064,11 @@ index 0000000000000000000000000000000000000000..ce9b0531a15aa67a21689dff456c4b3f
 +      this.setAccount(account);
 +      return account;
 +    } catch (err) {
-+      this.setAccount({ signedIn: false });
++      // A failed or forged redirect (any page can navigate to the redirect
++      // address) leaves an existing session alone: show what is really held.
++      let still = false;
++      try { still = typeof cumulusId.signedIn === "function" && cumulusId.signedIn() === true; } catch { still = false; }
++      if (!still) this.setAccount({ signedIn: false });
 +      throw err;
 +    }
 +  },
@@ -956,13 +1082,19 @@ index 0000000000000000000000000000000000000000..ce9b0531a15aa67a21689dff456c4b3f
 +  setAccount({ signedIn, name = "" }) {
 +    state.signedIn = signedIn === true;
 +    state.name = state.signedIn && typeof name === "string" ? name.slice(0, 64) : "";
-+    for (const fn of listeners) fn(this.account());
++    // One broken start page must not keep the others showing a stale account.
++    for (const fn of listeners) {
++      try { fn(this.account()); } catch (err) { console.error("VeilSignIn listener failed", err); }
++    }
 +  },
 +
 +  /** New Identity forgets the account along with every other session. */
 +  onNewIdentity(cumulusId = null) {
-+    if (cumulusId) cumulusId.forget();
-+    this.setAccount({ signedIn: false });
++    try {
++      if (cumulusId) cumulusId.forget();
++    } finally {
++      this.setAccount({ signedIn: false });                // signed out even if forget() failed
++    }
 +  },
 +
 +  /** Start pages subscribe to update "Sign In" / "Signed in" live. */
@@ -1048,15 +1180,17 @@ index 0000000000000000000000000000000000000000..1b8df9147466a6f30984240c567af5a1
 +</html>
 diff --git a/browser/components/veil/content/home/home.js b/browser/components/veil/content/home/home.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..db2073f46479cad77b2dac20857ce415d9fe0367
+index 0000000000000000000000000000000000000000..99c034a7bc21e99614f6be48e6617dfb0a583167
 --- /dev/null
 +++ b/browser/components/veil/content/home/home.js
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,193 @@
 +"use strict";
 +
 +(() => {
 +  const statusBox = document.getElementById("tor-status");
 +  const statusText = document.getElementById("tor-status-text");
++
++  const STATUS_POLL_MS = 3000;
 +
 +  // VEIL never falls back to a direct connection, so "not connected" means
 +  // nothing loads until Tor is back.
@@ -1070,8 +1204,13 @@ index 0000000000000000000000000000000000000000..db2073f46479cad77b2dac20857ce415
 +
 +  VeilBridge.on("VEIL:TorStatus", ({ state }) => {
 +    const known = Object.prototype.hasOwnProperty.call(STATUS_TEXT, state);
-+    statusBox.dataset.state = known ? state : "unknown";
-+    statusText.textContent = known ? STATUS_TEXT[state] : "Tor status unknown";
++    const shown = known ? state : "unknown";
++    const text = known ? STATUS_TEXT[state] : "Tor status unknown";
++    // Only on a change: this is a live region, and rewriting the same text
++    // would have a screen reader announce it every few seconds.
++    if (statusBox.dataset.state === shown && statusText.textContent === text) return;
++    statusBox.dataset.state = shown;
++    statusText.textContent = text;
 +  });
 +
 +  const registry = (typeof VEIL_REGISTRY === "object" && VEIL_REGISTRY) || {};
@@ -1211,14 +1350,18 @@ index 0000000000000000000000000000000000000000..db2073f46479cad77b2dac20857ce415
 +    const box = document.getElementById("bookmarks");
 +    box.replaceChildren();
 +    if (!Array.isArray(items)) return;
-+    for (const item of items.slice(0, 12)) {
++    // Web addresses only, checked here too: a javascript: or data: link on
++    // this privileged page must never be clickable, even if the browser side
++    // stops filtering.
++    const web = items.filter(item => item && typeof item.url === "string" && /^https?:\/\//i.test(item.url));
++    for (const item of web.slice(0, 12)) {
 +      // Text only: no favicons, which could trigger fetches or reveal
 +      // which sites are bookmarked.
 +      const a = document.createElement("a");
 +      a.className = "bookmark";
 +      a.href = item.url;
 +      a.rel = "noreferrer";
-+      a.textContent = item.title || item.url;
++      a.textContent = (typeof item.title === "string" && item.title) || item.url;
 +      box.append(a);
 +    }
 +  });
@@ -1227,6 +1370,10 @@ index 0000000000000000000000000000000000000000..db2073f46479cad77b2dac20857ce415
 +  document.getElementById("new-circuit").addEventListener("click", () => VeilBridge.send("VEIL:NewCircuit"));
 +
 +  VeilBridge.send("VEIL:GetTorStatus");
++  // The browser answers when asked: keep asking, or a page opened while Tor
++  // was still connecting says so for good, and one opened before the
++  // connection was lost keeps saying "Connected".
++  if (VeilBridge.native) setInterval(() => VeilBridge.send("VEIL:GetTorStatus"), STATUS_POLL_MS);
 +  VeilBridge.send("VEIL:GetBookmarks");
 +  VeilBridge.send("VEIL:GetAccount");
 +})();
@@ -1303,10 +1450,10 @@ index 0000000000000000000000000000000000000000..ab92bce5e3ac80a449949ef8205bab82
 +@media print { .lang-float { display: none; } }
 diff --git a/browser/components/veil/content/i18n/i18n.js b/browser/components/veil/content/i18n/i18n.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..55265841a58b67244a527172554b8b549dfbc551
+index 0000000000000000000000000000000000000000..3c5bc5bad980940eeeae7ea21c026d3600d80b88
 --- /dev/null
 +++ b/browser/components/veil/content/i18n/i18n.js
-@@ -0,0 +1,311 @@
+@@ -0,0 +1,322 @@
 +// @infinitum/i18n runtime. One plain ES module, no dependencies, so it runs the
 +// same in Vite/React apps, static HTML pages, Workers-served pages and Chrome
 +// extensions. Standalone repos vendor this file unchanged (see README).
@@ -1379,7 +1526,18 @@ index 0000000000000000000000000000000000000000..55265841a58b67244a527172554b8b54
 +/** Replace `{name}` placeholders. Unknown placeholders are left as they are. */
 +export function format(template, vars) {
 +  if (!vars) return template;
-+  return template.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
++  return template.replace(/\{(\w+)\}/g, (m, k) => (Object.hasOwn(vars, k) ? String(vars[k]) : m));
++}
++
++/**
++ * A catalog's own string for `key`, or undefined. Keys are English UI text, so
++ * page text such as "constructor" or "toString" must not find an inherited
++ * Object method (it would be shown as function source).
++ */
++function entry(catalog, key) {
++  if (!catalog || typeof key !== "string" || !Object.hasOwn(catalog, key)) return undefined;
++  const value = catalog[key];
++  return typeof value === "string" ? value : undefined;
 +}
 +
 +/**
@@ -1398,8 +1556,8 @@ index 0000000000000000000000000000000000000000..55265841a58b67244a527172554b8b54
 +    : detectLocale({ supported, fallback, storageKey });
 +
 +  const t = (key, vars) => {
-+    const hit = catalogs[locale]?.[key] ?? catalogs[fallback]?.[key];
-+    return format(hit ?? key, vars);
++    const hit = entry(catalogs[locale], key) ?? entry(catalogs[fallback], key);
++    return format(hit ?? String(key), vars);
 +  };
 +
 +  // Keys with {0}-style placeholders also match rendered text ("3 / 5 active agents").
@@ -1408,7 +1566,7 @@ index 0000000000000000000000000000000000000000..55265841a58b67244a527172554b8b54
 +    if (!patternCache.has(code)) {
 +      const list = [];
 +      for (const [key, value] of Object.entries(catalogs[code] ?? {})) {
-+        if (!/\{\d+\}/.test(key)) continue;
++        if (typeof value !== "string" || !/\{\d+\}/.test(key)) continue;
 +        const src = key.replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\\?\{(\d+)\\?\}/g, "(?<p$1>.+?)").replace(/\{(\d+)\}/g, "(?<p$1>.+?)");
 +        try { list.push([new RegExp(`^${src}$`, "s"), value]); } catch { /* skip odd keys */ }
 +      }
@@ -1419,7 +1577,7 @@ index 0000000000000000000000000000000000000000..55265841a58b67244a527172554b8b54
 +  /** Translation of an exact English UI string in the current language, or null. */
 +  const lookup = (text) => {
 +    if (locale === fallback) return null;
-+    const exact = catalogs[locale]?.[text];
++    const exact = entry(catalogs[locale], text);
 +    if (exact != null) return exact;
 +    for (const [re, value] of patternsFor(locale)) {
 +      const m = re.exec(text);
@@ -1435,7 +1593,7 @@ index 0000000000000000000000000000000000000000..55265841a58b67244a527172554b8b54
 +    locales: LOCALES.filter((l) => supported.includes(l.code)),
 +    t,
 +    lookup,
-+    has: (key) => Boolean(catalogs[locale]?.[key] ?? catalogs[fallback]?.[key]),
++    has: (key) => Boolean(entry(catalogs[locale], key) ?? entry(catalogs[fallback], key)),
 +    /** Switch language and remember the choice. `null` forgets it and follows the browser again. */
 +    setLocale(code) {
 +      let next;
@@ -1642,10 +1800,10 @@ index 0000000000000000000000000000000000000000..b8fa67fcf9f8b0f41a607d9ebd1479d4
 +export const t = i18n.t;
 diff --git a/browser/components/veil/content/shared/bridge.js b/browser/components/veil/content/shared/bridge.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..3ed7376f6579e751b6d39ef4e2058f5901664b56
+index 0000000000000000000000000000000000000000..df347d42acbdcf95dbb55eaa3a247f889c48543b
 --- /dev/null
 +++ b/browser/components/veil/content/shared/bridge.js
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,75 @@
 +/* Bridge between a VEIL dashboard page and the browser.
 + *
 + * In the shipped browser these pages are privileged about: pages, and the
@@ -1695,8 +1853,18 @@ index 0000000000000000000000000000000000000000..3ed7376f6579e751b6d39ef4e2058f59
 +    listeners.get(name).push(fn);
 +  }
 +
++  // Every listener gets a plain object (a message with no payload must not
++  // break a listener that destructures it), and one listener that throws
++  // never keeps the others from running.
 +  function emit(name, data) {
-+    for (const fn of listeners.get(name) || []) fn(data);
++    const payload = data !== null && typeof data === "object" ? data : {};
++    for (const fn of (listeners.get(name) || []).slice()) {
++      try {
++        fn(payload);
++      } catch (e) {
++        console.error(`VEIL bridge: ${name} listener failed`, e);
++      }
++    }
 +  }
 +
 +  // Preview mode: fixed, local answers so the page can be designed and

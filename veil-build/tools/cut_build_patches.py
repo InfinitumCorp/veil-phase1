@@ -15,8 +15,6 @@ VEIL its own update server and MAR channel IDs.
 """
 from __future__ import annotations
 
-import os
-import subprocess
 import sys
 from pathlib import Path
 
@@ -94,12 +92,12 @@ def cut(tree: Path, out: Path) -> list[Path]:
     for old in out.glob("*.patch"):
         old.unlink()
     names = t.git("format-patch", "--no-signature", "--zero-commit", "--full-index",
-                  "-o", str(out), f"{base}..HEAD").split()
+                  "-o", str(out), f"{base}..HEAD").splitlines()
     paths = [Path(n) for n in names]
     (out / "series").write_text(
         "# VEIL tor-browser-build patch series awaiting review, cut by\n"
         f"# veil-build/tools/cut_build_patches.py against tor-browser-build {base}.\n"
-        + "".join(p.name + "\n" for p in paths))
+        + "".join(p.name + "\n" for p in paths), encoding="utf-8", newline="\n")
     return paths
 
 

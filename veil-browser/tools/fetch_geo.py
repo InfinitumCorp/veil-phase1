@@ -46,11 +46,14 @@ class VerifyError(Exception):
 
 def load_lock(path: Path) -> dict:
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise VerifyError(f"cannot read lockfile {path}: {exc}") from exc
-    if data.get("version") != 1 or not isinstance(data.get("datasets"), list):
+    # A damaged lockfile (an array, a null entry) is a VerifyError, not a traceback.
+    if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("datasets"), list):
         raise VerifyError("lockfile must be version 1 with a datasets list")
+    if not all(isinstance(d, dict) for d in data["datasets"]):
+        raise VerifyError("lockfile datasets must be objects")
     if [d.get("id") for d in data["datasets"]] != ["geoip", "geosite"]:
         raise VerifyError("lockfile must list geoip then geosite, and nothing else")
     for ds in data["datasets"]:
@@ -64,6 +67,11 @@ def check_dataset(ds: dict) -> None:
     for banned in FORBIDDEN:
         if banned in low:
             raise VerifyError(f"{ident}: refusing {banned}; it is not an approved source")
+    # Text fields only: a list or object is a damaged lockfile (a dict lookup
+    # on it, or urlparse, would be a traceback instead of a VerifyError).
+    for key in ("filename", "asset", "url", "sha256sum_url"):
+        if not isinstance(ds.get(key), str):
+            raise VerifyError(f"{ident}: lockfile {key} must be text")
     filename = ds.get("filename")
     asset = ds.get("asset")
     if ALLOWED_FILES.get(filename) != asset:
@@ -165,14 +173,19 @@ def install(lock: dict, dest: Path, read_url) -> list[Path]:
             if target.parent != dest.resolve():
                 raise VerifyError(f"refusing to write outside the cache: {target}")
             partial = dest / f".{name}.partial"
-            partials.append(partial)
+            partials.append((partial, target))
             partial.write_bytes(blob)
+        # Replace only once every file is on disk, so a full disk changes nothing.
+        for partial, target in partials:
             partial.replace(target)
             written.append(target)
-    except Exception:
-        for partial in partials:
+    except OSError as exc:
+        done = ", ".join(p.name for p in written)
+        raise VerifyError(f"could not write the cache: {exc}"
+                          + (f" (already replaced: {done}; run again)" if done else "")) from exc
+    finally:
+        for partial, _ in partials:
             partial.unlink(missing_ok=True)
-        raise
     return written
 
 
@@ -214,7 +227,7 @@ def main(argv: list[str] | None = None) -> int:
         written = install(lock, args.cache, http_read)
     except VerifyError as exc:
         print(f"fetch_geo: {exc}", file=sys.stderr)
-        print("fetch_geo: nothing new was published; stopping.", file=sys.stderr)
+        print("fetch_geo: stopping.", file=sys.stderr)
         return 1
     for path in written:
         print(f"verified {path.name} -> {path}")

@@ -36,6 +36,7 @@ const REQUEST_TTL_MS = 10 * 60 * 1000;
 const MAX_FAILURES = 5;
 const FAILURE_WINDOW_MS = 15 * 60 * 1000;
 const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 32 };
+const SWEEP_INTERVAL_MS = 60 * 1000;
 
 // ---- passwords -----------------------------------------------------------
 
@@ -46,16 +47,38 @@ export function hashPassword(password) {
 }
 
 export function checkPassword(password, stored) {
-  const [alg, N, r, p, salt, hash] = String(stored).split("$");
-  if (alg !== "scrypt") return false;
+  const parts = String(stored).split("$");
+  if (parts.length !== 6 || parts[0] !== "scrypt") return false;
+  const [, N, r, p, salt, hash] = parts;
   const expected = Buffer.from(hash, "base64url");
-  const got = crypto.scryptSync(password, Buffer.from(salt, "base64url"), expected.length, { N: +N, r: +r, p: +p });
-  return crypto.timingSafeEqual(expected, got);
+  const saltBytes = Buffer.from(salt, "base64url");
+  // A damaged record must never verify: an empty hash would make any
+  // password "match" (two empty buffers compare equal).
+  if (expected.length < 16 || saltBytes.length < 8) return false;
+  try {
+    const got = crypto.scryptSync(password, saltBytes, expected.length, { N: +N, r: +r, p: +p, maxmem: 256 * 1024 * 1024 });
+    return crypto.timingSafeEqual(expected, got);
+  } catch {
+    return false;                                   // bad cost parameters in the record
+  }
 }
 
 // A real hash to compare against when the email is unknown, so a missing
 // account takes as long as a wrong password.
 const DUMMY_HASH = hashPassword(crypto.randomBytes(16).toString("hex"));
+
+/**
+ * A form body with text fields only. Forms post strings, but a JSON body can
+ * carry objects and arrays: String() of {"toString": 1} throws (a 500), and
+ * ["x"] would pass for "x". Anything that isn't a string becomes "".
+ */
+export function textFields(body) {
+  const out = Object.create(null);
+  for (const [k, v] of Object.entries(body || {})) out[k] = typeof v === "string" ? v : "";
+  return out;
+}
+
+const MAX_EMAIL = 254;
 
 export function validateRegistration({ name, email, password, confirm }) {
   const errors = [];
@@ -63,7 +86,9 @@ export function validateRegistration({ name, email, password, confirm }) {
   email = String(email || "").trim().toLowerCase();
   password = String(password || "");
   if (!name || name.length > 80) errors.push("Enter your name (up to 80 characters).");
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) errors.push("Enter a valid email address.");
+  // Length first: the pattern backtracks for seconds on a long run of dots,
+  // and the whole service waits for it.
+  if (email.length > MAX_EMAIL || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.push("Enter a valid email address.");
   if (password.length < 10) errors.push("Use a password of at least 10 characters.");
   if (password.length > 200) errors.push("Use a password of at most 200 characters.");
   if (password && password.toLowerCase() === email) errors.push("Your password can't be your email address.");
@@ -74,11 +99,50 @@ export function validateRegistration({ name, email, password, confirm }) {
 // ---- the service -----------------------------------------------------------
 
 /**
+ * Refuse to start with a client list that would fail later or, worse, fail
+ * open: a client whose type is neither "public" nor "confidential" (a typo
+ * such as "Public") would get no client authentication at /token and no PKCE
+ * requirement at /authorize.
+ */
+export function checkClients(clients) {
+  if (!Array.isArray(clients)) throw new Error("clients must be a list");
+  const seen = new Set();
+  const urls = (c, field, required) => {
+    const list = c[field];
+    if (list === undefined && !required) return;
+    if (!Array.isArray(list) || (required && !list.length)) {
+      throw new Error(`client ${c.client_id}: ${field} must be a ${required ? "non-empty " : ""}list of addresses`);
+    }
+    for (const u of list) {
+      let parsed = null;
+      try { parsed = new URL(u); } catch { /* reported below */ }
+      if (typeof u !== "string" || !parsed || !/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password) {
+        throw new Error(`client ${c.client_id}: ${field} has a bad address ${JSON.stringify(u)}`);
+      }
+    }
+  };
+  for (const c of clients) {
+    if (!c || typeof c !== "object") throw new Error("each client must be an object");
+    if (typeof c.client_id !== "string" || !c.client_id) throw new Error("each client needs a client_id");
+    if (seen.has(c.client_id)) throw new Error(`client ${c.client_id} is listed twice`);
+    seen.add(c.client_id);
+    if (c.type !== "public" && c.type !== "confidential") {
+      throw new Error(`client ${c.client_id}: type must be "public" or "confidential"`);
+    }
+    if (c.type === "confidential" && (typeof c.secret !== "string" || !c.secret)) throw new Error(`client ${c.client_id} needs a secret`);
+    urls(c, "redirect_uris", true);
+    urls(c, "post_logout_redirect_uris", false);
+    urls(c, "allowed_origins", false);
+  }
+}
+
+/**
  * clients: [{ client_id, name, type: "public"|"confidential", secret?,
  *             redirect_uris: [...], post_logout_redirect_uris?: [...],
  *             allowed_origins?: [...] }]   // CORS for the token endpoint
  */
 export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'none'", secure = issuer.startsWith("https:"), demoBanner = false, env = k => process.env[k], log = console }) {
+  checkClients(clients);                       // before anything is written to dataDir
   const key = loadSigningKey(dataDir);
   const box = signer(persistentSecret(dataDir, "cookie-secret"));
   const store = jsonStore(path.join(dataDir, "users.json"), { users: {} });
@@ -86,15 +150,35 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
   // environment's master key; each envelope binds its user id. Passwords stay
   // scrypt-hashed as before (a hash is not a secret to protect with GCM).
   const atRest = createAtRest({ env, product: "cumulus-id", log });
-  const clientById = new Map(clients.map(c => [c.client_id, c]));
-  for (const c of clients) {
-    if (c.type === "confidential" && !c.secret) throw new Error(`client ${c.client_id} needs a secret`);
+  // A hand-edited store without a users table gets an empty one; a users
+  // table that isn't an object stops start-up (as a damaged file does), rather
+  // than every sign-in failing with a 500.
+  if (store.get().users === undefined) store.get().users = {};
+  const table = store.get().users;
+  if (!table || typeof table !== "object" || Array.isArray(table)) {
+    throw new Error(`${path.join(dataDir, "users.json")}: "users" is not an object; restore it from backup`);
   }
+  const clientById = new Map(clients.map(c => [c.client_id, c]));
 
   const sessions = new Map();     // sid -> { sub, exp, authTime }
   const codes = new Map();        // code -> { ... }
   const accessTokens = new Map(); // token -> { sub, clientId, scope, exp }
   const failures = new Map();     // email -> [timestamps]
+
+  // Drop expired sessions, codes, tokens and old failure records, so the
+  // maps do not grow without bound on a long-running server. Runs at most
+  // once a minute, from inside request handling (no timers to clean up).
+  let lastSweep = Date.now();
+  function sweep(now = Date.now()) {
+    if (now - lastSweep < SWEEP_INTERVAL_MS) return;
+    lastSweep = now;
+    for (const m of [sessions, codes, accessTokens]) {
+      for (const [k, v] of m) if (v.exp < now) m.delete(k);
+    }
+    for (const [email, list] of failures) {
+      if (!list.some(t => now - t < FAILURE_WINDOW_MS)) failures.delete(email);
+    }
+  }
 
   const users = () => store.get().users;
   // Sealed fields are opened on the way out; legacy plaintext passes through.
@@ -102,9 +186,10 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     name: atRest.open("account-name", u.id, u.name),
     email: atRest.open("account-email", u.id, u.email),
   });
+  // A damaged entry (null, a number) is skipped, not a TypeError for everyone.
   const findByEmail = email => {
     for (const u of Object.values(users())) {
-      if (atRest.open("account-email", u.id, u.email) === email) return u;
+      if (u && typeof u === "object" && atRest.open("account-email", u.id, u.email) === email) return u;
     }
     return null;
   };
@@ -113,11 +198,15 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
   function currentUser(ctx) {
     const s = sessions.get(ctx.cookies.cid_sid);
     if (!s || s.exp < Date.now()) return null;
-    const u = users()[s.sub];
-    return u ? { ...viewUser(u), authTime: s.authTime } : null;
+    const u = Object.hasOwn(users(), s.sub) ? users()[s.sub] : null;
+    return u && typeof u === "object" ? { ...viewUser(u), authTime: s.authTime } : null;
   }
 
-  function startSession(res, sub) {
+  // A new session replaces the one this browser had: the old id stops working
+  // on the server too (signing in as someone else, or again, must not leave
+  // the previous session valid for its whole lifetime to whoever holds it).
+  function startSession(res, sub, ctx) {
+    if (typeof ctx?.cookies?.cid_sid === "string") sessions.delete(ctx.cookies.cid_sid);
     const sid = randomToken();
     sessions.set(sid, { sub, exp: Date.now() + SESSION_TTL_MS, authTime: Math.floor(Date.now() / 1000) });
     return cookie("cid_sid", sid, { maxAge: SESSION_TTL_MS / 1000, secure });
@@ -147,9 +236,14 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     let id = body.client_id, secret = body.client_secret;
     const h = String(req.headers.authorization || "");
     if (h.startsWith("Basic ")) {
-      const [u, p] = Buffer.from(h.slice(6), "base64").toString().split(":");
-      id = decodeURIComponent(u || "");
-      secret = decodeURIComponent(p || "");
+      const decoded = Buffer.from(h.slice(6), "base64").toString();
+      const i = decoded.indexOf(":");
+      try {
+        id = decodeURIComponent(i < 0 ? decoded : decoded.slice(0, i));
+        secret = decodeURIComponent(i < 0 ? "" : decoded.slice(i + 1));
+      } catch {
+        return null;                                  // malformed %-encoding
+      }
     }
     const client = clientById.get(id);
     if (!client) return null;
@@ -186,6 +280,9 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     if (client.type === "public" && !params.code_challenge) return back("invalid_request");
     if (params.code_challenge && params.code_challenge_method !== "S256") return back("invalid_request");
     if (params.code_challenge && !/^[A-Za-z0-9_-]{43}$/.test(params.code_challenge)) return back("invalid_request");
+    // prompt is a space-separated list (OIDC Core 3.1.2.1); "none" may not be combined.
+    const prompts = String(params.prompt || "").split(" ").filter(Boolean);
+    if (prompts.includes("none") && prompts.length > 1) return back("invalid_request");
     return { params, client };
   }
 
@@ -270,17 +367,25 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       if (checked.error && !checked.redirectable) return html(res, 400, layout("Error", `<h1>Can't sign in</h1><p>${escapeHtml(checked.error)}</p>`)[0]);
       if (checked.error) return errorRedirect(res, checked.params, checked.error);
       const user = currentUser(ctx);
-      if (user && checked.params.prompt !== "login") return issueCode(res, checked.params, user);
+      const prompts = String(checked.params.prompt || "").split(" ");
+      if (user && !prompts.includes("login")) return issueCode(res, checked.params, user);
+      // prompt=none: the app is checking silently and no page may be shown.
+      if (prompts.includes("none")) return errorRedirect(res, checked.params, "login_required");
       const reqBlob = box.sign({ params: checked.params, exp: Date.now() + REQUEST_TTL_MS });
       signInPage(res, ctx, { req: reqBlob, appName: checked.client.name });
     } },
 
     { method: "GET", path: "/login", handler: (req, res, ctx) => signInPage(res, ctx, { req: ctx.query.get("req") || "" }) },
     { method: "POST", path: "/login", handler: async (req, res, ctx) => {
-      const body = await readBody(req);
+      const body = textFields(await readBody(req));
       checkCsrf(ctx, body);
       const email = String(body.email || "").trim().toLowerCase();
       const appName = (() => { const p = box.verify(body.req); return p ? clientById.get(p.params.client_id)?.name : ""; })();
+      // No account has a longer address, and each one tried would be kept in
+      // memory for the length of the failure window.
+      if (email.length > MAX_EMAIL) {
+        return signInPage(res, ctx, { req: body.req, appName, status: 401, error: "That email and password don't match." });
+      }
       if (tooManyFailures(email)) {
         return signInPage(res, ctx, { req: body.req, email, appName, status: 429,
           error: "Too many attempts for this account. Wait 15 minutes and try again." });
@@ -293,13 +398,13 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
         return signInPage(res, ctx, { req: body.req, email, appName, status: 401, error: "That email and password don't match." });
       }
       failures.delete(email);
-      const setCookie = startSession(res, user.id);
+      const setCookie = startSession(res, user.id, ctx);
       resume(res, ctx, body.req, { ...user, authTime: Math.floor(Date.now() / 1000) }, setCookie);
     } },
 
     { method: "GET", path: "/register", handler: (req, res, ctx) => registerPage(res, ctx, { req: ctx.query.get("req") || "" }) },
     { method: "POST", path: "/register", handler: async (req, res, ctx) => {
-      const body = await readBody(req);
+      const body = textFields(await readBody(req));
       checkCsrf(ctx, body);
       const v = validateRegistration(body);
       if (!v.errors.length && findByEmail(v.email)) v.errors.push("There's already a Cumulus://ID for that email. Sign in instead.");
@@ -310,8 +415,14 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
         name: atRest.seal("account-name", user.id, user.name),
         email: atRest.seal("account-email", user.id, user.email),
       };
-      store.save();
-      const setCookie = startSession(res, user.id);
+      try {
+        store.save();
+      } catch (err) {
+        // Not on disk, so no account: the person can try again.
+        delete users()[user.id];
+        throw err;
+      }
+      const setCookie = startSession(res, user.id, ctx);
       resume(res, ctx, body.req, { ...user, authTime: Math.floor(Date.now() / 1000) }, setCookie);
     } },
 
@@ -327,14 +438,33 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       send(res, 204, "");
     } },
     { method: "POST", path: "/token", handler: async (req, res) => {
-      const body = await readBody(req);
+      // RFC 6749 5.2: errors are JSON. The client isn't known yet, so CORS
+      // follows the preflight's rule (any client's allowed origin).
+      let body;
+      try { body = textFields(await readBody(req)); } catch (err) {
+        if (!err.status || err.status >= 500) throw err;
+        const origin = req.headers.origin;
+        if (origin && clients.some(c => (c.allowed_origins || []).includes(origin))) {
+          res.setHeader("Access-Control-Allow-Origin", origin);
+          res.setHeader("Vary", "Origin");
+        }
+        return json(res, err.status, { error: "invalid_request" });
+      }
       const client = clientAuth(req, body);
       cors(req, res, client);
       const err = (status, error) => json(res, status, { error });
       if (!client) return err(401, "invalid_client");
       if (body.grant_type !== "authorization_code") return err(400, "unsupported_grant_type");
       const entry = codes.get(body.code);
-      codes.delete(body.code);                              // single use
+      if (entry?.used) {
+        // A code presented twice may have been stolen: the token it already
+        // bought is revoked too (RFC 6749 4.1.2).
+        codes.delete(body.code);
+        if (entry.accessToken) accessTokens.delete(entry.accessToken);
+        return err(400, "invalid_grant");
+      }
+      // Single use: kept (until it expires) only to recognise a replay.
+      if (entry) entry.used = true;
       if (!entry || entry.exp < Date.now()) return err(400, "invalid_grant");
       if (entry.client_id !== client.client_id || entry.redirect_uri !== body.redirect_uri) return err(400, "invalid_grant");
       if (entry.code_challenge) {
@@ -355,6 +485,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       }, key);
       const accessToken = randomToken();
       accessTokens.set(accessToken, { sub: user.id, clientId: client.client_id, scope: entry.scope, exp: Date.now() + TOKEN_TTL_S * 1000 });
+      entry.accessToken = accessToken;
       json(res, 200, { access_token: accessToken, token_type: "Bearer", expires_in: TOKEN_TTL_S, id_token: idToken, scope: entry.scope });
     } },
 
@@ -364,6 +495,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       if (!t || t.exp < Date.now()) return json(res, 401, { error: "invalid_token" }, { "WWW-Authenticate": "Bearer" });
       cors(req, res, clientById.get(t.clientId));
       const u = viewUser(users()[t.sub]);
+      if (!u) return json(res, 401, { error: "invalid_token" }, { "WWW-Authenticate": "Bearer" });
       const scopes = t.scope.split(" ");
       json(res, 200, { sub: u.id, ...(scopes.includes("profile") ? { name: u.name } : {}), ...(scopes.includes("email") ? { email: u.email } : {}) });
     } },
@@ -394,7 +526,8 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
   const returnOrigins = [...new Set(clients.flatMap(c => c.redirect_uris.map(u => new URL(u).origin)))];
   const csp = DEFAULT_CSP.replace("form-action 'self'", `form-action 'self' ${returnOrigins.join(" ")}`);
   const server = createApp({ name: "cumulus-id", routes, csp, staticDir: path.join(HERE, "static"), frameAncestors });
-  return { server, issuer, _internal: { sessions, codes, accessTokens, users } };
+  server.prependListener("request", () => sweep());
+  return { server, issuer, _internal: { sessions, codes, accessTokens, users, failures, sweep } };
 }
 
 // Run directly: node cumulus-id/server.mjs  (configure with CID_* environment variables)

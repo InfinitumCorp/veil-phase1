@@ -75,7 +75,12 @@ enum TorBridgeList {
         guard !trimmed.isEmpty, trimmed.count <= 500 else { return false }
         let lower = trimmed.lowercased()
         if lower.contains("socksport") || lower.contains("httpproxy") || lower.contains("httpsproxy") { return false }
-        if lower.contains("\n") || lower.contains("\r") { return false }
+        // Checked per scalar: "\r\n" is one Character, so a Character-based
+        // contains("\n") can miss it, and any control character (other than a
+        // tab between fields) has no place in a torrc line.
+        if trimmed.unicodeScalars.contains(where: { $0 != "\t" && (CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0)) }) {
+            return false
+        }
         var body = lower
         if body.hasPrefix("bridge ") { body = String(body.dropFirst("bridge ".count)) }
         if body.range(of: #"^(\d{1,3}\.){3}\d{1,3}:\d{1,5}(\s|$)"#, options: .regularExpression) != nil {

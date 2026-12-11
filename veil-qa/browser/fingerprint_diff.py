@@ -30,10 +30,21 @@ HERE = Path(__file__).resolve().parent
 # security reviewer signs off: every entry is a way to tell VEIL users apart.
 IGNORE: dict[str, str] = {}
 
+# Top-level signals collector.html always reports. A result without them means
+# the collector didn't run (or the browser blocked it), which is never a pass.
+REQUIRED = ("userAgent", "timezone", "screen", "canvas", "webgl", "fonts", "apis",
+            "mediaQueries", "timerResolutionMs")
+
+
+class _QuietHandler(http.server.SimpleHTTPRequestHandler):
+    # Set on the class: an attribute on a functools.partial never reaches the
+    # handler instances, so per-request access logs would bury the verdict.
+    def log_message(self, *args, **kwargs):
+        pass
+
 
 def serve_collector() -> tuple[http.server.ThreadingHTTPServer, str]:
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(HERE))
-    handler.log_message = lambda *a, **k: None
+    handler = functools.partial(_QuietHandler, directory=str(HERE))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_address[1]}/collector.html"
@@ -61,7 +72,8 @@ def collect(binary: Path, profile: Path | None, url: str) -> dict:
 
 def flatten(obj, prefix="") -> dict:
     out = {}
-    if isinstance(obj, dict):
+    # An empty object is a value of its own ({} differs from "missing").
+    if isinstance(obj, dict) and (obj or not prefix):
         for k, v in obj.items():
             out.update(flatten(v, f"{prefix}{k}."))
     else:
@@ -69,15 +81,39 @@ def flatten(obj, prefix="") -> dict:
     return out
 
 
+def ignored(key: str) -> bool:
+    """An IGNORE entry covers that signal and, for a group such as "apis",
+    every signal inside it: diff() compares flattened keys ("apis.webrtc"),
+    so an exact lookup let an ignored group fail the gate anyway."""
+    return any(key == name or key.startswith(name + ".") for name in IGNORE)
+
+
 def diff(veil: dict, upstream: dict) -> list[dict]:
     a, b = flatten(veil), flatten(upstream)
     problems = []
     for key in sorted(set(a) | set(b)):
-        if key in IGNORE:
+        if ignored(key):
             continue
-        if a.get(key) != b.get(key):
-            problems.append({"signal": key, "veil": a.get(key), "upstream": b.get(key)})
+        # Present-but-null and missing are different signals: compare presence
+        # too, not just .get(), which reads both as None.
+        if (key in a) != (key in b) or a.get(key) != b.get(key):
+            problems.append({"signal": key, "veil": a.get(key, "(missing)"), "upstream": b.get(key, "(missing)")})
     return problems
+
+
+def incomplete(fp, who: str) -> list[dict]:
+    """Problems that make a collector result unusable as evidence."""
+    if not isinstance(fp, dict):
+        return [{"signal": "(result)", who: f"collector returned {type(fp).__name__}, not an object"}]
+    return [{"signal": key, who: "(missing)"} for key in REQUIRED if key not in fp]
+
+
+def report(veil, upstream) -> dict:
+    problems = incomplete(veil, "veil") + incomplete(upstream, "upstream")
+    if not problems:
+        problems = diff(veil, upstream)
+    return {"identical": not problems, "differences": problems,
+            "veil": veil, "upstream": upstream, "ignored": IGNORE}
 
 
 def main(argv=None) -> int:
@@ -96,13 +132,12 @@ def main(argv=None) -> int:
     finally:
         server.shutdown()
 
-    problems = diff(veil, upstream)
-    report = {"identical": not problems, "differences": problems,
-              "veil": veil, "upstream": upstream, "ignored": IGNORE}
+    result = report(veil, upstream)
+    problems = result["differences"]
     if args.out:
-        args.out.write_text(json.dumps(report, indent=2))
+        args.out.write_text(json.dumps(result, indent=2), encoding="utf-8", newline="\n")
     for p in problems:
-        print(f"DIFFERS {p['signal']}: veil={p['veil']!r} upstream={p['upstream']!r}")
+        print(f"DIFFERS {p['signal']}: veil={p.get('veil')!r} upstream={p.get('upstream')!r}")
     print("IDENTICAL to upstream Tor Browser" if not problems
           else f"FAIL: {len(problems)} signal(s) let a site tell VEIL apart")
     return 0 if not problems else 1

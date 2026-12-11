@@ -113,6 +113,11 @@ public enum TorLogicChecks {
         for name in ["RTCPeerConnection", "webkitRTCPeerConnection", "getUserMedia", "dns-prefetch", "preconnect"] {
             try expect(script.contains(name), name)
         }
+        // A hint added on its own and a rel changed later are caught, and
+        // watching starts at document start, not at DOMContentLoaded.
+        try expect(script.contains("node.matches(hints)"), "added hint itself checked")
+        try expect(script.contains("attributeFilter: [\"rel\"]"), "rel changes watched")
+        try expect(!script.contains("DOMContentLoaded"), "armed at document start")
         try expect(WebDataPolicy.persistentByDefault == false, "store policy")
     }
 

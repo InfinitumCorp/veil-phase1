@@ -12,7 +12,7 @@ import url from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "../../..");
-const { createCumulusID, validateRegistration, hashPassword, checkPassword } = await import(url.pathToFileURL(path.join(root, "cumulus-id/server.mjs")).href);
+const { createCumulusID, validateRegistration, hashPassword, checkPassword, checkClients } = await import(url.pathToFileURL(path.join(root, "cumulus-id/server.mjs")).href);
 const { CumulusID } = await import(url.pathToFileURL(path.join(root, "veil-browser/src/VeilCumulusID.sys.mjs")).href);
 const { verifyJwt } = await import(url.pathToFileURL(path.join(root, "infinitum-common/jwt.mjs")).href);
 
@@ -23,7 +23,7 @@ const issuer = `http://localhost:${port}`;
 const VEIL_CB = "http://localhost:9999/veil/callback";
 const APP_CB = "http://localhost:9998/auth/callback";
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "cid-"));
-const { server } = createCumulusID({ issuer, dataDir, clients: [
+const { server, _internal } = createCumulusID({ issuer, dataDir, clients: [
   { client_id: "veil-browser", name: "VEIL", type: "public", redirect_uris: [VEIL_CB], allowed_origins: ["http://localhost:9999"] },
   { client_id: "scalvs", name: "SCALVS.ai", type: "confidential", secret: "s3cret-for-tests-only", redirect_uris: [APP_CB],
     post_logout_redirect_uris: ["http://localhost:9998/"] },
@@ -114,7 +114,7 @@ test("a second app signs in without a password (single sign-on)", async () => {
     headers: { "Content-Type": "application/x-www-form-urlencoded", Authorization: "Basic " + Buffer.from("scalvs:s3cret-for-tests-only").toString("base64") },
     body: new URLSearchParams({ grant_type: "authorization_code", code: loc.searchParams.get("code"), redirect_uri: APP_CB, code_verifier: verifier }) });
   assert.equal(tok.status, 200);
-  const { id_token } = await tok.json();
+  const { id_token, access_token } = await tok.json();
   const jwks = await (await fetch(`${issuer}/jwks.json`)).json();
   const claims = verifyJwt(id_token, jwks, { issuer, audience: "scalvs", nonce: "nn" });
   assert.equal(claims.email, "sso@example.com");
@@ -124,6 +124,9 @@ test("a second app signs in without a password (single sign-on)", async () => {
     headers: { "Content-Type": "application/x-www-form-urlencoded", Authorization: "Basic " + Buffer.from("scalvs:s3cret-for-tests-only").toString("base64") },
     body: new URLSearchParams({ grant_type: "authorization_code", code: loc.searchParams.get("code"), redirect_uri: APP_CB, code_verifier: verifier }) });
   assert.equal(again.status, 400);
+  // ...and the replay revokes the token the code already bought.
+  const info = await fetch(`${issuer}/userinfo`, { headers: { Authorization: `Bearer ${access_token}` } });
+  assert.equal(info.status, 401);
 });
 
 test("unregistered return addresses are never redirected to", async () => {
@@ -171,6 +174,20 @@ test("repeated wrong passwords are rate limited", async () => {
   assert.equal(status, 429);
 });
 
+test("an over-long email is refused at once, at sign-up and sign-in", async () => {
+  // The address pattern backtracked for seconds on this, stalling every request.
+  const email = `a@${".".repeat(60000)}@`;
+  const started = Date.now();
+  assert.ok(validateRegistration({ name: "A", email, password: "0123456789" }).errors.length);
+  assert.ok(Date.now() - started < 1000);
+  const b = browser();
+  for (let i = 0; i < 6; i++) {
+    const page = await (await b.go(`${issuer}/login`)).text();
+    const r = await b.post(`${issuer}/login`, { csrf: b.field(page, "csrf"), email: `${"x".repeat(300)}@example.com`, password: "wrong password!" });
+    assert.equal(r.status, 401);          // never 429: nothing is remembered about it
+  }
+});
+
 test("passwords are stored as scrypt hashes, never in the clear", () => {
   const users = JSON.parse(fs.readFileSync(path.join(dataDir, "users.json"), "utf8")).users;
   for (const u of Object.values(users)) {
@@ -182,6 +199,19 @@ test("passwords are stored as scrypt hashes, never in the clear", () => {
   assert.ok(!checkPassword("wrong", h));
 });
 
+test("a damaged password record never verifies and never throws", () => {
+  const [, N, r, p, salt] = hashPassword("another long password").split("$");
+  for (const stored of [
+    `scrypt$${N}$${r}$${p}$${salt}$`,              // empty hash: would compare equal to an empty result
+    `scrypt$${N}$${r}$${p}$$`,
+    `scrypt$${N}$${r}$${p}`,
+    `scrypt$3$${r}$${p}$${salt}$${"A".repeat(43)}`, // N not a power of two
+    "", "plain-text-password", undefined, null,
+  ]) {
+    assert.equal(checkPassword("anything at all", stored), false, String(stored));
+  }
+});
+
 test("registration rules", () => {
   assert.equal(validateRegistration({ name: "A", email: "a@b.co", password: "0123456789", confirm: "0123456789" }).errors.length, 0);
   assert.ok(validateRegistration({ name: "", email: "nope", password: "short", confirm: "x" }).errors.length >= 4);
@@ -191,4 +221,218 @@ test("registration rules", () => {
 test("pages cannot be framed by other sites", async () => {
   const r = await fetch(`${issuer}/login`);
   assert.match(r.headers.get("content-security-policy"), /frame-ancestors 'none'/);
+});
+
+test("a malformed Basic client header is refused, not a server error", async () => {
+  const r = await fetch(`${issuer}/token`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded",
+    Authorization: "Basic " + Buffer.from("scalvs:%E0%A4%A").toString("base64") }, body: "grant_type=authorization_code&code=x" });
+  assert.equal(r.status, 401);
+  assert.equal((await r.json()).error, "invalid_client");
+});
+
+test("a client secret may contain a colon", async () => {
+  // Only the first colon separates id and secret (RFC 7617).
+  const r = await fetch(`${issuer}/token`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded",
+    Authorization: "Basic " + Buffer.from("scalvs:s3cret-for-tests-only:extra").toString("base64") }, body: "grant_type=authorization_code&code=x" });
+  assert.equal(r.status, 401);                         // wrong secret, so still refused
+});
+
+test("userinfo for a token whose account is gone is invalid_token, not a crash", async () => {
+  _internal.accessTokens.set("orphan-token", { sub: "no-such-user", clientId: "scalvs", scope: "openid", exp: Date.now() + 60000 });
+  const r = await fetch(`${issuer}/userinfo`, { headers: { Authorization: "Bearer orphan-token" } });
+  assert.equal(r.status, 401);
+  assert.equal((await r.json()).error, "invalid_token");
+});
+
+test("expired sessions, codes, tokens and old failures are swept", () => {
+  const past = Date.now() - 1000;
+  _internal.sessions.set("old-sid", { sub: "x", exp: past });
+  _internal.codes.set("old-code", { exp: past });
+  _internal.accessTokens.set("old-token", { exp: past });
+  _internal.sessions.set("live-sid", { sub: "x", exp: Date.now() + 60 * 60 * 1000 });
+  _internal.failures.set("old@example.com", [Date.now() - 16 * 60 * 1000]);
+  _internal.sweep(Date.now() + 2 * 60 * 1000);          // past the once-a-minute throttle
+  assert.ok(!_internal.sessions.has("old-sid"));
+  assert.ok(!_internal.codes.has("old-code"));
+  assert.ok(!_internal.accessTokens.has("old-token"));
+  assert.ok(!_internal.failures.has("old@example.com"));
+  assert.ok(_internal.sessions.has("live-sid"));
+  _internal.sessions.delete("live-sid");
+});
+
+test("a client list that would fail open or fail later stops the server from starting", () => {
+  const good = { client_id: "app", type: "confidential", secret: "x", redirect_uris: ["https://app.example/cb"] };
+  checkClients([good, { client_id: "veil", type: "public", redirect_uris: ["http://localhost:1/cb"], allowed_origins: ["http://localhost:1"] }]);
+  const bad = [
+    ["not a list", { clients: "x" }, /must be a list/],
+    ["typo'd type", [{ ...good, type: "Public" }], /type must be/],
+    ["missing type", [{ ...good, type: undefined }], /type must be/],
+    ["confidential, no secret", [{ ...good, secret: "" }], /needs a secret/],
+    ["secret not a string", [{ ...good, secret: 42 }], /needs a secret/],
+    ["no client_id", [{ ...good, client_id: "" }], /needs a client_id/],
+    ["listed twice", [good, good], /listed twice/],
+    ["no redirect_uris", [{ ...good, redirect_uris: undefined }], /redirect_uris/],
+    ["empty redirect_uris", [{ ...good, redirect_uris: [] }], /redirect_uris/],
+    ["relative redirect", [{ ...good, redirect_uris: ["/cb"] }], /bad address/],
+    ["javascript: redirect", [{ ...good, redirect_uris: ["javascript:alert(1)"] }], /bad address/],
+    ["credentials in a redirect", [{ ...good, redirect_uris: ["https://u:p@app.example/cb"] }], /bad address/],
+    ["bad logout address", [{ ...good, post_logout_redirect_uris: [7] }], /bad address/],
+    ["origins not a list", [{ ...good, allowed_origins: "https://app.example" }], /allowed_origins/],
+    ["null entry", [null], /must be an object/],
+  ];
+  for (const [what, clients, message] of bad) {
+    assert.throws(() => checkClients(Array.isArray(clients) ? clients : clients.clients), message, what);
+  }
+  const badDir = path.join(os.tmpdir(), `cid-bad-${process.pid}-${Date.now()}`);
+  assert.throws(() => createCumulusID({ issuer: "http://localhost:1", dataDir: badDir, clients: [{ ...good, type: "Public" }] }),
+                /type must be/);
+  assert.equal(fs.existsSync(badDir), false);                  // refused before writing keys or secrets
+});
+
+test("prompt=none never shows a page, and prompt is a space-separated list", async () => {
+  const auth = extra => `${issuer}/authorize?${new URLSearchParams({ response_type: "code", client_id: "scalvs",
+    redirect_uri: APP_CB, scope: "openid", state: "st", ...extra })}`;
+  const b = browser();
+
+  // Not signed in: an app checking silently gets login_required, not a sign-in page.
+  let r = await b.go(auth({ prompt: "none" }));
+  assert.equal(r.status, 303);
+  let loc = new URL(r.headers.get("location"));
+  assert.equal(loc.origin + loc.pathname, APP_CB);
+  assert.equal(loc.searchParams.get("error"), "login_required");
+  assert.equal(loc.searchParams.get("state"), "st");
+
+  // Signed in: prompt=none issues a code straight away.
+  await register(b, { email: "silent@example.com" });
+  r = await b.go(auth({ prompt: "none" }));
+  loc = new URL(r.headers.get("location"));
+  assert.ok(loc.searchParams.get("code"));
+
+  // "login consent" still asks for the password again.
+  r = await b.go(auth({ prompt: "login consent" }));
+  assert.equal(r.status, 200);
+  assert.match(await r.text(), /name="password"/);
+
+  // none together with anything else is invalid.
+  r = await b.go(auth({ prompt: "none login" }));
+  assert.equal(new URL(r.headers.get("location")).searchParams.get("error"), "invalid_request");
+});
+
+test("a token request whose body can't be read is invalid_request as JSON, readable by the browser client", async () => {
+  // RFC 6749 5.2: token errors are JSON. Plain text (and no CORS header) left
+  // VEIL's sign-in with a parse error instead of the reason.
+  const post = (body, type = "application/json") => fetch(`${issuer}/token`, { method: "POST",
+    headers: { "Content-Type": type, Origin: "http://localhost:9999" }, body });
+  for (const r of [await post("{not json"), await post("[]"),
+                   await post("code=" + "x".repeat(70 * 1024), "application/x-www-form-urlencoded")]) {
+    assert.ok(r.status === 400 || r.status === 413, `status ${r.status}`);
+    assert.equal((await r.json()).error, "invalid_request");
+    assert.equal(r.headers.get("access-control-allow-origin"), "http://localhost:9999");
+  }
+  const other = await fetch(`${issuer}/token`, { method: "POST",
+    headers: { "Content-Type": "application/json", Origin: "https://evil.example" }, body: "{not json" });
+  assert.equal(other.headers.get("access-control-allow-origin"), null);
+});
+
+test("form and token fields that aren't text are client errors, never a 500 or a passing secret", async () => {
+  const post = (p, body, headers = {}) => fetch(`${issuer}${p}`, { method: "POST", redirect: "manual",
+    headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  const odd = { toString: 1 };
+  assert.equal((await post("/login", { csrf: odd, email: odd, password: odd })).status, 400);
+  assert.equal((await post("/register", { csrf: odd, name: odd, email: odd, password: odd })).status, 400);
+  const token = await post("/token", { grant_type: "authorization_code", client_id: "scalvs", client_secret: odd, code_verifier: odd });
+  assert.equal(token.status, 401);
+  assert.equal((await token.json()).error, "invalid_client");
+  // An array holding the secret is not the secret.
+  const array = await post("/token", { grant_type: "x", client_id: "scalvs", client_secret: ["s3cret-for-tests-only"] });
+  assert.equal(array.status, 401);
+});
+
+test("a hand-edited users store: a missing table is created, a broken one stops start-up, a null entry doesn't break sign-in", async () => {
+  const clients = [{ client_id: "veil-browser", name: "VEIL", type: "public", redirect_uris: [VEIL_CB] }];
+  const make = users => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cid-store-"));
+    fs.writeFileSync(path.join(dir, "users.json"), JSON.stringify(users === undefined ? {} : { users }));
+    return () => createCumulusID({ issuer: "http://localhost:1", dataDir: dir, clients });
+  };
+  assert.throws(make(null), /"users" is not an object/);
+  assert.throws(make("x"), /"users" is not an object/);
+  make(undefined)();
+  const p2 = await freePort();
+  const { server: s2 } = createCumulusID({ issuer: `http://localhost:${p2}`, clients,
+    dataDir: (() => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "cid-store-")); fs.writeFileSync(path.join(d, "users.json"), '{"users":{"broken":null}}'); return d; })() });
+  await new Promise(r => s2.listen(p2, "127.0.0.1", r));
+  try {
+    const page = await fetch(`http://localhost:${p2}/login`);
+    const cookie = page.headers.get("set-cookie").split(";")[0];
+    const csrf = /name="csrf" value="([^"]+)"/.exec(await page.text())[1];
+    const r = await fetch(`http://localhost:${p2}/login`, { method: "POST", redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded", cookie },
+      body: new URLSearchParams({ csrf, email: "nobody@example.com", password: "wrong password!" }).toString() });
+    assert.equal(r.status, 401);
+  } finally {
+    s2.close();
+    s2.closeAllConnections?.();
+  }
+});
+
+test("signing in again replaces the browser's session; the old session id stops working", async () => {
+  const b = browser();
+  await register(b, { email: "rotate-a@example.com" });
+  const old = b.jar.get("cid_sid");
+  const page = await (await b.go(`${issuer}/login`)).text();
+  const r = await b.post(`${issuer}/login`, { csrf: b.field(page, "csrf"), email: "rotate-a@example.com", password: "correct horse battery" });
+  assert.equal(r.status, 303);
+  assert.notEqual(b.jar.get("cid_sid"), old);
+  assert.match(await (await b.go(`${issuer}/`)).text(), /rotate-a@example\.com/);
+  const replay = browser();
+  replay.jar.set("cid_sid", old);
+  assert.doesNotMatch(await (await replay.go(`${issuer}/`)).text(), /rotate-a@example\.com/);
+  // Registering a second account in the same browser also ends the first session.
+  const first = b.jar.get("cid_sid");
+  await register(b, { email: "rotate-b@example.com" });
+  replay.jar.set("cid_sid", first);
+  assert.doesNotMatch(await (await replay.go(`${issuer}/`)).text(), /rotate-a@example\.com/);
+});
+
+test("sign-out ends the session and returns only to a registered address", async () => {
+  const b = browser();
+  const r = await register(b, { email: "signout@example.com" });
+  assert.equal(r.status, 303);
+  const signedIn = await (await b.go(`${issuer}/`)).text();
+  assert.match(signedIn, /signout@example\.com/);
+
+  // An address the client didn't register (or another client's) is never used: back to the account page.
+  const sid = b.jar.get("cid_sid");
+  for (const q of ["post_logout_redirect_uri=https%3A%2F%2Fevil.example%2F&client_id=scalvs",
+                   "post_logout_redirect_uri=http%3A%2F%2Flocalhost%3A9998%2F&client_id=veil-browser",
+                   "post_logout_redirect_uri=http%3A%2F%2Flocalhost%3A9998%2F"]) {
+    b.jar.set("cid_sid", sid);
+    const out = await b.go(`${issuer}/logout?${q}`);
+    assert.equal(out.status, 303);
+    assert.equal(out.headers.get("location"), "/", q);
+  }
+  // The session is gone on the server, not just the cookie: replaying it shows the signed-out page.
+  b.jar.set("cid_sid", sid);
+  assert.doesNotMatch(await (await b.go(`${issuer}/`)).text(), /signout@example\.com/);
+
+  const b2 = browser();
+  await register(b2, { email: "signout2@example.com" });
+  const back = await b2.go(`${issuer}/logout?post_logout_redirect_uri=${encodeURIComponent("http://localhost:9998/")}&client_id=scalvs`);
+  assert.equal(back.headers.get("location"), "http://localhost:9998/");
+  assert.equal(b2.jar.has("cid_sid"), false);
+});
+
+test("the token endpoint's CORS preflight answers only the clients' allowed origins", async () => {
+  const pre = origin => fetch(`${issuer}/token`, { method: "OPTIONS", headers: { Origin: origin,
+    "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type" } });
+  const ok = await pre("http://localhost:9999");
+  assert.equal(ok.status, 204);
+  assert.equal(ok.headers.get("access-control-allow-origin"), "http://localhost:9999");
+  assert.equal(ok.headers.get("access-control-allow-methods"), "POST");
+  for (const origin of ["https://evil.example", "http://localhost:9998", "null"]) {
+    const no = await pre(origin);
+    assert.equal(no.status, 204);
+    assert.equal(no.headers.get("access-control-allow-origin"), null, origin);
+  }
 });

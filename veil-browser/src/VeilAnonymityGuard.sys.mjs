@@ -22,6 +22,13 @@
  *   VeilAnonymityGuard.init();
  */
 
+/** Whether Gecko will really send traffic to this SOCKS host and port. An
+ *  empty host is the socks rule's problem, not the port's. */
+export function socksPortUsable(port, host) {
+  const h = String(host ?? "").trim();
+  return h === "" || /^(file:|\\\\\.\\pipe\\)/i.test(h) || (Number.isInteger(port) && port > 0 && port <= 65535);
+}
+
 // Each rule names one preference and says what a safe value is. All of
 // these are standard Firefox network preferences that stock Tor Browser
 // already sets to the safe value.
@@ -37,6 +44,14 @@ export const RULES = Object.freeze([
     why: "a Tor SOCKS proxy must be configured",
   },
   {
+    // Gecko uses the SOCKS proxy only with a port, or when the "host" is a
+    // Unix socket or named pipe (which has none). Otherwise it connects
+    // directly.
+    pref: "network.proxy.socks_port",
+    ok: (v, read) => socksPortUsable(v, read("network.proxy.socks")),
+    why: "Tor's SOCKS port must be set",
+  },
+  {
     pref: "network.proxy.socks_version",
     ok: v => v === 5,
     why: "SOCKS version must be 5",
@@ -45,6 +60,15 @@ export const RULES = Object.freeze([
     pref: "network.proxy.socks_remote_dns",
     ok: v => v === true,
     why: "DNS lookups must go through Tor",
+  },
+  {
+    // Since Firefox 128 remote DNS for SOCKS v5 has its own preference
+    // (socks_remote_dns above is SOCKS v4's). Tor's proxy is SOCKS v5, so this
+    // is the one that decides where names are resolved. Unset only on engines
+    // older than the split, where socks_remote_dns covers v5 too.
+    pref: "network.proxy.socks5_remote_dns",
+    ok: v => v === true || v === undefined,
+    why: "DNS lookups must go through Tor (SOCKS v5)",
   },
   {
     pref: "network.proxy.failover_direct",
@@ -98,7 +122,7 @@ export function assess(readPref) {
     }
     let ok = false;
     try {
-      ok = typeof value !== "symbol" && rule.ok(value);
+      ok = typeof value !== "symbol" && rule.ok(value, readPref);
     } catch {
       ok = false;
     }
@@ -172,6 +196,11 @@ export class Guard {
 /** Browser glue: wires Guard to Firefox's Services. Only runs inside VEIL. */
 export const VeilAnonymityGuard = {
   _guard: null,
+
+  /** True while the guard is holding the browser offline. */
+  isBlocked() {
+    return this._guard?.blocked === true;
+  },
 
   init() {
     if (this._guard) return this._guard;

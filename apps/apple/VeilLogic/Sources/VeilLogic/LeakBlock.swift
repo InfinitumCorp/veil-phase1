@@ -18,28 +18,37 @@ public enum LeakBlock {
         try { navigator.mediaDevices.getUserMedia = reject; } catch (e) {}
         try { navigator.mediaDevices.getDisplayMedia = reject; } catch (e) {}
       }
+      var hints = 'link[rel~="dns-prefetch"],link[rel~="preconnect"]';
       function strip(node) {
-        if (!node || !node.querySelectorAll) return;
-        var links = node.querySelectorAll('link[rel~="dns-prefetch"],link[rel~="preconnect"]');
+        if (!node) return;
+        // A hint added on its own is the added node itself, which
+        // querySelectorAll (descendants only) would not find.
+        if (node.matches && node.matches(hints)) {
+          if (node.parentNode) node.parentNode.removeChild(node);
+          return;
+        }
+        if (!node.querySelectorAll) return;
+        var links = node.querySelectorAll(hints);
         for (var j = 0; j < links.length; j++) {
           if (links[j].parentNode) links[j].parentNode.removeChild(links[j]);
         }
       }
-      function arm() {
-        strip(document);
-        if (!window.MutationObserver || !document.documentElement) return;
+      // Watch from the start of the document, not once it is parsed:
+      // a hint in the parsed <head> is acted on before then. A link whose
+      // rel is changed to a hint later is caught as well.
+      strip(document);
+      if (window.MutationObserver) {
         var observer = new MutationObserver(function (records) {
           for (var i = 0; i < records.length; i++) {
+            if (records[i].type === "attributes") {
+              strip(records[i].target);
+              continue;
+            }
             var added = records[i].addedNodes;
             for (var j = 0; j < added.length; j++) strip(added[j]);
           }
         });
-        observer.observe(document.documentElement, { childList: true, subtree: true });
-      }
-      if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", arm);
-      } else {
-        arm();
+        observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["rel"] });
       }
     })();
     """

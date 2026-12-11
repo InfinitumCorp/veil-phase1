@@ -47,8 +47,18 @@ const VeilBridge = (() => {
     listeners.get(name).push(fn);
   }
 
+  // Every listener gets a plain object (a message with no payload must not
+  // break a listener that destructures it), and one listener that throws
+  // never keeps the others from running.
   function emit(name, data) {
-    for (const fn of listeners.get(name) || []) fn(data);
+    const payload = data !== null && typeof data === "object" ? data : {};
+    for (const fn of (listeners.get(name) || []).slice()) {
+      try {
+        fn(payload);
+      } catch (e) {
+        console.error(`VEIL bridge: ${name} listener failed`, e);
+      }
+    }
   }
 
   // Preview mode: fixed, local answers so the page can be designed and

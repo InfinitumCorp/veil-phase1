@@ -1,26 +1,35 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 /// Colors and type from `veil-chrome/src/shared/veil.css` and
 /// `veil-prototype/static/shell.css`. Hex values are locked by a unit test.
+/// Black, white, and grey only. Accent is ink. Status is weight, not hue.
 enum VeilColor {
-    static let bg = Color(veilHex: 0xFFFFFF)
-    static let ink = Color(veilHex: 0x111820)
-    static let inkQuiet = Color(veilHex: 0x6B6B74)
-    static let quiet = Color(veilHex: 0x5F6670)
-    static let rule = Color(veilHex: 0xE8E8EC)
-    static let shellRule = Color(veilHex: 0xE3E4E8)
-    static let hover = Color(veilHex: 0xF3F3F5)
-    static let strip = Color(veilHex: 0xEEF0F3)
-    static let shellHover = Color(veilHex: 0xE2E5E9)
-    static let focus = Color(veilHex: 0x1F5FD6)
-    static let accent = Color(veilHex: 0x5B3FD1)
-    static let appLink = Color(veilHex: 0x49545E)
-    static let connected = Color(veilHex: 0x1F9D55)
-    static let connecting = Color(veilHex: 0xD29A00)
-    static let error = Color(veilHex: 0xD1342F)
-    static let dotIdle = Color(veilHex: 0xB5B5BD)
-    static let disabled = Color(veilHex: 0xB4B8BF)
-    static let contrastRule = Color(veilHex: 0x9A9AA3)
+    static let bg = Color(veilLight: 0xffffff, veilDark: 0x0e1114)
+    static let ink = Color(veilLight: 0x111820, veilDark: 0xe7edf2)
+    static let ink2 = Color(veilLight: 0x232c36, veilDark: 0xc5ced6)
+    static let inkQuiet = Color(veilLight: 0x52606b, veilDark: 0x9aa7b2)
+    static let quiet = Color(veilLight: 0x52606b, veilDark: 0x9aa7b2)
+    static let rule = Color(veilLight: 0xd6dce1, veilDark: 0x2c353d)
+    static let shellRule = Color(veilLight: 0xebeff2, veilDark: 0x232c36)
+    static let hover = Color(veilLight: 0xf4f6f8, veilDark: 0x1a2026)
+    static let strip = Color(veilLight: 0xf4f6f8, veilDark: 0x161b20)
+    static let shellHover = Color(veilLight: 0xe9ecef, veilDark: 0x232a31)
+    static let focus = Color(veilLight: 0x111820, veilDark: 0xe7edf2)
+    static let accent = Color(veilLight: 0x111820, veilDark: 0xe7edf2)
+    static let accentSoft = Color(veilLight: 0xe9ecef, veilDark: 0x232a31)
+    static let appLink = Color(veilLight: 0x52606b, veilDark: 0x9aa7b2)
+    static let connected = Color(veilLight: 0x111820, veilDark: 0xe7edf2)
+    static let connecting = Color(veilLight: 0x52606b, veilDark: 0x9aa7b2)
+    static let error = Color(veilLight: 0x000000, veilDark: 0xffffff)
+    static let dotIdle = Color(veilLight: 0xd6dce1, veilDark: 0x3a444d)
+    static let disabled = Color(veilLight: 0xb7c0c7, veilDark: 0x5c6770)
+    static let contrastRule = Color(veilLight: 0x52606b, veilDark: 0xc5ced6)
+    static let onAccent = Color(veilLight: 0xffffff, veilDark: 0x0e1114)
     static let shadow = Color(red: 17 / 255, green: 24 / 255, blue: 32 / 255)
 
     static func status(_ state: TorConnectionState, blocked: Bool) -> Color {
@@ -44,11 +53,72 @@ extension Color {
             opacity: 1
         )
     }
+
+    init(veilLight: UInt32, veilDark: UInt32) {
+        #if os(macOS)
+        self.init(nsColor: NSColor(name: nil) { appearance in
+            let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            return NSColor(veilHex: dark ? veilDark : veilLight)
+        })
+        #else
+        self.init(uiColor: UIColor { traits in
+            UIColor(veilHex: traits.userInterfaceStyle == .dark ? veilDark : veilLight)
+        })
+        #endif
+    }
 }
+
+#if os(macOS)
+private extension NSColor {
+    convenience init(veilHex hex: UInt32) {
+        self.init(
+            srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+            green: CGFloat((hex >> 8) & 0xFF) / 255,
+            blue: CGFloat(hex & 0xFF) / 255,
+            alpha: 1
+        )
+    }
+}
+#else
+private extension UIColor {
+    convenience init(veilHex hex: UInt32) {
+        self.init(
+            red: CGFloat((hex >> 16) & 0xFF) / 255,
+            green: CGFloat((hex >> 8) & 0xFF) / 255,
+            blue: CGFloat(hex & 0xFF) / 255,
+            alpha: 1
+        )
+    }
+}
+#endif
 
 enum VeilFont {
     static func text(_ size: CGFloat) -> Font {
         .custom("Helvetica Neue", size: size)
+    }
+}
+
+/// sm 8, md 12, lg 16, xl 24, pill 999. Matches the shared tokens.
+enum VeilRadius {
+    static let sm: CGFloat = 8
+    static let md: CGFloat = 12
+    static let lg: CGFloat = 16
+    static let xl: CGFloat = 24
+    static let pill: CGFloat = 999
+}
+
+/// Product names with the trademark small, raised, and faded.
+enum VeilMark {
+    static func text(_ name: String, size: CGFloat, color: Color) -> Text {
+        var attributed = AttributedString(name)
+        attributed.font = .custom("Helvetica Neue", size: size)
+        attributed.foregroundColor = color
+        if let range = attributed.range(of: "™") {
+            attributed[range].font = .custom("Helvetica Neue", size: size * 0.42)
+            attributed[range].baselineOffset = size * 0.55
+            attributed[range].foregroundColor = color.opacity(0.55)
+        }
+        return Text(attributed)
     }
 }
 

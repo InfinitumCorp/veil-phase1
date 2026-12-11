@@ -11,11 +11,14 @@ format-patch output whose commit message carries VEIL trailers (see README).
 from __future__ import annotations
 
 import argparse
+import email.utils
+import os
 import re
 import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass, field
+from email import message_from_string, policy
 from pathlib import Path
 
 TAGS = {"branding", "chrome", "workspace", "update", "network", "fingerprint", "content"}
@@ -23,7 +26,7 @@ TAGS = {"branding", "chrome", "workspace", "update", "network", "fingerprint", "
 # guard workspace isolation, need two independent reviewers.
 TWO_REVIEWER_TAGS = {"network", "fingerprint", "content", "workspace"}
 
-SUBJECT_RE = re.compile(r"^Subject: (?:\[PATCH[^\]]*\]\s*)?(.+)$", re.M)
+PATCH_PREFIX_RE = re.compile(r"^\[PATCH[^\]]*\]\s*")
 TRAILER_RE = re.compile(r"^(VEIL-Tag|VEIL-Reason|Reviewed-by):[ \t]*(.*)$", re.M)
 EMAIL_RE = re.compile(r"<([^<>@\s]+@[^<>\s]+)>")
 
@@ -43,7 +46,7 @@ def read_series(patch_dir: Path) -> list[Path]:
     if not series.is_file():
         raise FileNotFoundError(f"{series} not found")
     entries = []
-    for raw in series.read_text().splitlines():
+    for raw in series.read_text(encoding="utf-8").splitlines():
         line = raw.split("#", 1)[0].strip()
         if line:
             entries.append(patch_dir / line)
@@ -52,11 +55,10 @@ def read_series(patch_dir: Path) -> list[Path]:
 
 def parse_patch(path: Path, pending: bool = False) -> PatchInfo:
     info = PatchInfo(path)
-    text = path.read_text(errors="replace")
+    text = path.read_text(errors="replace", encoding="utf-8")
     header = text.split("\n---\n", 1)[0]  # commit message part only
 
-    m = SUBJECT_RE.search(header)
-    info.subject = m.group(1).strip() if m else ""
+    info.subject = _header_subject(text)
     if not info.subject:
         info.errors.append("missing Subject")
 
@@ -153,87 +155,75 @@ def apply(patch_dir: Path, checkout: Path, pending: bool = False) -> int:
     if lint(patch_dir, pending) != 0:
         print("apply: refusing to apply a series that fails lint", file=sys.stderr)
         return 1
-    # Apply the working-tree changes first: it never rewrites content (so binary and
-    # whitespace-exact hunks survive), then make one commit per patch with its message.
-    subjects = []
+    # Each patch is applied to the working tree (git apply never rewrites content, so
+    # binary and whitespace-exact hunks survive), then committed on its own with its
+    # subject. Author, author date and committer date come from the patch itself, so
+    # every builder gets the same commit ids (they are recorded in pin.lock and
+    # compared by compare_builds.py).
+    start = subprocess.run(["git", "-C", str(checkout), "rev-parse", "HEAD"],
+                           capture_output=True, text=True).stdout.strip()
     with tempfile.TemporaryDirectory(prefix="veil-patches-") as tmp:
         for path in read_series(patch_dir):
             print(f"==> git apply {path.name}")
             attempt = _lf(path, Path(tmp))
-            # --3way merges against the patch's blobs when the context has drifted. A hunk
-            # anchored at line 1 carries no leading context and --3way cannot place it, so a
-            # "…:1: patch does not apply" falls back to plain --unidiff-zero. A shallow clone
-            # also lacks the patch's blobs, which is the same fallback.
+            # --3way merges against the patch's blobs when the context has drifted, and
+            # git falls back to a plain apply by itself when a shallow clone lacks them.
+            # Anything git cannot place is a failure: moving a hunk by guesswork could
+            # put a security change in the wrong place.
             result = subprocess.run(["git", "-C", str(checkout), "apply", "--unidiff-zero", "--3way", str(attempt)],
-                                    capture_output=True, text=True)
-            if result.returncode != 0:
-                # Hunk headers with a drifted line number: merge by content instead.
-                stale = re.search(r"failed: (\S+):(\d+): patch does not apply", result.stderr)
-                if stale:
-                    target, wanted = stale.group(1), int(stale.group(2))
-                    actual = _matching_line(Path(checkout) / target, _hunk_head(attempt, target))
-                    if actual is not None:
-                        fixed = _renumber(attempt, target, wanted - actual)
-                        result = subprocess.run(["git", "-C", str(checkout), "apply", "--unidiff-zero", "--3way", str(fixed)],
-                                                capture_output=True, text=True)
+                                    capture_output=True, text=True, encoding="utf-8", errors="replace")
             if result.returncode != 0:
                 print(f"apply: {path.name} did not apply; rebase it onto the new upstream", file=sys.stderr)
                 sys.stderr.write(result.stderr)
-                subprocess.run(["git", "-C", str(checkout), "reset", "-q", "--hard", "HEAD"])
+                # Leave the checkout as it was before the series, not half-applied.
+                subprocess.run(["git", "-C", str(checkout), "reset", "-q", "--hard", start or "HEAD"])
                 return 1
-            subjects.append(_subject(path))
             subprocess.run(["git", "-C", str(checkout), "add", "-A"], check=True)
-    for subject in subjects:
-        subprocess.run(["git", "-C", str(checkout), "commit", "-qm", subject], check=True)
+            subprocess.run(["git", "-C", str(checkout), "-c", "commit.gpgSign=false", "commit", "-q",
+                            "--allow-empty", "-m", _subject(path)], check=True, env=_commit_env(path))
     return 0
 
 
-def _hunk_head(patch: Path, target: str) -> str:
-    """First context line of the first hunk that touches `target`."""
-    in_file = False
-    for line in patch.read_text(encoding="utf-8", errors="replace").splitlines():
-        if line.startswith("+++ b/"):
-            in_file = line[6:] == target
-        elif in_file and line.startswith("@@"):
-            started = True
-        elif in_file and started and line[:1] in (" ", "-"):
-            return line[1:]
-    return ""
+def _headers(text: str):
+    """The patch's mail headers, unfolded and RFC 2047-decoded (git format-patch folds a
+    header over 78 characters onto continuation lines and encodes one that isn't ASCII)."""
+    text = text.replace("\r\n", "\n")
+    return message_from_string(text.split("\n\n", 1)[0] + "\n\n", policy=policy.default)
 
 
-def _matching_line(path: Path, needle: str) -> int | None:
-    """1-based line in `path` equal to `needle`, or None."""
-    if not needle or not path.exists():
-        return None
-    for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-        if line == needle:
-            return number
-    return None
+def _header_subject(text: str) -> str:
+    """The commit subject from the Subject: header, without the [PATCH n/m] prefix."""
+    try:
+        subject = str(_headers(text).get("Subject", "") or "")
+    except (TypeError, ValueError):  # a malformed header: no usable subject
+        subject = ""
+    return PATCH_PREFIX_RE.sub("", " ".join(subject.split()))
 
 
-def _renumber(patch: Path, target: str, delta: int) -> Path:
-    """Copy of `patch` with every hunk offset for `target` shifted by `delta`."""
-    out, in_file = [], False
-    for line in patch.read_text(encoding="utf-8", errors="replace").splitlines():
-        if line.startswith("diff --git "):
-            in_file = False
-        elif line.startswith("+++ b/"):
-            in_file = line[6:] == target
-        elif in_file and line.startswith("@@"):
-            line = re.sub(r"^@@ -(\d+)", lambda m: f"@@ -{max(1, int(m.group(1)) + delta)}", line)
-            line = re.sub(r" \+(\d+)", lambda m: f" +{max(1, int(m.group(1)) + delta)}", line, count=1)
-        out.append(line)
-    fixed = patch.with_name(patch.stem + f".{delta:+d}" + patch.suffix)
-    fixed.write_text("\n".join(out) + "\n", encoding="utf-8")
-    return fixed
+def _commit_env(path: Path) -> dict[str, str]:
+    """Environment for committing `path`: its From:/Date: as author, and the same date as
+    committer date, so the commit id depends only on the tree, the parent and the patch."""
+    msg = _headers(path.read_text(encoding="utf-8", errors="replace"))
+    name, addr = email.utils.parseaddr(str(msg.get("From", "")))
+    env = dict(os.environ)
+    env["GIT_AUTHOR_NAME"] = name or "VEIL"
+    env["GIT_AUTHOR_EMAIL"] = addr or "veil@veil.invalid"
+    env.setdefault("GIT_COMMITTER_NAME", "VEIL bootstrap")
+    env.setdefault("GIT_COMMITTER_EMAIL", "bootstrap@veil.invalid")
+    date = str(msg.get("Date", "")).strip()
+    try:
+        stamp = email.utils.parsedate_to_datetime(date)
+    except (TypeError, ValueError):
+        stamp = None
+    # A patch without a usable date gets a fixed one: still the same on every builder.
+    when = f"{int(stamp.timestamp())} {stamp.strftime('%z')}" if stamp and stamp.tzinfo else "946684800 +0000"
+    env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = when
+    return env
 
 
 def _subject(path: Path) -> str:
     """The patch's commit subject line, without the [PATCH n/m] prefix."""
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        if line.startswith("Subject: "):
-            return re.sub(r"^\[PATCH[^\]]*\]\s*", "", line[len("Subject: "):].strip())
-    return path.stem
+    return _header_subject(path.read_text(encoding="utf-8", errors="replace")) or path.stem
 
 
 def new(patch_dir: Path, tag: str, subject: str) -> int:
@@ -241,7 +231,9 @@ def new(patch_dir: Path, tag: str, subject: str) -> int:
         print(f"new: unknown tag '{tag}'", file=sys.stderr)
         return 2
     series = read_series(patch_dir) if (patch_dir / "series").exists() else []
-    number = len(series) + 1
+    # After the highest number in use, not the count: a series may skip one (0005).
+    numbers = [int(m.group(1)) for m in (re.match(r"(\d+)-", p.name) for p in series) if m]
+    number = max(numbers, default=0) + 1
     slug = re.sub(r"[^a-z0-9]+", "-", subject.lower()).strip("-")[:48]
     path = patch_dir / f"{number:04d}-{slug}.patch"
     reviewers = "Reviewed-by: FIRST REVIEWER <first@example.invalid>\n"
@@ -256,9 +248,12 @@ def new(patch_dir: Path, tag: str, subject: str) -> int:
         "VEIL-Reason: REPLACE with one line on why this is needed\n"
         f"{reviewers}"
         "---\n"
-        "Replace this template with `git format-patch` output for the commit.\n")
-    with (patch_dir / "series").open("a") as fh:
-        fh.write(path.name + "\n")
+        "Replace this template with `git format-patch` output for the commit.\n", encoding="utf-8", newline="\n")
+    listing = patch_dir / "series"
+    # A series whose last line has no newline would run into the new entry.
+    lead = "\n" if listing.exists() and listing.read_bytes()[-1:] not in (b"", b"\n") else ""
+    with listing.open("a", encoding="utf-8", newline="\n") as fh:
+        fh.write(lead + path.name + "\n")
     print(f"created {path} (template: replace with real format-patch output)")
     return 0
 

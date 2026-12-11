@@ -19,11 +19,11 @@ def hid(text: str) -> str:
 
 
 def file_ref(path: Path) -> str:
-    return hid("ref:" + str(path.relative_to(ROOT)))
+    return hid("ref:" + path.relative_to(ROOT).as_posix())
 
 
 def build_ref(path: Path, phase: str) -> str:
-    return hid(f"build:{phase}:{path.relative_to(ROOT)}")
+    return hid(f"build:{phase}:{path.relative_to(ROOT).as_posix()}")
 
 
 def quote(value: str) -> str:

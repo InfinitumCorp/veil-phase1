@@ -52,7 +52,16 @@ test("stock Tor Browser settings are safe", () => {
 });
 
 test("Unix socket and TCP SOCKS paths are both accepted", () => {
-  assert.deepEqual(assess(n => ({ ...SAFE, "network.proxy.socks": "127.0.0.1" })[n]), []);
+  const tcp = { ...SAFE, "network.proxy.socks": "127.0.0.1", "network.proxy.socks_port": 9150 };
+  assert.deepEqual(assess(n => tcp[n]), []);
+  assert.deepEqual(assess(n => ({ ...SAFE, "network.proxy.socks": "\\\\.\\pipe\\tor-socks" })[n]), []);
+});
+
+test("a TCP SOCKS host without a usable port is unsafe: Gecko would connect directly", () => {
+  for (const port of [undefined, 0, -1, 65536, "9150"]) {
+    const prefs = { ...SAFE, "network.proxy.socks": "127.0.0.1", "network.proxy.socks_port": port };
+    assert.deepEqual(assess(n => prefs[n]).map(p => p.pref), ["network.proxy.socks_port"], String(port));
+  }
 });
 
 for (const [pref, bad] of [
@@ -61,6 +70,7 @@ for (const [pref, bad] of [
   ["network.proxy.socks", ""],
   ["network.proxy.socks_version", 4],   // SOCKS4 resolves DNS locally
   ["network.proxy.socks_remote_dns", false],
+  ["network.proxy.socks5_remote_dns", false], // Firefox 128+: SOCKS v5 resolves names locally
   ["network.proxy.failover_direct", true],
   ["network.proxy.http", "10.0.0.1"],
   ["network.proxy.ssl", "10.0.0.1"],
@@ -74,6 +84,11 @@ for (const [pref, bad] of [
     assert.equal(problems[0].pref, pref);
   });
 }
+
+test("SOCKS v5 remote DNS on (ESR 128+) or absent (older engines) is safe", () => {
+  assert.deepEqual(assess(n => ({ ...SAFE, "network.proxy.socks5_remote_dns": true })[n]), []);
+  assert.deepEqual(assess(n => SAFE[n]), []);
+});
 
 test("missing proxy settings are unsafe (fail closed)", () => {
   const problems = assess(() => undefined);
@@ -151,6 +166,7 @@ test("fixing only one of two problems keeps VEIL offline", () => {
   b.set("network.proxy.socks", "");
   b.set("network.proxy.type", 1);
   assert.equal(b.io.offline, true);
+  b.set("network.proxy.socks_port", 9150);
   b.set("network.proxy.socks", "127.0.0.1");
   assert.equal(b.io.offline, false);
 });

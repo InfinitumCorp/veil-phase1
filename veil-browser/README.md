@@ -42,7 +42,7 @@ change would, it does not ship; raise it with the security engineer instead.
 | --- | --- | --- |
 | `VeilAnonymityGuard.sys.mjs` | 0003 | Checks Tor proxy settings at startup and on every change; goes offline if any would let traffic bypass Tor. Also goes offline when `veil.vpn.blocked` is true |
 | `VeilVpn.sys.mjs` | 0007 | Optional VEIL VPN in front of Tor. Off unless `veil.vpn.enabled` is true. No browser chrome |
-| `VeilGeoData.sys.mjs` | 0008 (next cut) | Local geo lists. Extra ad and tracker blocking stays off until the user turns it on. It does not resolve names or choose a route |
+| `VeilGeoData.sys.mjs` | 0008 | Local geo lists. Extra ad and tracker blocking stays off until the user turns it on. It does not resolve names or choose a route |
 | `VeilSignIn.sys.mjs` | 0002 | Sign In: runs Cumulus://ID sign-in when configured, otherwise opens the Cumulus://ID page; tracks signed-in state for the start page |
 | `VeilCumulusID.sys.mjs` | 0002 | Sign-in with Cumulus://ID: OpenID Connect code flow with PKCE, over Tor; checks state, nonce, issuer, audience and expiry; tokens kept in memory only |
 | `VeilAppCommands.sys.mjs` | 0006 | Address-bar commands: `@scalvs …` or `@cndctr …` opens the app in the side panel with that request; never sent to the search engine or saved in history |
@@ -81,6 +81,11 @@ Set `veil.vpn.enabled` back to `false` to restore the previous Tor upstream
 proxy. A credential passed in memory (rather than a preference) is dropped
 on New Identity.
 
+VEIL writes two preferences of its own so a restart works:
+`veil.vpn.saved_proxy` (the Tor proxy setting the tunnel replaced) and
+`veil.vpn.last_directory` (the last server list that worked, used when the
+list can't be fetched because the tunnel is not up yet).
+
 ## Commands
 
 ```sh
@@ -88,3 +93,9 @@ python3 tools/veil_patches.py lint patches/
 python3 tools/veil_patches.py new patches/ --tag chrome --subject "Add VEIL about:home"
 python3 tools/veil_patches.py apply patches/ ../work/tor-browser
 ```
+
+`apply` makes one commit per patch. The commit takes its author and dates from
+the patch's `From:` and `Date:` headers, so two builders that apply the same
+series to the same upstream get the same commit ids. Those ids are recorded
+in `pin.lock` and compared by `compare_builds.py`. If a patch does not apply,
+the checkout goes back to where it was before the series.

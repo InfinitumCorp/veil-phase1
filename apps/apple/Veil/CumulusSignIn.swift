@@ -103,7 +103,9 @@ enum IDTokenClaims {
         if !audience.contains(clientID) {
             throw CumulusSignInError.message("ID token is not for VEIL")
         }
-        if audience.count > 1 && string(claims["azp"]) != clientID {
+        // Several audiences: azp must name VEIL. One audience: an azp, if
+        // present, must still name VEIL (OIDC Core 3.1.3.7).
+        if (audience.count > 1 || claims["azp"] != nil) && string(claims["azp"]) != clientID {
             throw CumulusSignInError.message("ID token azp is not VEIL")
         }
         guard let exp = number(claims["exp"]) else {
@@ -200,6 +202,9 @@ final class CumulusSession {
     private var accessToken: String?
     private var expiresAt: Date?
     private(set) var account: CumulusAccount?
+    /// Bumped by forget(): a token exchange still in flight when New Identity
+    /// runs must not sign the old account back in.
+    private var generation = 0
 
     init(registryJSON: [String: Any], fetcher: any FormPosting, allowLoopbackHTTP: Bool = false, now: @escaping () -> Date = Date.init, random: @escaping () -> String = CumulusSession.randomToken) {
         do {
@@ -241,6 +246,7 @@ final class CumulusSession {
         guard let config else { return false }
         guard address.scheme?.lowercased() == config.redirectURI.scheme?.lowercased(),
               address.host?.lowercased() == config.redirectURI.host?.lowercased(),
+              address.port == config.redirectURI.port,
               address.path == config.redirectURI.path else { return false }
         return true
     }
@@ -249,17 +255,25 @@ final class CumulusSession {
         guard let config, isRedirect(address) else {
             throw CumulusSignInError.message("not the Cumulus://ID redirect address")
         }
-        let current = pending
-        pending = nil
-        guard let current else { throw CumulusSignInError.message("no sign-in was started") }
+        guard let current = pending else { throw CumulusSignInError.message("no sign-in was started") }
         if now().timeIntervalSince(current.startedAt) > CumulusConfigReader.pendingTTL {
+            pending = nil
             throw CumulusSignInError.message("sign-in took too long; try again")
         }
         guard let components = URLComponents(url: address, resolvingAgainstBaseURL: false) else {
             throw CumulusSignInError.message("not the Cumulus://ID redirect address")
         }
-        let params = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        // A repeated parameter is refused (Dictionary(uniqueKeysWithValues:)
+        // would trap on it, and any page can navigate to this address).
+        var params: [String: String] = [:]
+        for item in components.queryItems ?? [] {
+            if params[item.name] != nil { throw CumulusSignInError.message("sign-in response is malformed") }
+            params[item.name] = item.value ?? ""
+        }
+        // Any page can navigate here with a made-up state: that must not
+        // cancel the sign-in in progress (same rule as VeilCumulusID.sys.mjs).
         if params["state"] != current.state { throw CumulusSignInError.message("sign-in state does not match") }
+        pending = nil                                  // one use only from here, success or failure
         if let error = params["error"], !error.isEmpty {
             throw CumulusSignInError.message("Cumulus://ID refused sign-in: \(error)")
         }
@@ -274,7 +288,11 @@ final class CumulusSession {
             "client_id": config.clientID,
             "code_verifier": current.verifier,
         ])
+        let started = generation
         let response = try await fetcher.post(url: config.tokenURL, body: body)
+        guard generation == started else {
+            throw CumulusSignInError.message("sign-in was cancelled by New Identity")
+        }
         guard (200..<300).contains(response.status) else {
             throw CumulusSignInError.message("token request failed (\(response.status))")
         }
@@ -308,6 +326,7 @@ final class CumulusSession {
     }
 
     func forget() {
+        generation += 1
         pending = nil
         idToken = nil
         accessToken = nil

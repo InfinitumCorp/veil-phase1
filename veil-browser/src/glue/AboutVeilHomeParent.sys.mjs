@@ -10,6 +10,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
   PlacesUtils: "resource://gre/modules/PlacesUtils.sys.mjs",
   TorConnect: "moz-src:///toolkit/modules/TorConnect.sys.mjs",
   TorDomainIsolator: "moz-src:///toolkit/components/tor-launcher/TorDomainIsolator.sys.mjs",
+  VeilAnonymityGuard: "moz-src:///browser/components/veil/VeilAnonymityGuard.sys.mjs",
   VeilBrowser: "moz-src:///browser/components/veil/VeilBrowser.sys.mjs",
   VeilSignIn: "moz-src:///browser/components/veil/VeilSignIn.sys.mjs",
 });
@@ -23,6 +24,18 @@ const TOR_STATES = {
   ProviderStopped: "error",
   RegionNotFound: "error",
 };
+
+/** What the start page should say about the connection. */
+function torState() {
+  // The guard first: Tor can be bootstrapped while VEIL is held offline, and
+  // the page must not say "Connected" then.
+  try {
+    if (lazy.VeilAnonymityGuard.isBlocked()) return "blocked";
+  } catch (err) {
+    console.error("VEIL: the anonymity guard's state can't be read.", err);
+  }
+  return TOR_STATES[lazy.TorConnect.stageName] || "connecting";
+}
 
 export class AboutVeilHomeParent extends JSWindowActorParent {
   #unsubscribe = null;
@@ -45,11 +58,9 @@ export class AboutVeilHomeParent extends JSWindowActorParent {
 
   async receiveMessage({ name, data }) {
     switch (name) {
-      case "VEIL:GetTorStatus": {
-        const state = TOR_STATES[lazy.TorConnect.stageName] || "connecting";
-        this.#send("VEIL:TorStatus", { state });
+      case "VEIL:GetTorStatus":
+        this.#send("VEIL:TorStatus", { state: torState() });
         break;
-      }
       case "VEIL:GetBookmarks": {
         const tree = await lazy.PlacesUtils.promiseBookmarksTree(lazy.PlacesUtils.bookmarks.toolbarGuid);
         const items = (tree.children || []).filter(c => c.uri && /^https?:/.test(c.uri)).slice(0, 12)

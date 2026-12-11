@@ -4,10 +4,40 @@
 const Infinitum = (() => {
   /** A request typed in VEIL's address bar arrives as #prompt=... (never sent to a server). */
   function takePrompt() {
+    const prompt = readPrompt();
+    // A link on another site must not run commands as the signed-in person.
+    return openedByAnotherSite() ? "" : prompt;
+  }
+
+  /** The server marks a page that another site opened or linked to. */
+  function openedByAnotherSite() {
+    try {
+      return performance.getEntriesByType("navigation")[0].serverTiming.some(t => t.name === "cross-site");
+    } catch {
+      return false;
+    }
+  }
+
+  function readPrompt() {
     const m = /^#prompt=(.*)$/.exec(location.hash);
     if (!m) return "";
     history.replaceState(null, "", location.pathname + location.search);
     try { return decodeURIComponent(m[1]).slice(0, 2000); } catch { return ""; }
+  }
+
+  /**
+   * A request typed in the address bar while the app is already open in the
+   * panel: VEIL loads the same address with a new #prompt=..., which only
+   * changes the fragment, so the page isn't reloaded and takePrompt() at
+   * start-up never sees it. fn gets each such prompt.
+   */
+  function onNewPrompt(fn) {
+    // A later change comes from VEIL itself: another site that opened this
+    // page lost its handle on it when the page loaded.
+    window.addEventListener("hashchange", () => {
+      const prompt = readPrompt();
+      if (prompt) fn(prompt);
+    });
   }
 
   /** Sign in with Cumulus://ID right in the panel; it comes back here signed in. */
@@ -64,7 +94,11 @@ const Infinitum = (() => {
     return d;
   }
 
-  /** Enter sends, Shift+Enter adds a line; the box grows with its text. */
+  /**
+   * Enter sends, Shift+Enter adds a line; the box grows with its text.
+   * onSend may return false (not a promise) to decline the text, for example
+   * while an answer is still coming: the text then stays in the box.
+   */
   function composer(form, textarea, onSend) {
     const button = form.querySelector(".send");
     const sync = () => {
@@ -74,6 +108,9 @@ const Infinitum = (() => {
     };
     textarea.addEventListener("input", sync);
     textarea.addEventListener("keydown", e => {
+      // Enter that confirms an input-method candidate (Chinese, Japanese,
+      // Korean...) is part of typing, not a send.
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); }
     });
     form.addEventListener("submit", e => {
@@ -82,10 +119,13 @@ const Infinitum = (() => {
       if (!text) return;
       textarea.value = "";
       sync();
-      onSend(text);
+      if (onSend(text) === false) {
+        textarea.value = text;
+        sync();
+      }
     });
     sync();
   }
 
-  return { takePrompt, signIn, api, renderWho, bubble, composer };
+  return { takePrompt, onNewPrompt, signIn, api, renderWho, bubble, composer };
 })();

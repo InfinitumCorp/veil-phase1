@@ -2,6 +2,7 @@
 import os
 import shutil
 import subprocess
+import tempfile
 
 import pytest
 
@@ -15,14 +16,20 @@ def sh(*cmd, cwd=None, env=None):
 
 
 @pytest.fixture
-def signer(tmp_path):
-    home = tmp_path / "gnupg"
-    home.mkdir(mode=0o700)
-    env = {**os.environ, "GNUPGHOME": str(home)}
-    sh("gpg", "--batch", "--passphrase", "", "--quick-gen-key", "Upstream Test <up@example.test>", "ed25519", "sign", "never", env=env)
-    fpr = [l.split(":")[9] for l in sh("gpg", "--with-colons", "--list-secret-keys", env=env).splitlines()
-           if l.startswith("fpr:")][0]
-    return env, fpr
+def signer():
+    # A short home: gpg-agent's socket lives in it, and pytest's tmp_path can
+    # push the socket path past the OS limit, so the agent never starts.
+    home = tempfile.mkdtemp(prefix="vg")
+    os.chmod(home, 0o700)
+    env = {**os.environ, "GNUPGHOME": ru.gpg_home(home)}
+    try:
+        sh("gpg", "--batch", "--passphrase", "", "--quick-gen-key", "Upstream Test <up@example.test>", "ed25519", "sign", "never", env=env)
+        fpr = [l.split(":")[9] for l in sh("gpg", "--with-colons", "--list-secret-keys", env=env).splitlines()
+               if l.startswith("fpr:")][0]
+        yield env, fpr
+    finally:
+        subprocess.run(["gpgconf", "--kill", "gpg-agent"], env=env, capture_output=True)
+        shutil.rmtree(home, ignore_errors=True)
 
 
 def make_repo(path, tags, env, signed=True, key=None):
@@ -44,7 +51,7 @@ def make_conf(tmp_path, build_url, browser_url):
         "TOR_BROWSER_VERSION=16.0\nTOR_BROWSER_ESR=153.6.0esr\n"
         f"TOR_BROWSER_BUILD_URL={build_url}\nTOR_BROWSER_URL={browser_url}\n"
         "TOR_BROWSER_BUILD_TAG=CHANGE-ME-run-resolve_upstream\nTOR_BROWSER_TAG=CHANGE-ME-run-resolve_upstream\n"
-        "UPSTREAM_SIGNER_FPRS=\n")
+        "UPSTREAM_SIGNER_FPRS=\n", encoding="utf-8")
     return conf
 
 
@@ -58,6 +65,13 @@ def test_patterns_keep_only_the_final_release():
     assert [t for t in BUILD_TAGS if pats["TOR_BROWSER_BUILD_TAG"].match(t)] == ["tbb-16.0-build1", "tbb-16.0-build2"]
     assert [t for t in BROWSER_TAGS if pats["TOR_BROWSER_TAG"].match(t)] == [
         "tor-browser-153.6.0esr-16.0-1-build1", "tor-browser-153.6.0esr-16.0-1-build3"]
+
+
+def test_patterns_take_only_ascii_build_numbers_and_no_trailing_newline():
+    pats = ru.tag_patterns("16.0", "153.6.0esr")
+    assert not pats["TOR_BROWSER_BUILD_TAG"].match("tbb-16.0-build٣")      # Arabic-Indic 3
+    assert not pats["TOR_BROWSER_BUILD_TAG"].match("tbb-16.0-build2\n")
+    assert not pats["TOR_BROWSER_TAG"].match("tor-browser-153.6.0esr-16.0-1-build３")  # fullwidth 3
 
 
 def test_newest_compares_build_numbers_as_numbers():
@@ -76,10 +90,10 @@ def test_resolves_tags_reports_signer_and_writes_only_trusted(tmp_path, signer, 
         assert "TOR_BROWSER_BUILD_TAG=tbb-16.0-build2" in out
         assert "TOR_BROWSER_TAG=tor-browser-153.6.0esr-16.0-1-build3" in out
         assert f"signer  {fpr}" in out
-        assert "CHANGE-ME" in conf.read_text()                      # report only
+        assert "CHANGE-ME" in conf.read_text(encoding="utf-8")                      # report only
 
         assert ru.main(["--conf", str(conf), "--write", "--trust", "0" * 40]) == 1   # signer not trusted
-        assert "CHANGE-ME" in conf.read_text()
+        assert "CHANGE-ME" in conf.read_text(encoding="utf-8")
 
         assert ru.main(["--conf", str(conf), "--write", "--trust", fpr]) == 0
         values = ru.read_conf(conf)
@@ -95,7 +109,7 @@ def test_refuses_to_write_unsigned_tags(tmp_path, signer):
     conf = make_conf(tmp_path, make_repo(tmp_path / "build.git", BUILD_TAGS, env, signed=False),
                      make_repo(tmp_path / "browser.git", BROWSER_TAGS, env, signed=False))
     assert ru.main(["--conf", str(conf), "--write"]) == 1
-    assert "CHANGE-ME" in conf.read_text()
+    assert "CHANGE-ME" in conf.read_text(encoding="utf-8")
 
 
 def test_missing_release_tag_is_an_error(tmp_path, signer):
@@ -103,3 +117,15 @@ def test_missing_release_tag_is_an_error(tmp_path, signer):
     conf = make_conf(tmp_path, make_repo(tmp_path / "build.git", ["tbb-16.0a14-build1"], env, key=fpr),
                      make_repo(tmp_path / "browser.git", BROWSER_TAGS, env, key=fpr))
     assert ru.main(["--conf", str(conf), "--no-signers"]) == 1
+
+
+@pytest.mark.parametrize("fpr", ['x" ; touch /tmp/pwned ; "', "0" * 39, "0" * 41, "G" * 40, "0" * 39 + "\n", "٣" * 40])
+def test_trust_takes_only_hex_fingerprints(tmp_path, fpr, capsys):
+    # veil.conf is sourced by bootstrap.sh: --trust went into it unchecked, so a
+    # quote or newline in the value became shell code there.
+    conf = make_conf(tmp_path, "file:///nonexistent-build.git", "file:///nonexistent-browser.git")
+    before = conf.read_text(encoding="utf-8")
+    assert ru.main(["--conf", str(conf), "--write", "--trust", fpr]) == 2
+    assert "fingerprints" in capsys.readouterr().err
+    assert conf.read_text(encoding="utf-8") == before
+

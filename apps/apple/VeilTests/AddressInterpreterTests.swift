@@ -81,6 +81,24 @@ final class AddressInterpreterTests: XCTestCase {
         }
     }
 
+    func testHostWithPortOrAtSignInThePathIsNotSearched() throws {
+        let (registry, _) = try fixtureRegistry()
+        for input in ["example.com:8080", "example.com:8080/a?b=1", "medium.com/@name", "example.com/?to=a@b.org"] {
+            guard case .navigate(let url) = AddressInterpreter.decide(input, registry: registry, settings: .veilDefault) else {
+                return XCTFail(input)
+            }
+            XCTAssertEqual(url.absoluteString, "https://\(input)")
+        }
+        guard case .blocked = AddressInterpreter.decide("192.168.1.5:8080/admin", registry: registry, settings: .veilDefault) else {
+            return XCTFail("local host with a port")
+        }
+        for input in ["name@example.com", "name@example.com/x"] {
+            guard case .search = AddressInterpreter.decide(input, registry: registry, settings: .veilDefault) else {
+                return XCTFail(input)
+            }
+        }
+    }
+
     func testLocalAddressesAreBlockedAndNotSearched() throws {
         let (registry, _) = try fixtureRegistry()
         for input in ["127.0.0.1", "http://localhost/", "https://192.168.1.5/admin", "http://[::1]/", "10.1.2.3", "http://169.254.1.1/", "printer.local"] {
@@ -93,6 +111,59 @@ final class AddressInterpreterTests: XCTestCase {
         XCTAssertFalse(HostPolicy.isNonGlobal("8.8.8.8"))
         XCTAssertFalse(HostPolicy.isNonGlobal("example.com"))
         XCTAssertTrue(HostPolicy.isNonGlobal("0177.0.0.1"))
+        XCTAssertTrue(HostPolicy.isNonGlobal("100.64.0.1"))
+        XCTAssertTrue(HostPolicy.isNonGlobal("100.127.255.254"))
+        XCTAssertFalse(HostPolicy.isNonGlobal("100.63.0.1"))
+        XCTAssertFalse(HostPolicy.isNonGlobal("100.128.0.1"))
+    }
+
+    func testPublicHostNamesStartingLikeIPv6PrefixesAreAllowed() {
+        for host in ["fdroid.org", "fcbarcelona.com", "fc2.com", "fe80.example", "fd.example"] {
+            XCTAssertFalse(HostPolicy.isNonGlobal(host), host)
+        }
+        for host in ["[fd12:3456::1]", "fc00::1", "fe80::1", "febf::1", "::", "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:c0a8:101"] {
+            XCTAssertTrue(HostPolicy.isNonGlobal(host), host)
+        }
+        XCTAssertFalse(HostPolicy.isNonGlobal("2001:4860:4860::8888"))
+        XCTAssertFalse(HostPolicy.isNonGlobal("::ffff:808:808"))
+    }
+
+    /// Every spelling of a local IPv6 address is local: [0::1] is ::1, and
+    /// IPv4-compatible / NAT64 forms reach the IPv4 address inside them.
+    func testOtherIPv6SpellingsAreNotPublic() throws {
+        for host in ["[0::1]", "::0:1", "0000::0001", "0:0:0:0:0:0:0:0", "::127.0.0.1", "0::ffff:7f00:1",
+                     "::ffff:10.0.0.1", "64:ff9b::7f00:1", "64:ff9b::192.168.0.1", "fe80::1%en0", "ff02::1",
+                     "fec0::1", "FD00::1", "1::2::3", ":::", "::1:2:3:4:5:6:7:8", "1:2:3:4:5:6:7", "gggg::1", "::ffff:1.2.3"] {
+            XCTAssertTrue(HostPolicy.isNonGlobal(host), host)
+        }
+        for host in ["2606:4700::1111", "64:ff9b::808:808", "::ffff:8.8.8.8", "1:2:3:4:5:6:7:8", "2001:db8:0:0:0:0:102:304"] {
+            XCTAssertFalse(HostPolicy.isNonGlobal(host), host)
+        }
+        XCTAssertEqual(HostPolicy.parseIPv6("::ffff:1.2.3.4"), [0, 0, 0, 0, 0, 0xffff, 0x0102, 0x0304])
+        let (registry, _) = try fixtureRegistry()
+        for input in ["https://[0::1]/", "https://[::0:1]:8080/", "http://[::ffff:127.0.0.1]/"] {
+            guard case .blocked = AddressInterpreter.decide(input, registry: registry, settings: .veilDefault) else {
+                return XCTFail(input)
+            }
+        }
+    }
+
+    /// WebKit's URL parser reads all of these as 127.0.0.1 (or another IPv4
+    /// address), so they must not pass as public host names.
+    func testOtherIPv4SpellingsAndTrailingDotsAreNotPublic() throws {
+        for host in ["2130706433", "127.1", "0x7f.0.0.1", "0x7f000001", "0177.0.0.1", "127.0.0.1.",
+                     "localhost.", "printer.local.", "0", "0x", "foo.123", "08.8.8.8", "256.1.1.1"] {
+            XCTAssertTrue(HostPolicy.isNonGlobal(host), host)
+        }
+        for host in ["8.8.8.8", "8.8.8.8.", "example.com", "example.com.", "1password.com", "123.com", "0x.example"] {
+            XCTAssertFalse(HostPolicy.isNonGlobal(host), host)
+        }
+        let (registry, _) = try fixtureRegistry()
+        for input in ["https://2130706433/", "http://127.1/", "https://0x7f.0.0.1/", "https://localhost./"] {
+            guard case .blocked = AddressInterpreter.decide(input, registry: registry, settings: .veilDefault) else {
+                return XCTFail(input)
+            }
+        }
     }
 
     func testRegistrySortAndHttpsOnly() throws {
@@ -152,13 +223,21 @@ final class AddressInterpreterTests: XCTestCase {
         let css = try String(contentsOf: RepoPaths.root.appendingPathComponent("veil-chrome/src/shared/veil.css"), encoding: .utf8)
         let shellCSS = try String(contentsOf: RepoPaths.root.appendingPathComponent("veil-prototype/static/shell.css"), encoding: .utf8)
         let theme = try String(contentsOf: RepoPaths.apple.appendingPathComponent("Veil/VeilTheme.swift"), encoding: .utf8)
-        for hex in ["111820", "6b6b74", "e8e8ec", "f3f3f5", "1f5fd6", "5b3fd1", "49545e", "1f9d55", "d29a00", "d1342f"] {
-            XCTAssertTrue(css.lowercased().contains("#\(hex)"), hex)
-            XCTAssertTrue(theme.lowercased().contains("0x\(hex)"), hex)
+        let shared = ["ffffff", "111820", "232c36", "52606b", "d6dce1", "ebeff2", "f4f6f8", "e9ecef", "000000", "e7edf2", "0e1114"]
+        for hex in shared {
+            XCTAssertTrue(css.lowercased().contains("#\(hex)"), "veil.css \(hex)")
+            XCTAssertTrue(theme.lowercased().contains("0x\(hex)"), "theme \(hex)")
         }
-        for hex in ["eef0f3", "5f6670", "e3e4e8", "e2e5e9", "b4b8bf"] {
-            XCTAssertTrue(shellCSS.lowercased().contains("#\(hex)"), hex)
-            XCTAssertTrue(theme.lowercased().contains("0x\(hex)"), hex)
+        let shellHexes = ["111820", "52606b", "d6dce1", "f4f6f8", "e9ecef", "ebeff2", "b7c0c7", "e7edf2", "0e1114"]
+        for hex in shellHexes {
+            XCTAssertTrue(shellCSS.lowercased().contains("#\(hex)"), "shell \(hex)")
+            XCTAssertTrue(theme.lowercased().contains("0x\(hex)"), "theme \(hex)")
+        }
+        let forbidden = ["1f5fd6", "5b3fd1", "1f9d55", "d29a00", "d1342f", "2454dd", "b42318", "0f8a6a"]
+        for hex in forbidden {
+            XCTAssertFalse(css.lowercased().contains("#\(hex)"), hex)
+            XCTAssertFalse(shellCSS.lowercased().contains("#\(hex)"), hex)
+            XCTAssertFalse(theme.lowercased().contains("0x\(hex)"), hex)
         }
         XCTAssertTrue(css.contains("Helvetica Neue"))
         XCTAssertTrue(shellCSS.contains("Helvetica Neue"))

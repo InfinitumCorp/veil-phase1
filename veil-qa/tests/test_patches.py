@@ -19,8 +19,8 @@ def series(tmp_path, patches):
     d = tmp_path / "patches"
     d.mkdir(parents=True)
     for name, text in patches.items():
-        (d / name).write_text(text)
-    (d / "series").write_text("# order\n" + "\n".join(patches) + "\n")
+        (d / name).write_text(text, encoding="utf-8")
+    (d / "series").write_text("# order\n" + "\n".join(patches) + "\n", encoding="utf-8")
     return d
 
 
@@ -67,7 +67,7 @@ def test_patch_without_diff_fails(tmp_path):
 
 def test_unlisted_patch_file_fails(tmp_path):
     d = series(tmp_path, {"0001-a.patch": patch()})
-    (d / "0002-stray.patch").write_text(patch())
+    (d / "0002-stray.patch").write_text(patch(), encoding="utf-8")
     assert veil_patches.lint(d) == 1
 
 
@@ -79,27 +79,151 @@ def test_apply_refuses_failing_series(tmp_path):
 def test_new_writes_template_with_right_reviewer_slots(tmp_path):
     d = tmp_path / "patches"
     d.mkdir()
-    (d / "series").write_text("")
+    (d / "series").write_text("", encoding="utf-8")
     assert veil_patches.new(d, "fingerprint", "Keep canvas behaviour") == 0
-    text = next(d.glob("0001-*.patch")).read_text()
+    text = next(d.glob("0001-*.patch")).read_text(encoding="utf-8")
     assert text.count("Reviewed-by:") == 2 and "VEIL-Tag: fingerprint" in text
 
 
 def test_pending_series_passes_lint_except_reviews(root):
     for d in ("veil-browser/patches/pending", "veil-build/patches/pending"):
         assert veil_patches.lint(root / d, pending=True) == 0, d
-        # ...and is not accepted as a reviewed series.
-        assert veil_patches.lint(root / d) == 1, d
+    # The browser series has its reviewers. The build series is still short one.
+    assert veil_patches.lint(root / "veil-browser/patches/pending") == 0
+    assert veil_patches.lint(root / "veil-build/patches/pending") == 1
 
 
 def test_pending_series_is_the_planned_order(root):
-    names = [l for l in (root / "veil-browser/patches/pending/series").read_text().splitlines()
+    names = [l for l in (root / "veil-browser/patches/pending/series").read_text(encoding="utf-8").splitlines()
              if l and not l.startswith("#")]
-    assert [n[:4] for n in names] == ["0001", "0002", "0003", "0004", "0006", "0007"]
+    assert [n[:4] for n in names] == ["0001", "0002", "0003", "0004", "0006", "0007", "0008"]
     tags = [veil_patches.parse_patch(root / "veil-browser/patches/pending" / n, pending=True).tag for n in names]
-    assert tags == ["branding", "chrome", "network", "network", "chrome", "network"]
-    vpn = (root / "veil-browser/patches/pending" / names[-1]).read_text()
+    assert tags == ["branding", "chrome", "network", "network", "chrome", "network", "chrome"]
+    vpn = (root / "veil-browser/patches/pending" / names[5]).read_text(encoding="utf-8")
     assert 'pref("veil.vpn.enabled", false);' in vpn
     assert "VeilVpn.init()" in vpn
     for ui in (".xhtml", ".css", "home.html", "navigator-toolbox"):
         assert ui not in vpn, ui
+
+
+def _checkout(path):
+    import os
+    import subprocess
+    env = {**os.environ, "GIT_AUTHOR_NAME": "Up", "GIT_AUTHOR_EMAIL": "up@x.org", "GIT_COMMITTER_NAME": "Up",
+           "GIT_COMMITTER_EMAIL": "up@x.org", "GIT_AUTHOR_DATE": "1700000000 +0000", "GIT_COMMITTER_DATE": "1700000000 +0000"}
+    subprocess.run(["git", "init", "-q", str(path)], check=True)
+    (path / "f").write_bytes(b"a\n")
+    subprocess.run(["git", "-C", str(path), "-c", "core.autocrlf=false", "add", "f"], check=True)
+    subprocess.run(["git", "-C", str(path), "-c", "commit.gpgSign=false", "commit", "-qm", "base"], check=True, env=env)
+    return path
+
+
+def _log(path):
+    import subprocess
+    return subprocess.run(["git", "-C", str(path), "log", "--format=%H %an <%ae> %at %ct %s"],
+                          capture_output=True, text=True, check=True).stdout.splitlines()
+
+
+def test_apply_commits_each_patch_with_the_same_ids_on_every_builder(tmp_path):
+    # Two patches used to fail: all changes were staged, then one commit per patch,
+    # so the second commit had nothing to commit. Commit dates came from the clock.
+    second = patch(subject="Then c").replace("-a\n+b\n", "-b\n+c\n").replace(
+        "From: Dev <d@x.org>\n", "From: Dev <d@x.org>\nDate: Tue, 1 Dec 2026 10:00:00 +0300\n")
+    d = series(tmp_path, {"0001-a.patch": patch(subject="Make b"), "0002-b.patch": second})
+    logs = []
+    for builder in ("one", "two"):
+        checkout = _checkout(tmp_path / builder)
+        assert veil_patches.apply(d, checkout) == 0
+        assert (checkout / "f").read_bytes().replace(b"\r\n", b"\n") == b"c\n"
+        logs.append(_log(checkout))
+    assert logs[0] == logs[1]                                  # same commit ids, same dates
+    top, first, _base = logs[0]
+    assert top.endswith(" Dev <d@x.org> 1796108400 1796108400 Then c")
+    assert first.endswith(" Dev <d@x.org> 946684800 946684800 Make b")  # no Date: header -> fixed date
+
+
+def test_apply_leaves_the_checkout_unchanged_when_a_later_patch_fails(tmp_path):
+    bad = patch(subject="Broken").replace("-a\n+b\n", "-zzz\n+c\n")
+    d = series(tmp_path, {"0001-a.patch": patch(subject="Make b"), "0002-b.patch": bad})
+    checkout = _checkout(tmp_path / "co")
+    before = _log(checkout)
+    assert veil_patches.apply(d, checkout) == 1
+    assert _log(checkout) == before
+    assert (checkout / "f").read_bytes().replace(b"\r\n", b"\n") == b"a\n"
+
+
+FOLDED = ("Subject: [PATCH 2/5] =?UTF-8?q?A=20very=20long=20subject=20line=20that=20goes?=\n"
+          " =?UTF-8?q?=20well=20past=20seventy-eight=20characters,=20=C3=86ther=20ok?=\n")
+LONG = "Subject: [PATCH] A very long plain ascii subject line that goes well past\n seventy-eight characters for sure\n"
+
+
+def test_folded_and_encoded_subjects_are_read_whole(tmp_path):
+    # git format-patch folds a subject over 78 characters onto continuation lines and
+    # RFC 2047-encodes one that isn't ASCII. Only the first raw line was read, so lint
+    # showed "=?UTF-8?q?..." and apply committed a cut-off or still-encoded subject.
+    encoded = patch().replace("Subject: [PATCH] Add page\n", FOLDED)
+    plain = patch(subject="Then c").replace("Subject: [PATCH] Then c\n", LONG).replace("-a\n+b\n", "-b\n+c\n")
+    d = series(tmp_path, {"0001-a.patch": encoded, "0002-b.patch": plain})
+    assert veil_patches.parse_patch(d / "0001-a.patch").subject == \
+        "A very long subject line that goes well past seventy-eight characters, Æther ok"
+    checkout = _checkout(tmp_path / "co")
+    assert veil_patches.apply(d, checkout) == 0
+    import subprocess
+    subjects = subprocess.run(["git", "-C", str(checkout), "log", "--format=%s"], capture_output=True,
+                              check=True).stdout.decode("utf-8").splitlines()
+    assert subjects == ["A very long plain ascii subject line that goes well past seventy-eight characters for sure",
+                        "A very long subject line that goes well past seventy-eight characters, Æther ok", "base"]
+
+
+def test_new_numbers_after_the_highest_patch_not_the_count(tmp_path):
+    # The pending series skips 0005, so six entries end at 0007: the count gave
+    # "0007-..." a second time.
+    d = tmp_path / "patches"
+    d.mkdir()
+    (d / "series").write_text("0001-a.patch\n0002-b.patch\n0004-d.patch\n", encoding="utf-8")
+    assert veil_patches.new(d, "chrome", "Next one") == 0
+    assert (d / "0005-next-one.patch").is_file()
+    assert (d / "series").read_text(encoding="utf-8").splitlines()[-1] == "0005-next-one.patch"
+
+
+def test_new_keeps_the_last_series_entry_when_it_has_no_newline(tmp_path):
+    d = tmp_path / "patches"
+    d.mkdir()
+    (d / "series").write_text("0001-a.patch", encoding="utf-8")
+    assert veil_patches.new(d, "chrome", "Next one") == 0
+    assert (d / "series").read_text(encoding="utf-8").splitlines() == ["0001-a.patch", "0002-next-one.patch"]
+
+
+def test_pending_patches_carry_the_current_sources(root, tmp_path):
+    # The browser is built from the patches, not from veil-browser/src. An edit
+    # that isn't recut passes every module test and never reaches the browser.
+    import subprocess
+    pending = root / "veil-browser" / "patches" / "pending"
+    src, glue, chrome = root / "veil-browser" / "src", root / "veil-browser" / "src" / "glue", root / "veil-chrome" / "src"
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    git = ["git", "-C", str(tree), "-c", "core.autocrlf=false"]
+    subprocess.run(["git", "init", "-q", str(tree)], check=True)
+    for patch_file in veil_patches.read_series(pending):
+        # Everything under browser/components/veil is VEIL's own, created by the
+        # series, so it can be rebuilt without an upstream tree.
+        lf = tmp_path / patch_file.name
+        lf.write_bytes(patch_file.read_bytes().replace(b"\r\n", b"\n"))
+        subprocess.run(git + ["apply", "--include=browser/components/veil/*", str(lf)], check=True)
+
+    component = tree / "browser" / "components" / "veil"
+    expected = {}
+    for f in component.glob("*.sys.mjs"):
+        expected[f] = glue / f.name if (glue / f.name).exists() else src / f.name
+    for f in (component / "content").rglob("*"):
+        rel = f.relative_to(component / "content").as_posix()
+        if not f.is_file() or rel.startswith(("generated/", "icons/")):
+            continue                                    # written at build time / by cut_patches.py itself
+        expected[f] = glue / rel if rel == "veil-browser.css" else chrome / rel
+    assert len(expected) > 15
+    stale = [f.relative_to(component).as_posix() for f, source in expected.items()
+             if f.read_text(encoding="utf-8") != source.read_text(encoding="utf-8")]
+    assert stale == [], f"recut the pending patches (make patches): {stale}"
+    shipped = {f.name for f in expected}
+    modules = {p.name for d in (src, glue) for p in d.glob("*.sys.mjs")}
+    assert modules - shipped == set(), "a browser module no patch installs"

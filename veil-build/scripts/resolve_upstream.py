@@ -19,7 +19,9 @@ after checking them against the Tor Project's published signing keys.
 from __future__ import annotations
 
 import argparse
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,6 +29,25 @@ from dataclasses import dataclass
 from pathlib import Path
 
 CONF = Path(__file__).resolve().parents[1] / "veil.conf"
+
+
+def gpg_home(path) -> str:
+    """GNUPGHOME value for `path` that the gpg on PATH can open.
+
+    Git for Windows ships an MSYS gpg. Started from native Windows programs it
+    does not translate a drive-letter path in GNUPGHOME, so it looks for the keyring
+    under the current directory and fails. Hand it the POSIX form instead.
+    """
+    p = str(path)
+    if os.name != "nt":
+        return p
+    gpg = shutil.which("gpg")
+    if not gpg or not Path(gpg).with_name("msys-2.0.dll").exists():
+        return p
+    drive, rest = os.path.splitdrive(os.path.abspath(p))
+    if not drive or len(drive) != 2:
+        return p
+    return "/" + drive[0].lower() + rest.replace("\\", "/")
 
 
 @dataclass
@@ -39,7 +60,7 @@ class Tag:
 
 def read_conf(path: Path) -> dict[str, str]:
     values = {}
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         m = re.match(r"^([A-Z_]+)=(.*)$", line.strip())
         if m:
             values[m.group(1)] = m.group(2).strip()
@@ -48,15 +69,17 @@ def read_conf(path: Path) -> dict[str, str]:
 
 def tag_patterns(version: str, esr: str) -> dict[str, re.Pattern]:
     v, e = re.escape(version), re.escape(esr)
+    # re.ASCII: only plain 0-9 build numbers. \A...\Z: "$" would also match
+    # before a trailing newline.
     return {
-        "TOR_BROWSER_BUILD_TAG": re.compile(rf"^tbb-{v}-build(\d+)$"),
-        "TOR_BROWSER_TAG": re.compile(rf"^tor-browser-{e}-{v}-1-build(\d+)$"),
+        "TOR_BROWSER_BUILD_TAG": re.compile(rf"\Atbb-{v}-build(\d+)\Z", re.ASCII),
+        "TOR_BROWSER_TAG": re.compile(rf"\Ator-browser-{e}-{v}-1-build(\d+)\Z", re.ASCII),
     }
 
 
 def ls_remote_tags(url: str) -> dict[str, str]:
     """Tag name -> commit it points at (peeled for annotated tags)."""
-    out = subprocess.run(["git", "ls-remote", "--tags", url], capture_output=True, text=True, check=True).stdout
+    out = subprocess.run(["git", "ls-remote", "--tags", url], capture_output=True, text=True, encoding="utf-8", errors="replace", check=True).stdout
     tags: dict[str, str] = {}
     for line in out.splitlines():
         sha, ref = line.split("\t", 1)
@@ -83,15 +106,15 @@ def tag_signer(url: str, tag: str) -> str | None:
         git = ["git", "-C", d]
         subprocess.run(["git", "init", "-q", d], check=True)
         r = subprocess.run(git + ["fetch", "-q", "--no-tags", "--depth=1", "--filter=tree:0", url,
-                                  f"refs/tags/{tag}:refs/tags/{tag}"], capture_output=True, text=True)
+                                  f"refs/tags/{tag}:refs/tags/{tag}"], capture_output=True, text=True, encoding="utf-8", errors="replace")
         if r.returncode != 0:
             raise RuntimeError(f"could not fetch {tag}: {r.stderr.strip()}")
-        body = subprocess.run(git + ["cat-file", "tag", tag], capture_output=True, text=True).stdout
+        body = subprocess.run(git + ["cat-file", "tag", tag], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
         m = re.search(r"-----BEGIN PGP SIGNATURE-----.*?-----END PGP SIGNATURE-----", body, re.S)
         if not m:
             return None
-        packets = subprocess.run(["gpg", "--list-packets"], input=m.group(0), capture_output=True, text=True,
-                                 env={"GNUPGHOME": d, "PATH": "/usr/bin:/bin:/usr/local/bin"}).stdout
+        packets = subprocess.run(["gpg", "--list-packets"], input=m.group(0), capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                 env={**os.environ, "GNUPGHOME": gpg_home(d)}).stdout
         fpr = re.search(r"issuer fpr v\d ([0-9A-F]{40})", packets)
         if fpr:
             return fpr.group(1)
@@ -100,7 +123,7 @@ def tag_signer(url: str, tag: str) -> str | None:
 
 
 def write_conf(path: Path, updates: dict[str, str]) -> None:
-    lines = path.read_text().splitlines()
+    lines = path.read_text(encoding="utf-8").splitlines()
     for key, value in updates.items():
         for i, line in enumerate(lines):
             if line.startswith(f"{key}="):
@@ -108,7 +131,7 @@ def write_conf(path: Path, updates: dict[str, str]) -> None:
                 break
         else:
             raise KeyError(f"{key} not found in {path}")
-    path.write_text("\n".join(lines) + "\n")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -119,6 +142,15 @@ def main(argv: list[str] | None = None) -> int:
                    help="signer fingerprints a reviewer has checked; recorded as UPSTREAM_SIGNER_FPRS")
     p.add_argument("--no-signers", action="store_true", help="skip fetching tag objects")
     a = p.parse_args(argv)
+
+    # veil.conf is sourced by bash: a value with a quote or a newline in it
+    # would run as shell code in bootstrap. Fingerprints are hex, nothing else.
+    trusted = {f.replace(" ", "").upper() for f in a.trust}
+    bad = sorted(f for f in trusted if not re.fullmatch(r"[0-9A-F]{40}|[0-9A-F]{64}", f, re.ASCII))
+    if bad:
+        print("--trust takes full 40-character (or 64-character v5) fingerprints, not: " + " ".join(map(repr, bad)),
+              file=sys.stderr)
+        return 2
 
     conf = read_conf(a.conf)
     version, esr = conf.get("TOR_BROWSER_VERSION"), conf.get("TOR_BROWSER_ESR")
@@ -141,7 +173,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  signer  {tag.signer or ('(not checked)' if a.no_signers else 'UNSIGNED')}")
 
     signers = {t.signer for t in resolved.values() if t.signer}
-    trusted = {f.replace(" ", "").upper() for f in a.trust}
     if a.write:
         if not a.no_signers and any(t.signer is None for t in resolved.values()):
             print("refusing to write: an upstream tag is unsigned", file=sys.stderr)

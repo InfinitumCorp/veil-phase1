@@ -12,3 +12,8 @@ xcuserdata/
 *.xcuserstate
 # v2fly geoip.dat and geosite.dat, fetched and hash-checked. Never commit the binaries.
 veil-browser/data/geo/cache/
+# Default data directories of the servers run directly (cookie secrets, the
+# Cumulus://ID signing key, accounts). Never commit them.
+/cumulus-id/data/
+/apps/scalvs/data/
+/apps/cndctr/data/

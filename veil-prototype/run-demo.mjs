@@ -50,10 +50,10 @@ export async function startDemo({ dataDir = path.join(HERE, ".demo-data"), ports
       issuer: url("cid"), authorize_url: `${url("cid")}/authorize`, token_url: `${url("cid")}/token`,
       client_id: "veil-browser", redirect_uri: `${url("veil")}/veil/callback` } },
     apps: [
-      { id: "cndctr", name: "/CNDCTR/™", summary: "AI coding & execution workspace", url: `${url("cndctr")}/`, panel: true },
+      { id: "cndctr", name: ":\\ARCHITECT\\™", summary: "AI coding & execution workspace", url: `${url("cndctr")}/`, panel: true },
       { id: "cumulus", name: "Cumulus://Cloud™", summary: "AI cloud, storage & data exchange", url: `${SITE}/cumulus-exchange` },
       { id: "mail", name: "Cumulus://Mail™", summary: "Email that comes with your cloud", url: `${SITE}/cumulus-exchange#mail` },
-      { id: "fabric", name: "FABRIC™", summary: "Secure communications", url: `${SITE}/fabric`, footer: true },
+      { id: "fabric", name: "FabriC++™", summary: "Secure communications", url: `${SITE}/fabric`, footer: true },
       { id: "firm", name: "FIRM Wallet™", summary: "Token, wallet & exchange", url: `${SITE}/firm#wallet` },
       { id: "metatron", name: "METATRON¹⁰⁰™", summary: "Consumer command suite", url: `${SITE}/metatron` },
       { id: "scalvs", name: "SCALVS.ai™", summary: "AI workforce platform", url: `${url("scalvs")}/`, panel: true },
@@ -62,10 +62,18 @@ export async function startDemo({ dataDir = path.join(HERE, ".demo-data"), ports
   };
   const veil = createPrototype({ registry, frameSources: [url("cid"), url("scalvs"), url("cndctr")] });
 
-  await listen(cid.server, p.cid);
-  await listen(scalvs.server, p.scalvs);
-  await listen(cndctr.server, p.cndctr);
-  await listen(veil, p.veil);
+  const servers = [cid.server, scalvs.server, cndctr.server, veil];
+  const close = () => { cndctr.stop(); for (const s of servers) if (s.listening) s.close(); };
+  try {
+    await listen(cid.server, p.cid);
+    await listen(scalvs.server, p.scalvs);
+    await listen(cndctr.server, p.cndctr);
+    await listen(veil, p.veil);
+  } catch (err) {
+    // A port already in use: stop what did start, so nothing half-runs.
+    close();
+    throw err;
+  }
   if (!quiet) {
     console.log(`Cumulus://ID   ${url("cid")}`);
     console.log(`SCALVS.ai      ${url("scalvs")}${process.env.ANTHROPIC_API_KEY ? "" : "   (no model: set ANTHROPIC_API_KEY for real answers)"}`);
@@ -74,7 +82,7 @@ export async function startDemo({ dataDir = path.join(HERE, ".demo-data"), ports
   }
   return {
     urls: { cid: url("cid"), scalvs: url("scalvs"), cndctr: url("cndctr"), veil: url("veil") },
-    close: () => { cndctr.stop(); for (const s of [cid.server, scalvs.server, cndctr.server, veil]) s.close(); },
+    close,
   };
 }
 

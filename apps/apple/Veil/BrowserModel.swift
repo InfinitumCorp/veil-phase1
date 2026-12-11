@@ -131,6 +131,10 @@ final class BrowserModel: ObservableObject {
     private var cancellables: Set<AnyCancellable> = []
     private var lastRecorded: [UUID: URL] = [:]
     private var sawAllowedTraffic = false
+    private var started = false
+    private var downloadCancellers: [UUID: @MainActor () -> Void] = [:]
+    /// Bumped by New Identity.
+    private(set) var identityGeneration = 0
 
     init(
         registry: AppRegistry,
@@ -167,6 +171,10 @@ final class BrowserModel: ObservableObject {
             Task { @MainActor in self?.refreshStatus() }
         }.store(in: &cancellables)
     }
+
+    /// One per process. Tor can only be started once, and a window opened
+    /// after the last one was closed must not wipe or restart anything.
+    static let shared = BrowserModel.live()
 
     static func live() -> BrowserModel {
         let settingsStore = SettingsStore(
@@ -235,6 +243,8 @@ final class BrowserModel: ObservableObject {
     }
 
     func start() async {
+        guard !started else { return }
+        started = true
         async let compiled: Void = compileRules()
         await tor.start()
         refreshStatus()
@@ -359,9 +369,12 @@ final class BrowserModel: ObservableObject {
         }
     }
 
-    func decideNavigation(_ url: URL) -> WebNavigation {
+    func decideNavigation(_ url: URL, isMainFrame: Bool = true) -> WebNavigation {
         if cumulus.isRedirect(url) {
-            Task { await finishSignIn(url) }
+            // Only a tab's own navigation is a sign-in redirect: a frame that
+            // loads the address is cancelled and must not finish (or spoil)
+            // a sign-in. Same rule as VeilBrowser.sys.mjs on desktop.
+            if isMainFrame { Task { await finishSignIn(url) } }
             return .cancel
         }
         switch NavigationPolicy.classify(url, settings: settings) {
@@ -463,6 +476,9 @@ final class BrowserModel: ObservableObject {
     }
 
     func newIdentity() {
+        // A running download would carry on with the old cookies and circuit.
+        identityGeneration += 1
+        cancelDownloads()
         cumulus.forget()
         accountName = nil
         panel = nil
@@ -502,10 +518,7 @@ final class BrowserModel: ObservableObject {
         settingsStore.save(settings)
         if settings.wipeOnClose != wasWiping {
             sessions.setPersists(!settings.wipeOnClose)
-            if settings.wipeOnClose {
-                DownloadDirectory.wipe(DownloadDirectory.directory())
-                downloads = []
-            }
+            if settings.wipeOnClose { discardDownloads() }
         } else if !settings.wipeOnClose {
             sessions.setPersists(true)
         }
@@ -534,11 +547,24 @@ final class BrowserModel: ObservableObject {
         }
     }
 
-    func addDownload(_ item: DownloadItem) {
+    /// A panel address carries its command in the fragment. Once the app has
+    /// loaded, forget it: a rebuilt web view (new circuit, rotated iPad) would
+    /// otherwise send the same command again.
+    func panelFinishedLoading(_ url: URL?) {
+        guard let current = panel?.url, current.fragment?.hasPrefix("prompt=") == true,
+              url?.host == current.host,
+              var parts = URLComponents(url: current, resolvingAgainstBaseURL: false) else { return }
+        parts.fragment = nil
+        if let stripped = parts.url { panel?.url = stripped }
+    }
+
+    func addDownload(_ item: DownloadItem, cancel: @escaping @MainActor () -> Void) {
         downloads.insert(item, at: 0)
+        downloadCancellers[item.id] = cancel
     }
 
     func updateDownload(_ id: UUID, state: DownloadItem.State) {
+        if state != .running { downloadCancellers[id] = nil }
         guard let index = downloads.firstIndex(where: { $0.id == id }) else { return }
         downloads[index].state = state
     }
@@ -548,14 +574,30 @@ final class BrowserModel: ObservableObject {
         sessions.setPersists(false)
         bookmarks = []
         history = []
-        downloads = []
-        DownloadDirectory.wipe(DownloadDirectory.directory())
+        discardDownloads()
         dataStore = nil
     }
 
     func discardDiskIfWiping() {
         guard settings.wipeOnClose else { return }
         sessions.setPersists(false)
+        discardDownloads()
+    }
+
+    private func cancelDownloads() {
+        let cancellers = downloadCancellers
+        downloadCancellers = [:]
+        for (id, cancel) in cancellers {
+            cancel()
+            updateDownload(id, state: .failed("The download stopped."))
+        }
+    }
+
+    /// The files are about to be deleted, so the list must not go on
+    /// offering them.
+    private func discardDownloads() {
+        cancelDownloads()
+        downloads = []
         DownloadDirectory.wipe(DownloadDirectory.directory())
     }
 
@@ -566,13 +608,18 @@ final class BrowserModel: ObservableObject {
             toast = accountName
         } catch let error as CumulusSignInError {
             if case .message(let text) = error { toast = text }
-            cumulus.forget()
-            accountName = nil
+            keepAccountAfterFailedRedirect()
         } catch {
             toast = "Sign-in did not finish."
-            cumulus.forget()
-            accountName = nil
+            keepAccountAfterFailedRedirect()
         }
+    }
+
+    /// Any page can navigate to the redirect address. A failed or forged
+    /// redirect must not sign out the account Cumulus://ID still holds; the
+    /// chip shows what is really held.
+    private func keepAccountAfterFailedRedirect() {
+        if !cumulus.signedIn() { accountName = nil }
     }
 
     private func shouldRemember(_ url: URL) -> Bool {
@@ -680,6 +727,8 @@ enum WebKitFactory {
         configuration.preferences.isSiteSpecificQuirksModeEnabled = plan.siteSpecificQuirks
         configuration.preferences.isElementFullscreenEnabled = plan.elementFullscreen
         configuration.mediaTypesRequiringUserActionForPlayback = plan.mediaPlaybackRequiresUserAction ? .all : []
+        // An AirPlay receiver fetches the stream itself, outside Tor.
+        configuration.allowsAirPlayForMediaPlayback = false
         let controller = configuration.userContentController
         for source in [plan.leakScript, plan.referrerScript] where WebPrivacyPlan.scriptIsLocal(source) {
             controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false))

@@ -3,12 +3,14 @@
 Two layers: a static scan of every dashboard source file, and a real
 headless-browser load that records every request the pages make.
 """
-import base64
 import json
+import os
 import re
 import shutil
 
 import pytest
+
+from conftest import browser_path
 
 import registry_tool
 
@@ -30,22 +32,22 @@ def test_no_network_apis_in_scripts(root):
     for js in chrome_src(root).rglob("*.js"):
         if "generated" in js.parts:
             continue
-        assert not NETWORK_APIS.search(js.read_text()), f"network API in {js.name}"
+        assert not NETWORK_APIS.search(js.read_text(encoding="utf-8")), f"network API in {js.name}"
 
 
 def test_no_remote_resources_in_html(root):
     for page in chrome_src(root).rglob("*.html"):
-        assert not REMOTE_ATTR.search(page.read_text()), f"remote resource in {page.name}"
+        assert not REMOTE_ATTR.search(page.read_text(encoding="utf-8")), f"remote resource in {page.name}"
 
 
 def test_no_remote_css(root):
     for css in chrome_src(root).rglob("*.css"):
-        assert not CSS_REMOTE.search(css.read_text()), f"remote CSS in {css.name}"
+        assert not CSS_REMOTE.search(css.read_text(encoding="utf-8")), f"remote CSS in {css.name}"
 
 
 def test_every_page_has_locked_down_csp(root):
     for page in chrome_src(root).rglob("*.html"):
-        html = page.read_text()
+        html = page.read_text(encoding="utf-8")
         m = re.search(r'http-equiv="Content-Security-Policy"\s+content="([^"]+)"', html)
         assert m, f"{page.name} has no CSP"
         csp = {d.split()[0]: d.split()[1:] for d in m.group(1).split(";") if d.strip()}
@@ -59,24 +61,24 @@ def test_every_page_has_locked_down_csp(root):
 def test_one_always_anonymous_page(root):
     pages = sorted(p.relative_to(chrome_src(root)).as_posix() for p in chrome_src(root).rglob("*.html"))
     assert pages == ["home/home.html"]
-    html = (chrome_src(root) / "home" / "home.html").read_text()
-    js = (chrome_src(root) / "home" / "home.js").read_text()
-    bridge = (chrome_src(root) / "shared" / "bridge.js").read_text()
+    html = (chrome_src(root) / "home" / "home.html").read_text(encoding="utf-8")
+    js = (chrome_src(root) / "home" / "home.js").read_text(encoding="utf-8")
+    bridge = (chrome_src(root) / "shared" / "bridge.js").read_text(encoding="utf-8")
     # No way to leave Tor from the start page.
     for text in ("SwitchWorkspace", "not anonymous", "direct connection to", "switch to direct"):
         assert text not in html + js + bridge, text
 
 
 def test_sign_in_address_never_comes_from_the_page(root):
-    html = (chrome_src(root) / "home" / "home.html").read_text()
+    html = (chrome_src(root) / "home" / "home.html").read_text(encoding="utf-8")
     m = re.search(r'<a class="signin"[^>]*>', html)
     assert m and "href" not in m.group(0)
-    js = (chrome_src(root) / "home" / "home.js").read_text()
+    js = (chrome_src(root) / "home" / "home.js").read_text(encoding="utf-8")
     assert 'VeilBridge.send("VEIL:OpenSignIn")' in js  # no URL argument
 
 
 def test_app_panel_message_carries_only_the_app_id(root):
-    js = (chrome_src(root) / "home" / "home.js").read_text()
+    js = (chrome_src(root) / "home" / "home.js").read_text(encoding="utf-8")
     assert 'VeilBridge.send("VEIL:OpenAppPanel", { id: app.id })' in js
     assert "OpenAppPanel\", { url" not in js
 
@@ -95,8 +97,48 @@ def signed_registry(root, tmp_path):
     return reg, keys, tmp_path
 
 
+def test_sign_opens_an_encrypted_key_only_with_its_passphrase(root, tmp_path, monkeypatch, capsys):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    reg = tmp_path / "registry.json"
+    shutil.copy(root / "veil-chrome" / "registry" / "registry.json", reg)
+    key = tmp_path / "enc.key"
+    key.write_bytes(Ed25519PrivateKey.generate().private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+        serialization.BestAvailableEncryption(b"pass phrase")))
+    monkeypatch.delenv("VEIL_SIGNING_KEY_PASSPHRASE", raising=False)
+    assert registry_tool.main(["sign", str(reg), str(key)]) == 1      # was a TypeError traceback
+    assert "encrypted" in capsys.readouterr().err
+    monkeypatch.setenv("VEIL_SIGNING_KEY_PASSPHRASE", "nope")
+    assert registry_tool.main(["sign", str(reg), str(key)]) == 1
+    assert "wrong passphrase" in capsys.readouterr().err
+    assert not reg.with_suffix(".json.sig").exists()
+    monkeypatch.setenv("VEIL_SIGNING_KEY_PASSPHRASE", "pass phrase")
+    assert registry_tool.main(["sign", str(reg), str(key)]) == 0
+    assert reg.with_suffix(".json.sig").exists()
+
+
+def test_keygen_never_overwrites_a_key(tmp_path):
+    assert registry_tool.cmd_keygen(tmp_path / "dev") == 0
+    before = (tmp_path / "dev.key").read_bytes(), (tmp_path / "dev.pub").read_bytes()
+    with pytest.raises(FileExistsError):
+        registry_tool.cmd_keygen(tmp_path / "dev")
+    assert ((tmp_path / "dev.key").read_bytes(), (tmp_path / "dev.pub").read_bytes()) == before
+    (tmp_path / "dev.pub").unlink()            # only the private key left: still refused
+    with pytest.raises(FileExistsError):
+        registry_tool.cmd_keygen(tmp_path / "dev")
+    assert (tmp_path / "dev.key").read_bytes() == before[0]
+    assert registry_tool.main(["keygen", str(tmp_path / "dev")]) == 1
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+def test_keygen_private_key_is_owner_only(tmp_path):
+    registry_tool.cmd_keygen(tmp_path / "dev")
+    assert (tmp_path / "dev.key").stat().st_mode & 0o077 == 0
+
+
 def test_shipped_registry_is_valid(root):
-    reg = json.loads((root / "veil-chrome" / "registry" / "registry.json").read_text())
+    reg = json.loads((root / "veil-chrome" / "registry" / "registry.json").read_text(encoding="utf-8"))
     assert registry_tool.validate(reg) == []
 
 
@@ -104,14 +146,14 @@ def test_signed_registry_verifies_and_builds(signed_registry, tmp_path):
     reg, keys, _ = signed_registry
     out = tmp_path / "registry.js"
     assert registry_tool.cmd_build(reg, keys, out) == 0
-    assert "Object.freeze" in out.read_text()
+    assert "Object.freeze" in out.read_text(encoding="utf-8")
 
 
 def test_tampered_registry_is_rejected(signed_registry):
     reg, keys, _ = signed_registry
-    data = json.loads(reg.read_text())
+    data = json.loads(reg.read_text(encoding="utf-8"))
     data["apps"][0]["url"] = "https://attacker.example/phish"
-    reg.write_text(json.dumps(data))
+    reg.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(ValueError, match="signature"):
         registry_tool.verify(reg, keys)
 
@@ -170,6 +212,37 @@ def test_unsafe_registry_urls_are_refused():
     assert registry_tool.validate(bad)
 
 
+@pytest.mark.parametrize("url", [
+    "https://", "https:///path", "https://user:pw@x.example/", "https://x.example\\@evil.example/",
+    "https://x.example/\n", "https://x.example/\t", "https://x.example/`", "https://x.example:99999/",
+])
+def test_registry_urls_need_a_host_and_no_credentials_or_control_chars(url):
+    reg = {"schema": 1, "version": 1, "apps": [{"id": "x", "name": "X", "summary": "s", "url": url}]}
+    assert any("url" in e for e in registry_tool.validate(reg)), url
+
+
+@pytest.mark.parametrize("app_id", ["x\n", "X", "", "a" * 33, 7, None, ["x"]])
+def test_registry_app_ids_are_matched_in_full(app_id):
+    reg = {"schema": 1, "version": 1, "apps": [{"id": app_id, "name": "X", "summary": "s", "url": "https://x.example"}]}
+    assert any(".id invalid" in e for e in registry_tool.validate(reg)), repr(app_id)
+
+
+@pytest.mark.parametrize("reg", [[], "registry", None, 1])
+def test_a_registry_that_is_not_an_object_is_refused_not_a_crash(reg):
+    assert registry_tool.validate(reg) == ["the registry must be a JSON object"]
+
+
+@pytest.mark.parametrize("version", [True, 0, 1.0, "1"])
+def test_registry_version_is_a_positive_integer_not_a_bool(version):
+    reg = {"schema": 1, "version": version, "apps": [{"id": "x", "name": "X", "summary": "s", "url": "https://x.example"}]}
+    assert "version must be a positive integer" in registry_tool.validate(reg)
+
+
+def test_shipped_registry_still_validates(root):
+    reg = json.loads((root / "veil-chrome" / "registry" / "registry.json").read_text(encoding="utf-8"))
+    assert registry_tool.validate(reg) == []
+
+
 def test_release_keys_dir_holds_no_dev_keys(root):
     keys = root / "veil-chrome" / "registry" / "keys"
     assert not list(keys.glob("dev*.pub"))
@@ -178,11 +251,7 @@ def test_release_keys_dir_holds_no_dev_keys(root):
 # ---- real browser load ----------------------------------------------------
 
 def _browser_path():
-    for name in ("google-chrome", "chromium", "chromium-browser"):
-        path = shutil.which(name)
-        if path:
-            return path
-    return None
+    return browser_path()
 
 
 @pytest.mark.skipif(_browser_path() is None, reason="no headless Chrome/Chromium available")
@@ -190,7 +259,7 @@ def test_start_page_in_a_real_browser(signed_registry, root, tmp_path):
     from playwright.sync_api import sync_playwright
 
     reg, keys, _ = signed_registry
-    data = json.loads(reg.read_text())
+    data = json.loads(reg.read_text(encoding="utf-8"))
     site = tmp_path / "site"
     shutil.copytree(chrome_src(root), site)
     registry_tool.cmd_build(reg, keys, site / "generated" / "registry.js")
@@ -233,7 +302,7 @@ def test_start_page_in_a_real_browser(signed_registry, root, tmp_path):
     assert menu_names == by_name(data["apps"])
     assert mail_href == data["mail"]["url"]
     assert footer_links == [[a["name"], a["url"]] for a in data["apps"] if a.get("footer")]
-    assert [n for n, _ in footer_links] == ["FABRIC™"]
+    assert [n for n, _ in footer_links] == ["FabriC++™"]
     assert top_right == sorted(top_right) and top_right[0] > 900     # Mail, Apps, Sign In, in that order, at the right
     assert menu_hidden and menu_open and menu_closed
     assert signin_text == "Sign In" and signin_visible and signin_right

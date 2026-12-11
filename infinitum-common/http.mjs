@@ -11,12 +11,17 @@ export function escapeHtml(value) {
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
 
+// A name sent twice keeps its first value, as browsers list the more specific
+// (longer Path, older) cookie first: a cookie a sibling subdomain plants for
+// the parent domain must not replace this site's session. "__proto__" is an
+// ordinary name here (null-prototype object), never the object's prototype.
 export function parseCookies(header) {
-  const out = {};
+  const out = Object.create(null);
   for (const part of String(header || "").split(";")) {
     const i = part.indexOf("=");
     if (i < 1) continue;
     const k = part.slice(0, i).trim();
+    if (!k || Object.hasOwn(out, k)) continue;
     try { out[k] = decodeURIComponent(part.slice(i + 1).trim()); } catch { /* skip bad cookie */ }
   }
   return out;
@@ -49,7 +54,14 @@ export async function readBody(req) {
   const raw = Buffer.concat(chunks).toString("utf8");
   const type = String(req.headers["content-type"] || "").split(";")[0].trim();
   if (type === "application/json") {
-    try { return JSON.parse(raw || "{}"); } catch { throw Object.assign(new Error("bad JSON"), { status: 400 }); }
+    let parsed;
+    try { parsed = JSON.parse(raw || "{}"); } catch { throw Object.assign(new Error("bad JSON"), { status: 400 }); }
+    // Every handler reads fields off the body: null, a number or an array
+    // would be a TypeError (500) instead of a client error.
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw Object.assign(new Error("JSON body must be an object"), { status: 400 });
+    }
+    return parsed;
   }
   if (type === "application/x-www-form-urlencoded") return Object.fromEntries(new URLSearchParams(raw));
   return {};
@@ -71,8 +83,26 @@ export function createApp({ name, csp = DEFAULT_CSP, frameAncestors = "'none'", 
   const headers = baseHeaders({ csp, frameAncestors });
   const server = http.createServer(async (req, res) => {
     for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
-    const url = new URL(req.url, "http://local");
+    let url;
+    try {
+      // Parse as a path only: "//host/x" must not turn "host" into the authority.
+      url = new URL(`http://local${req.url.startsWith("/") ? "" : "/"}${req.url}`);
+    } catch {
+      // An unparsable request target ("//[") must not reject this handler: that
+      // would be an unhandled rejection and take the whole process down.
+      return send(res, 400, "Bad request");
+    }
     const ctx = { url, query: url.searchParams, cookies: parseCookies(req.headers.cookie), params: {} };
+    // A page another site opened or linked to. Its #prompt= is that site's
+    // text, not something the person typed, so the page is told not to run it
+    // (panel.js), and the opener loses its handle so it can't send more later.
+    // Frames are left alone (frame-ancestors says who may embed), and so is
+    // /auth/, where the sign-in popup needs its opener.
+    if (req.headers["sec-fetch-site"] === "cross-site" && req.headers["sec-fetch-dest"] === "document"
+        && !url.pathname.startsWith("/auth/")) {
+      res.setHeader("Server-Timing", "cross-site");
+      res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+    }
     try {
       for (const r of routes) {
         if (r.method !== req.method && !(r.method === "GET" && req.method === "HEAD")) continue;
@@ -91,6 +121,9 @@ export function createApp({ name, csp = DEFAULT_CSP, frameAncestors = "'none'", 
       const status = err.status || 500;
       if (status >= 500 && log) console.error(`[${name}]`, err);
       if (!res.headersSent) send(res, status, status >= 500 ? "Something went wrong" : err.message);
+      // Half a response cannot be fixed up: cut the connection so the client
+      // sees an error instead of waiting forever for the rest.
+      else if (!res.writableEnded) res.destroy();
     }
   });
   return server;
@@ -134,7 +167,9 @@ export function signer(secret) {
     },
     verify(token) {
       if (typeof token !== "string") return null;
-      const [v, m] = token.split(".");
+      const parts = token.split(".");
+      if (parts.length !== 2) return null;
+      const [v, m] = parts;
       if (!v || !m) return null;
       const expected = Buffer.from(mac(v));
       const given = Buffer.from(m);
@@ -152,9 +187,21 @@ export function signer(secret) {
 export function persistentSecret(dataDir, name) {
   fs.mkdirSync(dataDir, { recursive: true });
   const file = path.join(dataDir, name);
-  try { return fs.readFileSync(file, "utf8").trim(); } catch { /* create below */ }
+  let existing = "";
+  try {
+    existing = fs.readFileSync(file, "utf8").trim();
+  } catch (e) {
+    // Only a missing secret is created: replacing one that merely can't be
+    // read right now (permissions, a disk fault) would sign everyone out.
+    if (e.code !== "ENOENT") throw new Error(`${file} cannot be read (${e.code}); not replacing the secret`);
+  }
+  // A file cut short by a crash or a full disk must not become the key:
+  // an empty or short secret would let anyone sign sessions.
+  if (existing.length >= 32) return existing;
   const s = crypto.randomBytes(32).toString("base64url");
-  fs.writeFileSync(file, s, { mode: 0o600 });
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, s, { mode: 0o600 });
+  fs.renameSync(tmp, file);
   return s;
 }
 
@@ -162,7 +209,22 @@ export function persistentSecret(dataDir, name) {
 export function jsonStore(file, initial) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   let data;
-  try { data = JSON.parse(fs.readFileSync(file, "utf8")); } catch { data = structuredClone(initial); }
+  let text = null;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    if (e.code !== "ENOENT") throw new Error(`${file} cannot be read (${e.code}); not starting with an empty store`);
+  }
+  if (text === null) {
+    data = structuredClone(initial);
+  } else {
+    // A damaged store is not replaced by an empty one: the next save would
+    // erase every account in it. Stop and let the operator restore it.
+    try { data = JSON.parse(text); } catch { data = null; }
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      throw new Error(`${file} is not a valid JSON store; restore it from backup or move it aside`);
+    }
+  }
   return {
     get: () => data,
     save() {
@@ -176,5 +238,14 @@ export function jsonStore(file, initial) {
 export const randomToken = (bytes = 32) => crypto.randomBytes(bytes).toString("base64url");
 
 export function listen(server, port, host = process.env.INFINITUM_LISTEN_HOST || "127.0.0.1") {
-  return new Promise(resolve => server.listen(port, host, () => resolve(server.address().port)));
+  // A port already in use (EADDRINUSE) rejects, instead of an unhandled
+  // 'error' event that kills the process with no word about which service.
+  return new Promise((resolve, reject) => {
+    const failed = err => reject(Object.assign(err, { message: `cannot listen on ${host}:${port}: ${err.message}` }));
+    server.once("error", failed);
+    server.listen(port, host, () => {
+      server.off("error", failed);
+      resolve(server.address().port);
+    });
+  });
 }

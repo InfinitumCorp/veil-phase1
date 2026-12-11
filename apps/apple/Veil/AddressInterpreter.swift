@@ -136,39 +136,106 @@ enum NavigationPolicy {
 
 enum HostPolicy {
     static func isNonGlobal(_ host: String) -> Bool {
-        let trimmed = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+        var trimmed = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+        // "localhost." and "127.0.0.1." are the same hosts to WebKit.
+        if trimmed.hasSuffix("."), !trimmed.contains(":") { trimmed.removeLast() }
         if trimmed.isEmpty { return true }
         if trimmed == "localhost" || trimmed.hasSuffix(".localhost") || trimmed.hasSuffix(".local") || trimmed.hasSuffix(".localdomain") {
             return true
         }
-        if trimmed == "::1" || trimmed == "0:0:0:0:0:0:0:1" { return true }
-        if trimmed.hasPrefix("fe80:") || trimmed.hasPrefix("fc") || trimmed.hasPrefix("fd") { return true }
-        if let mapped = ipv4Mapped(trimmed), isNonGlobalIPv4(mapped) { return true }
+        // IPv6 literals only: a host name such as fdroid.org or fcbarcelona.com
+        // starts with "fd"/"fc" too and is an ordinary public site. Every
+        // spelling of an address counts ([0::1] and [::0:1] are ::1), and a
+        // literal that can't be parsed is refused.
+        if trimmed.contains(":") {
+            guard let groups = parseIPv6(trimmed) else { return true }
+            return isNonGlobalIPv6(groups)
+        }
         if let ipv4 = parseIPv4(trimmed) { return isNonGlobalIPv4(ipv4) }
         return false
     }
 
-    private static func ipv4Mapped(_ host: String) -> [Int]? {
-        let prefix = "::ffff:"
-        guard host.hasPrefix(prefix) else { return nil }
-        return parseIPv4(String(host.dropFirst(prefix.count)))
+    /// The eight 16-bit groups of an IPv6 literal, with "::" expanded and a
+    /// dotted IPv4 tail (::ffff:1.2.3.4) folded in; a zone (%en0) is ignored.
+    /// `nil` if it is not a valid IPv6 address.
+    static func parseIPv6(_ host: String) -> [Int]? {
+        var text = host.split(separator: "%", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? host
+        var tail: [Int] = []
+        if let lastColon = text.lastIndex(of: ":"), text[text.index(after: lastColon)...].contains(".") {
+            guard let octets = parseIPv4(String(text[text.index(after: lastColon)...])), octets.count == 4 else { return nil }
+            tail = [octets[0] << 8 | octets[1], octets[2] << 8 | octets[3]]
+            text = String(text[...lastColon])
+            if !text.hasSuffix("::") { text.removeLast() }
+        }
+        func groups(_ part: String) -> [Int]? {
+            if part.isEmpty { return [] }
+            var values: [Int] = []
+            for group in part.split(separator: ":", omittingEmptySubsequences: false) {
+                guard (1...4).contains(group.count),
+                      group.allSatisfy({ ("0"..."9").contains($0) || ("a"..."f").contains($0) || ("A"..."F").contains($0) }),
+                      let value = Int(group, radix: 16) else { return nil }
+                values.append(value)
+            }
+            return values
+        }
+        let halves = text.components(separatedBy: "::")
+        guard halves.count <= 2, let head = groups(halves[0]) else { return nil }
+        if halves.count == 2 {
+            guard let rest = groups(halves[1]) else { return nil }
+            let used = head.count + rest.count + tail.count
+            guard used <= 7 else { return nil }
+            return head + Array(repeating: 0, count: 8 - used) + rest + tail
+        }
+        guard head.count + tail.count == 8 else { return nil }
+        return head + tail
     }
 
-    /// Four decimal octets, or `[]` when a leading zero makes the address
-    /// ambiguous (those are refused). `nil` means this is not an IPv4 address.
+    private static func isNonGlobalIPv6(_ groups: [Int]) -> Bool {
+        guard groups.count == 8 else { return true }
+        let first = groups[0]
+        if first & 0xfe00 == 0xfc00 { return true }                       // fc00::/7 unique local
+        if first & 0xffc0 == 0xfe80 || first & 0xffc0 == 0xfec0 { return true }  // link-local, old site-local
+        if first & 0xff00 == 0xff00 { return true }                       // multicast
+        let embedded = [groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8, groups[7] & 0xff]
+        // ::a.b.c.d (also :: and ::1), ::ffff:a.b.c.d and NAT64 64:ff9b::a.b.c.d
+        // reach the IPv4 address inside them.
+        if groups[0..<5].allSatisfy({ $0 == 0 }) && (groups[5] == 0 || groups[5] == 0xffff) {
+            return isNonGlobalIPv4(embedded)
+        }
+        if groups[0] == 0x64 && groups[1] == 0xff9b && groups[2..<6].allSatisfy({ $0 == 0 }) {
+            return isNonGlobalIPv4(embedded)
+        }
+        return false
+    }
+
+    /// Four plain decimal octets, or `[]` for any other host that WebKit's URL
+    /// parser would still read as IPv4 (2130706433, 127.1, 0x7f.0.0.1,
+    /// 0177.0.0.1 are all 127.0.0.1): those are refused. `nil` means this is
+    /// not an IPv4 address.
     static func parseIPv4(_ host: String) -> [Int]? {
-        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 4 else { return nil }
+        var name = Substring(host)
+        if name.hasSuffix(".") { name = name.dropLast() }
+        let parts = name.split(separator: ".", omittingEmptySubsequences: false)
+        guard let last = parts.last, endsInNumber(last) else { return nil }
+        guard parts.count == 4 else { return [] }
         var octets: [Int] = []
-        var ambiguous = false
         for part in parts {
-            guard !part.isEmpty, part.allSatisfy(\.isNumber), let value = Int(part), (0...255).contains(value) else {
-                return nil
+            guard !part.isEmpty, part.count <= 3, part.allSatisfy({ ("0"..."9").contains($0) }),
+                  let value = Int(part), (0...255).contains(value) else {
+                return []
             }
-            if part.count > 1, part.hasPrefix("0") { ambiguous = true }
+            if part.count > 1, part.hasPrefix("0") { return [] }
             octets.append(value)
         }
-        return ambiguous ? [] : octets
+        return octets
+    }
+
+    /// The URL standard's "ends in a number": the last label is all ASCII
+    /// digits, or 0x followed by hex digits. Such a host is parsed as IPv4.
+    private static func endsInNumber(_ label: Substring) -> Bool {
+        if !label.isEmpty, label.allSatisfy({ ("0"..."9").contains($0) }) { return true }
+        let lower = label.lowercased()
+        return lower.hasPrefix("0x") && lower.dropFirst(2).allSatisfy(\.isHexDigit)
     }
 
     private static func isNonGlobalIPv4(_ octets: [Int]) -> Bool {
@@ -179,6 +246,7 @@ enum HostPolicy {
         if a == 169 && b == 254 { return true }
         if a == 172 && (16...31).contains(b) { return true }
         if a == 192 && b == 168 { return true }
+        if a == 100 && (64...127).contains(b) { return true }            // 100.64.0.0/10 shared (carrier NAT, tailnets)
         if a >= 224 { return true }
         return false
     }
@@ -206,7 +274,10 @@ enum AddressInterpreter {
         if let command = AppCommands.parse(text) {
             return .command(command)
         }
-        if text.range(of: #"^[a-z][a-z0-9+.-]*:"#, options: [.regularExpression, .caseInsensitive]) != nil {
+        // "example.com:8080/x" is a host and port, not a scheme. Treated as
+        // one, the whole address went to the search engine.
+        let hostAndPort = text.range(of: #"^[^\s/:@]+\.[^\s/:@]+:[0-9]+([/?#]|$)"#, options: .regularExpression) != nil
+        if !hostAndPort, text.range(of: #"^[a-z][a-z0-9+.-]*:"#, options: [.regularExpression, .caseInsensitive]) != nil {
             if let url = directURL(text) {
                 return outcome(for: url, settings: settings)
             }
@@ -244,7 +315,10 @@ enum AddressInterpreter {
     }
 
     private static func hostURL(_ text: String) -> URL? {
-        guard !text.contains("@"), !text.contains("\\"), !text.hasPrefix("//") else { return nil }
+        // "@" is refused only before the path (user@host, mail addresses):
+        // medium.com/@name is a page, and must not go to the search engine.
+        let authority = text.prefix { $0 != "/" && $0 != "?" && $0 != "#" }
+        guard !authority.contains("@"), !text.contains("\\"), !text.hasPrefix("//") else { return nil }
         guard text.range(of: #"^[^\s/]+\.[^\s]{2,}"#, options: .regularExpression) != nil else { return nil }
         guard !text.contains(" ") else { return nil }
         return URL(string: "https://\(text)")

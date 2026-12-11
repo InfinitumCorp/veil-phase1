@@ -8,6 +8,7 @@
  * veil-browser/README.md.
  */
 
+import { socksPortUsable } from "./VeilAnonymityGuard.sys.mjs";
 import { startBridge, VpnError, isIpv4, ssKeyLength } from "./VeilVpnTunnel.sys.mjs";
 
 export { VpnError };
@@ -18,6 +19,41 @@ export const VEIL_NODE_SUFFIX = ".infinitumveilvpn.app";
 
 /** Observed public directory. Contacted only when veil.vpn.directory is set to it. */
 export const PUBLIC_DIRECTORY = "https://api.infinitumveilvpn.app/v1/servers";
+/** How long the directory may take before the VPN fails closed instead of waiting forever. */
+export const DIRECTORY_TIMEOUT_MS = 20_000;
+/** Largest server list accepted. The download stops as soon as it is passed. */
+export const DIRECTORY_MAX_BYTES = 1_000_000;
+
+/**
+ * The response body as text, read no further than `max` bytes: an oversized
+ * (or endless) server list is refused while it downloads, not after the whole
+ * thing is held in memory.
+ */
+async function readCapped(response, max, abort) {
+  const tooBig = () => {
+    abort?.abort();
+    return new VpnError("directory");
+  };
+  const declared = Number(response.headers?.get?.("content-length"));
+  if (Number.isFinite(declared) && declared > max) throw tooBig();
+  const reader = response.body?.getReader?.();
+  if (!reader || typeof TextDecoder !== "function") return response.text();
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      reader.cancel().catch(() => {});
+      throw tooBig();
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return text + decoder.decode();
+}
+
 /** Node ids the control API publishes, e.g. use2-1. When an id matches, the node host is derivable. */
 const NODE_ID_RE = /^[a-z]{2,6}[0-9]*-[0-9]{1,2}$/;
 
@@ -32,6 +68,10 @@ const PREF = Object.freeze({
   password: "veil.vpn.password",
   directory: "veil.vpn.directory",
   blocked: BLOCKED_PREF,
+  // Written by VEIL, so they survive a restart. savedProxy is the Tor proxy
+  // setting the tunnel replaced; lastDirectory the server list that worked.
+  savedProxy: "veil.vpn.saved_proxy",
+  lastDirectory: "veil.vpn.last_directory",
 });
 
 const PUBLISHED_PORT = Object.freeze({
@@ -43,8 +83,12 @@ const PUBLISHED_PORT = Object.freeze({
 export const LEAK_RULES = Object.freeze([
   ["network.proxy.type", v => v === 1, "the browser proxy must stay on Tor"],
   ["network.proxy.socks", v => typeof v === "string" && v.trim() !== "", "Tor's SOCKS proxy must stay configured"],
+  // No port means no proxy, except for a Unix socket or named pipe.
+  ["network.proxy.socks_port", (v, read) => socksPortUsable(v, read("network.proxy.socks")), "Tor's SOCKS port must stay set"],
   ["network.proxy.socks_version", v => v === 5, "SOCKS version must stay 5"],
   ["network.proxy.socks_remote_dns", v => v === true, "DNS must stay inside Tor"],
+  // Firefox 128+ keeps SOCKS v5 remote DNS in its own pref; unset only before the split.
+  ["network.proxy.socks5_remote_dns", v => v === true || v === undefined, "DNS must stay inside Tor (SOCKS v5)"],
   ["network.proxy.failover_direct", v => v !== true, "the browser must not fall back to a direct connection"],
   ["network.proxy.no_proxies_on", v => v === undefined || String(v).trim() === "", "no site may bypass the proxy"],
   ["network.proxy.http", v => v === undefined || v === "", "no HTTP proxy may bypass Tor"],
@@ -66,7 +110,7 @@ export function leakProblems(readPref) {
     }
     let good = false;
     try {
-      good = typeof value !== "symbol" && ok(value);
+      good = typeof value !== "symbol" && ok(value, readPref);
     } catch {
       good = false;
     }
@@ -95,6 +139,13 @@ export function isPublicIpv4(host) {
   if (a === 172 && b >= 16 && b <= 31) return false;
   if (a === 192 && b === 168) return false;
   if (a === 100 && b >= 64 && b <= 127) return false;
+  // IANA special-purpose blocks no VPN node is on: protocol assignments,
+  // documentation (TEST-NET-1/2/3) and benchmarking.
+  const c = Number(host.split(".")[2]);
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return false;
+  if (a === 198 && (b === 18 || b === 19)) return false;
+  if (a === 198 && b === 51 && c === 100) return false;
+  if (a === 203 && b === 0 && c === 113) return false;
   return true;
 }
 
@@ -155,7 +206,8 @@ export function parseServerList(json, { allowLoopback = false } = {}) {
     const modes = [];
     if (Array.isArray(row.modes)) modes.push(...row.modes);
     if (Array.isArray(row.transports)) {
-      for (const t of row.transports) modes.push(t?.protocol || t?.mode || t);
+      // An object keeps its own method and port.
+      for (const t of row.transports) modes.push(t?.mode && !t.protocol ? { ...t, protocol: t.mode } : t);
     }
     if (row.shadowsocks2022 || row.shadowsocks_2022) modes.push("shadowsocks-2022");
     if (row.proxy) modes.push("proxy");
@@ -174,7 +226,8 @@ export function parseServerList(json, { allowLoopback = false } = {}) {
         address,
         transport: name,
         port: Number.isInteger(port) && port > 0 ? port : PUBLISHED_PORT[name],
-        method: method || (name === "shadowsocks-2022" ? "2022-blake3-aes-256-gcm" : ""),
+        // Empty when unpublished: the user's pref, or the default, applies.
+        method,
       });
     }
   }
@@ -218,7 +271,16 @@ export function planEndpoint({ read, directory = null, allowLoopback = false, cr
   if (!server && directory) {
     const withHost = directory.filter(entry => entry.host);
     if (!withHost.length) throw new VpnError("directory-has-no-endpoint");
-    const choice = chooseTransport(withHost, transport);
+    // Prefer a row the tunnel can dial as listed (a public IPv4 address and
+    // the published port), so a row with no address listed first does not
+    // stop the VPN with need-address while another row is usable.
+    const dialable = withHost.filter(entry => {
+      const to = address || entry.address || (isIpv4(entry.host) ? entry.host : "");
+      if (!isIpv4(to)) return false;
+      if (allowLoopback && to === "127.0.0.1") return true;
+      return isPublicIpv4(to) && (!entry.port || entry.port === PUBLISHED_PORT[entry.transport]);
+    });
+    const choice = chooseTransport(dialable, transport) || chooseTransport(withHost, transport);
     if (!choice) throw new VpnError("no-supported-transport");
     server = choice.host;
     if (!address) address = choice.address;
@@ -260,8 +322,15 @@ export function planEndpoint({ read, directory = null, allowLoopback = false, cr
   };
 }
 
+/** setTimeout in Node and in browser system modules alike. */
+function timers() {
+  if (typeof globalThis.setTimeout === "function") return globalThis;
+  return globalThis.ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
+}
+
 export class VeilVpnController {
-  constructor({ prefs, tor, listen, connect, fetch: fetchImpl = null, allowLoopback = false, now = () => Date.now() }) {
+  constructor({ prefs, tor, listen, connect, fetch: fetchImpl = null, allowLoopback = false, now = () => Date.now(),
+                directoryTimeoutMs = DIRECTORY_TIMEOUT_MS }) {
     this.prefs = prefs;
     this.tor = tor;
     this.listen = listen;
@@ -278,10 +347,29 @@ export class VeilVpnController {
     this.blockedByUs = false;
     this.memoryCredential = null;
     this.lastError = null;
+    this.seenLeak = false;
     this.silent = false;
+    this.directoryTimeoutMs = directoryTimeoutMs;
   }
 
   start() {
+    // The tunnel fails closed on these too, so putting one right (or breaking
+    // one) has to be noticed without a restart.
+    for (const branch of ["network.proxy.", "network.trr.", "network.dns.", "media."]) {
+      this.prefs.watch(branch, () => {
+        if (this.silent || this.prefs.read(PREF.enabled) !== true) return;
+        // Compared with what was last seen, not with lastError: that is
+        // stale while a retry is still waiting on the server list.
+        const leaking = this.#leaking();
+        if (leaking === this.seenLeak) return;
+        this.seenLeak = leaking;
+        this.kick();
+      });
+    }
+    // veil.vpn.blocked persists in prefs.js. If the last session ended while
+    // failed closed, that value is ours to clear once the tunnel is up (or the
+    // VPN is off); otherwise the guard would keep VEIL offline for good.
+    if (this.prefs.read(PREF.blocked) === true) this.blockedByUs = true;
     this.prefs.watch("veil.vpn.", () => {
       if (!this.silent) this.kick();
     });
@@ -298,6 +386,9 @@ export class VeilVpnController {
 
   onNewIdentity() {
     this.memoryCredential = null;
+    // At once: setting up again can wait on the server list for a long time.
+    // The bridge itself stays, since that download goes through it.
+    this.bridge?.dropSessions();
     return this.kick();
   }
 
@@ -312,7 +403,8 @@ export class VeilVpnController {
       await this.#shutdown();
       return;
     }
-    if (leakProblems(name => this.prefs.read(name)).length) {
+    this.seenLeak = this.#leaking();
+    if (this.seenLeak) {
       await this.#failClosed(gen, "leak");
       return;
     }
@@ -321,9 +413,18 @@ export class VeilVpnController {
     if (directoryUrl) {
       try {
         directory = await this.#directory(directoryUrl);
+        // With nothing saved yet, keep this list now: if setting up fails, VEIL
+        // goes offline and the list can't be downloaded again.
+        if (!this.#lastDirectory(directoryUrl)) this.#saveDirectory(directoryUrl, directory);
       } catch (err) {
-        await this.#failClosed(gen, err?.code || "directory");
-        return;
+        // The list is fetched through Tor, and Tor's way out may be this very
+        // tunnel: after a restart or a failure it can only be fetched once the
+        // tunnel is up again. Use the list that worked last time.
+        directory = this.#lastDirectory(directoryUrl);
+        if (!directory) {
+          await this.#failClosed(gen, err?.code || "directory");
+          return;
+        }
       }
     }
     if (gen !== this.generation) return;
@@ -356,25 +457,92 @@ export class VeilVpnController {
       await this.#rememberTor();
       await this.tor.set({ host: "127.0.0.1", port: bridge.port, type: 1, username: "", password: "" });
       await this.#closeSeal();
+      if (this.#leaking()) {
+        await this.#failClosed(gen, "leak");
+        return;
+      }
       this.#setBlocked(false);
       this.activated = true;
       this.lastError = null;
+      if (directory) this.#saveDirectory(directoryUrl, directory);
     } catch (err) {
       await this.#failClosed(gen, err?.code || "tunnel-down");
     }
   }
 
+  #leaking() {
+    return leakProblems(name => this.prefs.read(name)).length > 0;
+  }
+
+  #saveDirectory(url, servers) {
+    this.#write(PREF.lastDirectory, JSON.stringify({ url, servers }));
+  }
+
   async #directory(url) {
     assertDirectoryUrl(url);
     if (!this.fetchImpl) throw new VpnError("directory");
-    const response = await this.fetchImpl(url, {
-      redirect: "error",
-      headers: { accept: "application/json" },
+    const { setTimeout, clearTimeout } = timers();
+    const abort = typeof AbortController === "function" ? new AbortController() : null;
+    let timer;
+    const expired = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        abort?.abort();
+        reject(new VpnError("directory-timeout"));
+      }, this.directoryTimeoutMs);
     });
-    if (!response?.ok) throw new VpnError("directory");
-    const body = await response.text();
-    if (typeof body !== "string" || body.length > 1_000_000) throw new VpnError("directory");
+    let body;
+    try {
+      body = await Promise.race([expired, (async () => {
+        const response = await this.fetchImpl(url, {
+          redirect: "error",
+          // Nothing the directory server sets may link one fetch to the next.
+          credentials: "omit",
+          cache: "no-store",
+          referrerPolicy: "no-referrer",
+          headers: { accept: "application/json" },
+          ...(abort ? { signal: abort.signal } : {}),
+        });
+        if (!response?.ok) throw new VpnError("directory");
+        return readCapped(response, DIRECTORY_MAX_BYTES, abort);
+      })()]);
+    } finally {
+      clearTimeout(timer);
+    }
+    if (typeof body !== "string" || body.length > DIRECTORY_MAX_BYTES) throw new VpnError("directory");
     return parseServerList(JSON.parse(body), { allowLoopback: this.allowLoopback });
+  }
+
+  /** The saved server list for this directory, or null. planEndpoint checks
+   *  every entry again before anything is dialed. */
+  #lastDirectory(url) {
+    try {
+      const saved = JSON.parse(this.prefs.read(PREF.lastDirectory));
+      if (saved.url !== url || !Array.isArray(saved.servers)) return null;
+      const servers = saved.servers.filter(entry => entry && typeof entry === "object");
+      return servers.length ? servers : null;
+    } catch {
+      return null;
+    }
+  }
+
+  #write(name, value) {
+    if (this.prefs.read(name) === value) return;
+    this.silent = true;
+    try {
+      this.prefs.write(name, value);
+    } finally {
+      this.silent = false;
+    }
+  }
+
+  /** The proxy setting saved by this or an earlier session: {proxy} or null. */
+  #storedProxy() {
+    try {
+      const saved = JSON.parse(this.prefs.read(PREF.savedProxy));
+      return saved && typeof saved === "object" && "proxy" in saved ? saved : null;
+    } catch {
+      return null;
+    }
   }
 
   async #failClosed(gen, code) {
@@ -409,20 +577,32 @@ export class VeilVpnController {
   }
 
   async #shutdown() {
-    if (!this.activated && this.savedTor === undefined && !this.bridge && !this.seal) return;
+    const stored = this.#storedProxy();
+    if (!this.activated && this.savedTor === undefined && !stored && !this.bridge && !this.seal && !this.blockedByUs) return;
     await this.#closeBridge();
     await this.#closeSeal();
+    if (this.savedTor === undefined && stored) this.savedTor = stored.proxy;
     if (this.savedTor !== undefined) {
       await this.tor.set(this.savedTor);
       this.savedTor = undefined;
+      if (stored || this.#storedProxy()) this.#write(PREF.savedProxy, "");
     }
     this.#setBlocked(false);
     this.activated = false;
     this.lastError = null;
   }
 
+  /** Tor's setting persists while this object does not. In a later session
+   *  the current setting is VEIL's own dead bridge, so the saved one wins. */
   async #rememberTor() {
-    if (this.savedTor === undefined) this.savedTor = await this.tor.get();
+    if (this.savedTor !== undefined) return;
+    const stored = this.#storedProxy();
+    if (stored) {
+      this.savedTor = stored.proxy;
+      return;
+    }
+    this.savedTor = await this.tor.get();
+    this.#write(PREF.savedProxy, JSON.stringify({ proxy: this.savedTor ?? null }));
   }
 
   async #closeBridge() {
@@ -489,7 +669,10 @@ function firefoxListen({ host, port, loopbackOnly, onConnection }) {
   return { port: socket.port, close() { try { socket.close(); } catch { /* already closed */ } } };
 }
 
-function xpcomConnection(transport) {
+export const READ_HIGH_WATER = 1 << 20;
+
+/** @internal Exported for tests, which stand in for the XPCOM streams. */
+export function xpcomConnection(transport) {
   const { Cc, Ci, Cr, Services } = globalThis;
   const input = transport.openInputStream(0, 0, 0).QueryInterface(Ci.nsIAsyncInputStream);
   const output = transport.openOutputStream(0, 0, 0).QueryInterface(Ci.nsIAsyncOutputStream);
@@ -497,18 +680,27 @@ function xpcomConnection(transport) {
   binary.setInputStream(input);
   let buf = new Uint8Array(0);
   let eof = false;
+  // Reading stops once this much is waiting for the reader (a download
+  // faster than the other socket takes it) and resumes when it is taken, so
+  // TCP slows the sender instead of the buffer growing without limit.
+  let paused = false;
+  const arm = () => input.asyncWait(pump, 0, 0, Services.tm.currentThread);
   const waiters = [];
   const pump = {
     onInputStreamReady(stream) {
       try {
+        // At end of stream a socket is "ready" with nothing available; a read
+        // then fails (short read), which is how the end is noticed. Re-arming
+        // on 0 would spin on a closed socket.
         const n = stream.available();
-        const bytes = new Uint8Array(binary.readByteArray(n));
+        const bytes = new Uint8Array(binary.readByteArray(n > 0 ? n : 1));
         const merged = new Uint8Array(buf.length + bytes.length);
         merged.set(buf, 0);
         merged.set(bytes, buf.length);
         buf = merged;
         wake();
-        stream.asyncWait(pump, 0, 0, Services.tm.currentThread);
+        if (buf.length >= READ_HIGH_WATER) paused = true;
+        else stream.asyncWait(pump, 0, 0, Services.tm.currentThread);
       } catch (err) {
         if (err?.result === Cr.NS_BASE_STREAM_WOULD_BLOCK) {
           stream.asyncWait(pump, 0, 0, Services.tm.currentThread);
@@ -519,33 +711,67 @@ function xpcomConnection(transport) {
       }
     },
   };
-  input.asyncWait(pump, 0, 0, Services.tm.currentThread);
+  arm();
+  function take() {
+    const out = buf;
+    buf = new Uint8Array(0);
+    if (paused && !eof) {
+      paused = false;
+      arm();
+    }
+    return out;
+  }
+  // The transport's output is a non-blocking pipe of a few dozen KB. A write
+  // bigger than the room left (an upload faster than the far side reads)
+  // used to throw half-way with no record of what went out, dropping bytes
+  // from the stream. writeFrom reports how much it took; the rest waits until
+  // the pipe has room again, which also slows the sender to the socket's pace.
+  let writing = Promise.resolve();
+  function writeAll(bytes) {
+    if (!bytes.length) return Promise.resolve();
+    const src = Cc["@mozilla.org/io/arraybuffer-input-stream;1"].createInstance(Ci.nsIArrayBufferInputStream);
+    src.setData(bytes.buffer, bytes.byteOffset, bytes.length);
+    let left = bytes.length;
+    return new Promise((resolve, reject) => {
+      const waitForRoom = () => {
+        try {
+          output.asyncWait({ onOutputStreamReady: step }, 0, 0, Services.tm.currentThread);
+        } catch (err) { reject(err); }
+      };
+      const step = () => {
+        try {
+          while (left > 0) {
+            const n = output.writeFrom(src, left);
+            if (!(n > 0)) { waitForRoom(); return; }
+            left -= n;
+          }
+          resolve();
+        } catch (err) {
+          if (err?.result === Cr.NS_BASE_STREAM_WOULD_BLOCK) waitForRoom();
+          else reject(err);
+        }
+      };
+      step();
+    });
+  }
   function wake() {
     while (waiters.length && (buf.length || eof)) waiters.shift()();
   }
   return {
     readSome() {
-      if (buf.length) {
-        const out = buf;
-        buf = new Uint8Array(0);
-        return Promise.resolve(out);
-      }
+      if (buf.length) return Promise.resolve(take());
       if (eof) return Promise.resolve(null);
       return new Promise(resolve => {
-        waiters.push(() => {
-          if (buf.length) {
-            const out = buf;
-            buf = new Uint8Array(0);
-            resolve(out);
-          } else resolve(null);
-        });
+        waiters.push(() => resolve(buf.length ? take() : null));
       });
     },
     write(bytes) {
-      const raw = Cc["@mozilla.org/binaryoutputstream;1"].createInstance(Ci.nsIBinaryOutputStream);
-      raw.setOutputStream(output);
-      raw.writeByteArray([...bytes], bytes.length);
-      return Promise.resolve();
+      // Writes go one at a time, each finished before the next starts. The
+      // bytes are copied now: the caller may reuse its buffer at once.
+      const copy = Uint8Array.from(bytes);
+      const done = writing.then(() => writeAll(copy));
+      writing = done.catch(() => {});
+      return done;
     },
     close() {
       try { transport.close(Cr.NS_OK); } catch { /* already closed */ }
@@ -553,42 +779,48 @@ function xpcomConnection(transport) {
   };
 }
 
-async function firefoxConnect({ host, port, tls, servername }) {
+/** @internal Exported for tests, which stand in for the XPCOM transport. */
+export async function firefoxConnect({ host, port, tls, servername }) {
   if (!isIpv4(host)) throw new VpnError("need-address");
+  if (tls && !servername) throw new VpnError("need-servername");
   const { Cc, Ci, Services } = globalThis;
   const sts = Cc["@mozilla.org/network/socket-transport-service;1"].getService(Ci.nsISocketTransportService);
-  let pinned = null;
-  if (tls) {
-    if (!servername) throw new VpnError("need-servername");
-    const override = Cc["@mozilla.org/network/native-dns-override;1"].getService(Ci.nsINativeDNSResolverOverride);
-    override.addIPOverride(servername, host);
-    pinned = servername;
-  }
+  let transport = null;
+  let timer = null;
   try {
-    const transport = sts.createTransport(tls ? ["ssl"] : [], tls ? servername : host, port, null, null);
-    await new Promise((resolve, reject) => {
+    // With TLS the socket goes to the node's published address while the
+    // certificate is checked against its name. The name is never looked up:
+    // Tor Browser has DNS switched off.
+    transport = tls
+      ? sts.QueryInterface(Ci.nsIRoutedSocketTransportService)
+        .createRoutedTransport(["ssl"], servername, port, host, port, null, null)
+      : sts.createTransport([], host, port, null, null);
+    const connected = new Promise((resolve, reject) => {
       transport.setEventSink({
         onTransportStatus(_t, status) {
           if (status === Ci.nsISocketTransport.STATUS_CONNECTED_TO) resolve();
         },
       }, Services.tm.currentThread);
-      const timer = Cc["@mozilla.org/timer;1"].createInstance(Ci.nsITimer);
+      timer = Cc["@mozilla.org/timer;1"].createInstance(Ci.nsITimer);
       timer.initWithCallback(() => reject(new VpnError("tunnel-down")), 15000, Ci.nsITimer.TYPE_ONE_SHOT);
     });
-    return xpcomConnection(transport);
+    // A Gecko socket transport starts connecting only when a stream is opened,
+    // so the streams come first; waiting before that always timed out.
+    const connection = xpcomConnection(transport);
+    await connected;
+    return connection;
+  } catch (err) {
+    try { transport?.close(globalThis.Cr.NS_ERROR_ABORT); } catch { /* never opened */ }
+    throw err;
   } finally {
-    if (pinned) {
-      try {
-        Cc["@mozilla.org/network/native-dns-override;1"].getService(Ci.nsINativeDNSResolverOverride).clearHostOverride(pinned);
-      } catch { /* the connected socket already has the address */ }
-    }
+    try { timer?.cancel(); } catch { /* already fired */ }
   }
 }
 
 function firefoxTor() {
   let mod = null;
   async function ready() {
-    if (!mod) mod = ChromeUtils.importESModule("resource://gre/modules/TorSettings.sys.mjs");
+    if (!mod) mod = ChromeUtils.importESModule("moz-src:///toolkit/modules/TorSettings.sys.mjs");
     const { TorSettings, TorSettingsTopics } = mod;
     if (!TorSettings.initialized) {
       await new Promise(resolve => {

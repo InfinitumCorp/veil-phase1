@@ -4,6 +4,8 @@
   const statusBox = document.getElementById("tor-status");
   const statusText = document.getElementById("tor-status-text");
 
+  const STATUS_POLL_MS = 3000;
+
   // VEIL never falls back to a direct connection, so "not connected" means
   // nothing loads until Tor is back.
   const STATUS_TEXT = {
@@ -16,8 +18,13 @@
 
   VeilBridge.on("VEIL:TorStatus", ({ state }) => {
     const known = Object.prototype.hasOwnProperty.call(STATUS_TEXT, state);
-    statusBox.dataset.state = known ? state : "unknown";
-    statusText.textContent = known ? STATUS_TEXT[state] : "Tor status unknown";
+    const shown = known ? state : "unknown";
+    const text = known ? STATUS_TEXT[state] : "Tor status unknown";
+    // Only on a change: this is a live region, and rewriting the same text
+    // would have a screen reader announce it every few seconds.
+    if (statusBox.dataset.state === shown && statusText.textContent === text) return;
+    statusBox.dataset.state = shown;
+    statusText.textContent = text;
   });
 
   const registry = (typeof VEIL_REGISTRY === "object" && VEIL_REGISTRY) || {};
@@ -92,21 +99,39 @@
     return a;
   }
 
+  // The trademark sits small, raised, and faded, as on infinitumcorporation.ai.
+  // textContent of the link is unchanged, so the name still reads in full.
+  function setMarked(el, text) {
+    el.replaceChildren();
+    const mark = "™";
+    const at = text.lastIndexOf(mark);
+    if (at < 0) {
+      el.textContent = text;
+      return;
+    }
+    el.append(text.slice(0, at));
+    const sup = document.createElement("sup");
+    sup.className = "tm";
+    sup.textContent = mark;
+    el.append(sup);
+    if (at + mark.length < text.length) el.append(text.slice(at + mark.length));
+  }
+
   // Bottom row: the apps that run in the side panel.
   const launcher = document.getElementById("launcher");
   for (const app of apps.filter(a => a.panel === true)) {
     const a = appLink(app, "app-link");
     a.title = app.summary;
-    a.textContent = app.name;
+    setMarked(a, app.name);
     launcher.append(a);
   }
 
-  // Footer line: apps marked "footer" in the signed list (FABRIC), as links.
+  // Footer line: apps marked "footer" in the signed list, as links.
   const footerLinks = document.getElementById("footer-links");
   for (const app of apps.filter(a => a.footer === true)) {
     const link = appLink(app, "footer-link");
     link.title = app.summary;
-    link.textContent = app.name;
+    setMarked(link, app.name);
     footerLinks.append(link);
   }
 
@@ -126,7 +151,7 @@
     a.setAttribute("role", "menuitem");
     const name = document.createElement("span");
     name.className = "menu-app-name";
-    name.textContent = app.name;
+    setMarked(name, app.name);
     const summary = document.createElement("span");
     summary.className = "menu-app-summary";
     summary.textContent = app.panel === true ? `${app.summary} · opens beside the page` : app.summary;
@@ -157,14 +182,18 @@
     const box = document.getElementById("bookmarks");
     box.replaceChildren();
     if (!Array.isArray(items)) return;
-    for (const item of items.slice(0, 12)) {
+    // Web addresses only, checked here too: a javascript: or data: link on
+    // this privileged page must never be clickable, even if the browser side
+    // stops filtering.
+    const web = items.filter(item => item && typeof item.url === "string" && /^https?:\/\//i.test(item.url));
+    for (const item of web.slice(0, 12)) {
       // Text only: no favicons, which could trigger fetches or reveal
       // which sites are bookmarked.
       const a = document.createElement("a");
       a.className = "bookmark";
       a.href = item.url;
       a.rel = "noreferrer";
-      a.textContent = item.title || item.url;
+      a.textContent = (typeof item.title === "string" && item.title) || item.url;
       box.append(a);
     }
   });
@@ -173,6 +202,10 @@
   document.getElementById("new-circuit").addEventListener("click", () => VeilBridge.send("VEIL:NewCircuit"));
 
   VeilBridge.send("VEIL:GetTorStatus");
+  // The browser answers when asked: keep asking, or a page opened while Tor
+  // was still connecting says so for good, and one opened before the
+  // connection was lost keeps saying "Connected".
+  if (VeilBridge.native) setInterval(() => VeilBridge.send("VEIL:GetTorStatus"), STATUS_POLL_MS);
   VeilBridge.send("VEIL:GetBookmarks");
   VeilBridge.send("VEIL:GetAccount");
 })();

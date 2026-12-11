@@ -16,17 +16,19 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import os
 import re
 import sys
 import unicodedata
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey, Ed25519PublicKey)
 
-ID_RE = re.compile(r"^[a-z0-9-]{1,32}$")
+ID_RE = re.compile(r"[a-z0-9-]{1,32}")
 
 
 def canonical(obj) -> bytes:
@@ -43,14 +45,29 @@ def sort_key(name: str) -> str:
 
 
 def plain_https(url) -> bool:
-    return isinstance(url, str) and url.startswith("https://") and not any(c in url for c in "\"'<> ")
+    """An https:// address with a host, no user:password@, and nothing that
+    could break out of an attribute or be read differently by another URL
+    parser (quotes, angle brackets, backslash, backtick, spaces, control chars)."""
+    if not isinstance(url, str) or not url.startswith("https://"):
+        return False
+    if any(c in url for c in "\"'<>\\`") or any(ord(c) <= 0x20 or ord(c) == 0x7F for c in url):
+        return False
+    try:
+        parts = urlsplit(url)
+        parts.port  # raises ValueError for a port outside 0-65535
+    except ValueError:
+        return False
+    return bool(parts.hostname) and parts.username is None and parts.password is None
 
 
 def validate(reg: dict) -> list[str]:
+    if not isinstance(reg, dict):
+        return ["the registry must be a JSON object"]
     errors = []
     if reg.get("schema") != 1:
         errors.append("schema must be 1")
-    if not isinstance(reg.get("version"), int) or reg["version"] < 1:
+    # type() rather than isinstance(): true/false are ints to Python, not versions.
+    if type(reg.get("version")) is not int or reg["version"] < 1:
         errors.append("version must be a positive integer")
     extra_top = set(reg) - {"schema", "version", "signin", "mail", "apps"}
     if extra_top:
@@ -93,7 +110,8 @@ def validate(reg: dict) -> list[str]:
         extra = set(app) - {"id", "mark", "name", "summary", "url", "panel", "footer"}
         if extra:
             errors.append(f"{where} has unknown fields: {sorted(extra)}")
-        if not ID_RE.match(str(app.get("id", ""))):
+        # A string id only: 7 would pass as "7" here but be a number in the browser.
+        if not isinstance(app.get("id"), str) or not ID_RE.fullmatch(app["id"]):
             errors.append(f"{where}.id invalid")
         elif app["id"] in seen:
             errors.append(f"{where}.id duplicate '{app['id']}'")
@@ -129,14 +147,14 @@ def load_keys(keys_dir: Path) -> list[Ed25519PublicKey]:
 
 
 def verify(reg_path: Path, keys_dir: Path) -> dict:
-    reg = json.loads(reg_path.read_text())
+    reg = json.loads(reg_path.read_text(encoding="utf-8"))
     errors = validate(reg)
     if errors:
         raise ValueError("invalid registry: " + "; ".join(errors))
     sig_path = reg_path.with_suffix(reg_path.suffix + ".sig")
     if not sig_path.is_file():
         raise ValueError(f"missing signature {sig_path.name}")
-    sig = base64.b64decode(sig_path.read_text().strip(), validate=True)
+    sig = base64.b64decode(sig_path.read_text(encoding="utf-8").strip(), validate=True)
     data = canonical(reg)
     for key in load_keys(keys_dir):
         try:
@@ -147,32 +165,56 @@ def verify(reg_path: Path, keys_dir: Path) -> dict:
     raise ValueError("signature does not match any trusted key")
 
 
+def _write_new(path: Path, data: bytes, mode: int) -> None:
+    """Create path with `mode` from the start; never replace an existing file."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), mode)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+
+
 def cmd_keygen(prefix: Path) -> int:
+    """Write a new key pair. An existing key at the prefix is never
+    overwritten (that would silently lose the key a registry was signed
+    with), and the private key is created owner-only, never readable by
+    others even for a moment."""
     key = Ed25519PrivateKey.generate()
     prefix.parent.mkdir(parents=True, exist_ok=True)
-    priv = prefix.with_suffix(".key")
-    priv.write_bytes(key.private_bytes(serialization.Encoding.PEM,
+    priv, pub = prefix.with_suffix(".key"), prefix.with_suffix(".pub")
+    for path in (priv, pub):
+        if path.exists():
+            raise FileExistsError(f"{path} already exists; not overwriting a key")
+    _write_new(priv, key.private_bytes(serialization.Encoding.PEM,
                                        serialization.PrivateFormat.PKCS8,
-                                       serialization.NoEncryption()))
-    priv.chmod(0o600)
-    prefix.with_suffix(".pub").write_bytes(key.public_key().public_bytes(
-        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
-    print(f"wrote {priv} and {prefix.with_suffix('.pub')} (development keys only)")
+                                       serialization.NoEncryption()), 0o600)
+    _write_new(pub, key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo), 0o644)
+    print(f"wrote {priv} and {pub} (development keys only)")
     return 0
 
 
 def cmd_sign(reg_path: Path, priv_path: Path) -> int:
-    reg = json.loads(reg_path.read_text())
+    reg = json.loads(reg_path.read_text(encoding="utf-8"))
     errors = validate(reg)
     if errors:
         print("refusing to sign: " + "; ".join(errors), file=sys.stderr)
         return 1
-    key = serialization.load_pem_private_key(priv_path.read_bytes(), password=None)
+    # A key encrypted at rest is opened with $VEIL_SIGNING_KEY_PASSPHRASE
+    # (never a command-line argument, which other users can read).
+    pw = os.environ.get("VEIL_SIGNING_KEY_PASSPHRASE")
+    try:
+        key = serialization.load_pem_private_key(priv_path.read_bytes(), password=pw.encode() if pw else None)
+    except TypeError:                 # encrypted key and no passphrase, or the reverse
+        print("the signing key is encrypted: set VEIL_SIGNING_KEY_PASSPHRASE" if not pw
+              else "the signing key is not encrypted: unset VEIL_SIGNING_KEY_PASSPHRASE", file=sys.stderr)
+        return 1
+    except ValueError:
+        print("could not read the signing key (wrong passphrase, or not a PEM private key)", file=sys.stderr)
+        return 1
     if not isinstance(key, Ed25519PrivateKey):
         print("not an Ed25519 private key", file=sys.stderr)
         return 1
     sig = key.sign(canonical(reg))
-    reg_path.with_suffix(reg_path.suffix + ".sig").write_text(base64.b64encode(sig).decode() + "\n")
+    reg_path.with_suffix(reg_path.suffix + ".sig").write_text(base64.b64encode(sig).decode() + "\n", encoding="utf-8", newline="\n")
     print(f"signed {reg_path.name} version {reg['version']}")
     return 0
 
@@ -186,10 +228,10 @@ def cmd_build(reg_path: Path, keys_dir: Path, out_js: Path) -> int:
     out_js.write_text(
         "/* Generated by registry_tool.py from a verified, signed registry. Do not edit. */\n"
         '"use strict";\n'
-        f"const VEIL_REGISTRY = Object.freeze({payload});\n")
+        f"const VEIL_REGISTRY = Object.freeze({payload});\n", encoding="utf-8", newline="\n")
     # The browser's parent process reads the same verified data as JSON.
     out_json = out_js.with_suffix(".json")
-    out_json.write_text(json.dumps(reg, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
+    out_json.write_text(json.dumps(reg, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(f"wrote {out_js} and {out_json.name} ({len(reg['apps'])} apps, registry version {reg['version']})")
     return 0
 

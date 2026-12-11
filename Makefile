@@ -1,11 +1,15 @@
 PY ?= python3
 WORK ?= work
 
-.PHONY: patches test lint apple-logic preview demo clean
+.PHONY: patches test lint js-test apple-logic preview demo clean
 
 ## Run every check that does not need a built browser.
-test: lint apple-logic
+test: lint js-test apple-logic
 	$(PY) -m pytest -q veil-qa/tests
+
+## Node tests: Cumulus://ID, the apps' servers, and VEIL's browser modules.
+js-test:
+	node --test "veil-qa/tests/js/*.test.mjs"
 
 ## Fail-closed Tor gate. Foundation only, so it runs on the Linux CI runner.
 apple-logic:
@@ -25,7 +29,7 @@ demo:
 ## Build a local preview of the dashboards, signed with a throwaway dev key.
 ## Open $(WORK)/preview/home/home.html.
 preview:
-	rm -rf $(WORK)/preview && mkdir -p $(WORK)/dev-keys $(WORK)/dev-trust
+	rm -rf $(WORK)/preview $(WORK)/dev-keys && mkdir -p $(WORK)/dev-keys $(WORK)/dev-trust
 	cp -r veil-chrome/src $(WORK)/preview
 	cp veil-chrome/registry/registry.json $(WORK)/dev-registry.json
 	$(PY) veil-chrome/tools/registry_tool.py keygen $(WORK)/dev-keys/dev

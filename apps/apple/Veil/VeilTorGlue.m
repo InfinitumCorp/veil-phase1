@@ -79,6 +79,10 @@
     [configuration.arguments addObjectsFromArray:@[@"-f", torrc.path]];
     self.configuration = configuration;
     self.cookieURL = [dataDirectory URLByAppendingPathComponent:@"control_auth_cookie"];
+    // The data directory outlives a run, and so does the cookie Tor wrote
+    // last time. Remove it so poll waits for this Tor's cookie instead of
+    // authenticating with a stale one (which fails, and pauses browsing).
+    [files removeItemAtURL:self.cookieURL error:nil];
 
     TORThread *thread = [[TORThread alloc] initWithConfiguration:configuration];
     self.thread = thread;
@@ -185,15 +189,20 @@
     }];
     [controller addObserverForCircuitEstablished:^(BOOL established) {
         dispatch_async(dispatch_get_main_queue(), ^{
+            // Still watched after the first connection: a circuit that is
+            // lost later pauses browsing. finish: only ever reports once.
             VeilTorSession *strong = weakSelf;
-            if (!strong || strong.cancelled || strong.didFinish) return;
+            if (!strong || strong.cancelled) return;
             strong.circuitUp = established;
             BOOL alive = !strong.thread.isFinished;
             if (established && alive) {
                 strong.progress = 100;
                 if (!strong.summary.length) strong.summary = @"Connected to Tor";
                 [strong emitProgress:100 summary:strong.summary circuit:YES alive:YES];
-                [strong finish:YES message:strong.summary];
+                if (!strong.didFinish) {
+                    [strong finish:YES message:strong.summary];
+                    [strong watchThread];
+                }
             } else if (!alive) {
                 [strong emitProgress:strong.progress summary:strong.summary circuit:NO alive:NO];
                 [strong finish:NO message:@"Tor stopped. Browsing stays paused."];
@@ -202,6 +211,22 @@
             }
         });
     }];
+}
+
+// poll stops once Tor is connected. A Tor thread that exits afterwards sends
+// no event, and its SOCKS port is then free for any other local program.
+- (void)watchThread {
+    __weak VeilTorSession *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        VeilTorSession *strong = weakSelf;
+        if (!strong || strong.cancelled) return;
+        if (strong.thread.isFinished) {
+            strong.circuitUp = NO;
+            [strong emitProgress:strong.progress summary:@"Tor stopped. Browsing stays paused." circuit:NO alive:NO];
+            return;
+        }
+        [strong watchThread];
+    });
 }
 
 - (BOOL)controlPortOpen {
