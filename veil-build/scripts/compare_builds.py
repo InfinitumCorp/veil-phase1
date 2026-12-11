@@ -3,7 +3,9 @@
 
 Gate 1 of Phase I: two builders must produce byte-identical artifacts.
 Each builder publishes a sha256sums.txt (as written by build.sh) and its
-pin.lock. This tool checks both pins match, then compares every artifact.
+pin.lock. This tool checks both pins match (and that both builds verified
+the signed upstream tags), then compares every artifact. An artifact file
+published next to its sha256sums.txt must hash to what that file says.
 
     compare_builds.py BUILDER_A_DIR BUILDER_B_DIR [--json]
 
@@ -12,6 +14,7 @@ Exit status: 0 identical, 1 mismatch, 2 bad input.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -57,16 +60,47 @@ def read_pin(path: Path) -> dict[str, str]:
     return pin
 
 
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def stale_sums(directory: Path, sums: dict[str, str]) -> list[str]:
+    """Artifacts present next to sha256sums.txt whose bytes are not what it says.
+    A builder may publish only its sums; an artifact that is there must match."""
+    bad = []
+    for name, digest in sorted(sums.items()):
+        path = directory / name
+        if Path(name).name != name or not path.is_file():
+            continue
+        if sha256(path) != digest:
+            bad.append(name)
+    return bad
+
+
 def compare(a: Path, b: Path) -> dict:
     report: dict = {"identical": False, "pin_mismatch": {}, "only_a": [],
-                    "only_b": [], "differ": [], "matched": 0}
+                    "only_b": [], "differ": [], "matched": 0,
+                    "stale_a": [], "stale_b": [], "unverified": []}
+
+    # One builder's output compared with itself proves nothing.
+    if a.resolve() == b.resolve():
+        raise ValueError(f"{a} and {b} are the same directory; compare two builders' outputs")
 
     pin_a, pin_b = read_pin(a / "pin.lock"), read_pin(b / "pin.lock")
     for key in sorted(set(pin_a) | set(pin_b)):
         if pin_a.get(key) != pin_b.get(key):
             report["pin_mismatch"][key] = [pin_a.get(key), pin_b.get(key)]
+    # bootstrap.sh --skip-verify records upstream_verified=no: two such builds
+    # agreeing says nothing about the signed upstream sources.
+    report["unverified"] = [side for side, pin in (("a", pin_a), ("b", pin_b))
+                            if pin.get("upstream_verified", "yes") != "yes"]
 
     sums_a, sums_b = read_sums(a / "sha256sums.txt"), read_sums(b / "sha256sums.txt")
+    report["stale_a"], report["stale_b"] = stale_sums(a, sums_a), stale_sums(b, sums_b)
     report["only_a"] = sorted(set(sums_a) - set(sums_b))
     report["only_b"] = sorted(set(sums_b) - set(sums_a))
     for name in sorted(set(sums_a) & set(sums_b)):
@@ -77,7 +111,8 @@ def compare(a: Path, b: Path) -> dict:
 
     report["identical"] = (not report["pin_mismatch"] and not report["only_a"]
                            and not report["only_b"] and not report["differ"]
-                           and report["matched"] > 0)
+                           and not report["stale_a"] and not report["stale_b"]
+                           and not report["unverified"] and report["matched"] > 0)
     return report
 
 
@@ -105,6 +140,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"ONLY IN B    {n}")
         for n in report["differ"]:
             print(f"DIFFERS      {n}")
+        for side in ("a", "b"):
+            for n in report[f"stale_{side}"]:
+                print(f"NOT AS SUMMED {side.upper()}: {n}")
+        for side in report["unverified"]:
+            print(f"UNVERIFIED   {side.upper()}: built with upstream_verified=no")
         verdict = "REPRODUCIBLE" if report["identical"] else "NOT REPRODUCIBLE"
         print(f"{verdict}: {report['matched']} artifact(s) matched")
     return 0 if report["identical"] else 1
