@@ -60,7 +60,7 @@ bash apps/apple/scripts/test_logic.sh
 - The start-page words and colors against `veil-chrome` and the prototype shell.
 - The bundled app list against `veil-chrome/registry/registry.json`.
 - Content-rule JSON, tracker matches, and the referrer script.
-- Settings defaults, the wipe-on-close store, download filenames, and the refusal to delete a directory that is not VEIL's.
+- Settings defaults, the wipe-on-close store (it removes bookmarks and history and leaves Tor's runtime folder), download filenames, and the refusal to delete a directory that is not VEIL's.
 - Tor configuration: SOCKS5 on 127.0.0.1, no direct fallback, `torrc` and Arti config, bridge lines that cannot rewrite the proxy, and the WebKit proxy plan. A stand-in daemon proves a loopback port is accepted only after bootstrap, a public address is refused, and a dropped circuit pauses browsing again. `VeilLogic` checks the same gate without starting Tor.
 - The WebRTC and DNS-prefetch script stays inside the page and does not open its own connection.
 
