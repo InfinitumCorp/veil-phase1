@@ -23,11 +23,16 @@ const MAX_NOTES = 200;
 const SCALVS_TIMEOUT_MS = 100_000;
 // Scheduled questions to SCALVS.ai asked at the same time by one scheduler pass.
 const ASK_CONCURRENCY = 4;
+// SCALVS.ai takes 20 questions a minute from one person (429 beyond that).
+// Scheduled questions refused that way are asked again once its window has
+// cleared, this many times: the most tasks one person can have (50) needs two.
+const RATE_RETRY_MS = 61_000;
+const RATE_RETRIES = 3;
 
 export function createConductor({ publicUrl, issuer, clientSecret, dataDir, frameAncestors,
                                   scalvsUrl = process.env.SCALVS_INTERNAL_URL || "", scalvsToken = process.env.SCALVS_SERVICE_TOKEN || "",
                                   tickMs = 10_000, now = () => Date.now(), fetchImpl = fetch,
-                                  scalvsTimeoutMs = SCALVS_TIMEOUT_MS }) {
+                                  scalvsTimeoutMs = SCALVS_TIMEOUT_MS, rateRetryMs = RATE_RETRY_MS }) {
   const store = jsonStore(path.join(dataDir, "accounts.json"), { accounts: {} });
   // A hand-edited store without an accounts table gets an empty one; one that
   // isn't an object stops start-up (as a damaged file does), rather than every
@@ -84,8 +89,9 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
   // The Cumulus://ID subject each account belongs to, for SCALVS.ai's per-person rate limit.
   const subOf = new WeakMap();
 
+  /** {answer, limited}: `limited` means SCALVS.ai refused it for coming too soon. */
   async function askScalvs(question, sub) {
-    if (!scalvsUrl) return "SCALVS.ai isn't linked to /CNDCTR/ on this server.";
+    if (!scalvsUrl) return { answer: "SCALVS.ai isn't linked to /CNDCTR/ on this server." };
     try {
       const r = await fetchImpl(`${scalvsUrl}/api/ask`, { method: "POST", signal: AbortSignal.timeout(scalvsTimeoutMs),
         headers: { "Content-Type": "application/json", "X-Service-Token": scalvsToken, ...(sub ? { "X-On-Behalf-Of": sub } : {}) },
@@ -94,16 +100,17 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
       // Text only: JSON of another shape (null, an object for a reply) must
       // not become "[object Object]", a thrown TypeError, or "couldn't be reached".
       const text = key => (data && typeof data === "object" && typeof data[key] === "string" && data[key]) || "";
-      if (!r.ok) return `SCALVS.ai couldn't answer: ${text("error") || r.status}`;
-      return text("reply") || text("notice") || "(No answer.)";
+      if (!r.ok) return { answer: `SCALVS.ai couldn't answer: ${text("error") || r.status}`, limited: r.status === 429 };
+      return { answer: text("reply") || text("notice") || "(No answer.)" };
     } catch {
-      return "SCALVS.ai couldn't be reached.";
+      return { answer: "SCALVS.ai couldn't be reached." };
     }
   }
 
-  async function perform(acct, task) {
+  async function perform(acct, task, { mayRetry = false } = {}) {
     // Returns the activity line it logged: a scheduled task may log meanwhile,
-    // so acct.activity[0] is not necessarily this task's line.
+    // so acct.activity[0] is not necessarily this task's line. With `mayRetry`,
+    // a rate-limited question logs nothing and returns null: ask it again.
     const a = task.action;
     if (a.type === "remind") return log(acct, `Reminder: ${a.text}`, "remind");
     if (a.type === "note") {
@@ -112,7 +119,8 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
       return log(acct, `Saved note: ${a.text}`, "note");
     }
     if (a.type === "ask") {
-      const answer = await askScalvs(a.text, subOf.get(acct));
+      const { answer, limited } = await askScalvs(a.text, subOf.get(acct));
+      if (limited && mayRetry) return null;
       return log(acct, `SCALVS.ai — ${a.text}\n${answer}`, "ask");
     }
     return "";
@@ -171,12 +179,24 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     trySave();
     // Questions a few at a time, so one account's slow answer doesn't hold up
     // everyone else's, without flooding SCALVS.ai.
-    const asks = due.filter(({ task }) => task.action.type === "ask");
-    const worker = async () => {
-      for (let job = asks.shift(); job; job = asks.shift()) await perform(job.acct, job.task);
-    };
-    await Promise.all(Array.from({ length: Math.min(ASK_CONCURRENCY, asks.length) }, worker));
-    trySave();
+    let asks = due.filter(({ task }) => task.action.type === "ask");
+    for (let attempt = 0; asks.length; attempt++) {
+      // Their schedules have already moved on, so a rate-limited question
+      // that isn't asked again here is never answered. The rest go first.
+      const refused = [];
+      const worker = async () => {
+        for (let job = asks.shift(); job; job = asks.shift()) {
+          if (await perform(job.acct, job.task, { mayRetry: attempt < RATE_RETRIES }) === null) refused.push(job);
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(ASK_CONCURRENCY, asks.length) }, worker));
+      trySave();
+      if (!refused.length) break;
+      await new Promise(resolve => setTimeout(resolve, rateRetryMs));
+      // A recurring task cancelled during the wait is not asked. (A one-off
+      // left the list when it came due.)
+      asks = refused.filter(({ acct, task }) => task.next === null || acct.tasks.includes(task));
+    }
   }
   const timer = tickMs ? setInterval(() => tick().catch(err => console.error("[cndctr]", err)), tickMs) : null;
   timer?.unref();

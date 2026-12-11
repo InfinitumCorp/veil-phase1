@@ -597,3 +597,36 @@ test("an old account without notes or activity doesn't make the scheduler lose a
   assert.equal(c.account("other").activity[0].text, "Reminder: other");
   assert.deepEqual(c.account("old").activity.map(a => a.text).sort(), ["Reminder: old", "Saved note: memo"]);
 });
+
+test("scheduled questions SCALVS.ai rate-limits are asked again, not lost", async () => {
+  let allowed = 2, calls = 0;
+  const fetchImpl = async (target, init) => {
+    calls++;
+    if (allowed-- <= 0) return new Response(JSON.stringify({ error: "Too many questions." }), { status: 429 });
+    return new Response(JSON.stringify({ reply: `answer to ${JSON.parse(init.body).messages[0].content}` }), { status: 200 });
+  };
+  const { c, acct, clock } = conductor({ scalvsUrl: "http://scalvs.test", fetchImpl, rateRetryMs: 20 });
+  for (const q of ["one", "two", "three"]) await c.run(acct, `every day at 9 ask scalvs ${q}`);
+  await c.run(acct, "tomorrow at 9 ask scalvs four");
+  clock.t += 2 * 24 * 60 * 60 * 1000;
+  const before = acct.activity.length;
+  const pass = c.tick();
+  await new Promise(resolve => setTimeout(resolve, 5));
+  allowed = 10;                                        // the window clears
+  await pass;
+  const lines = acct.activity.slice(0, acct.activity.length - before).map(a => a.text);
+  assert.equal(lines.length, 4);
+  for (const q of ["one", "two", "three", "four"]) assert.ok(lines.some(l => l.endsWith(`answer to ${q}`)), q);
+  assert.equal(calls, 6);
+});
+
+test("a question that stays rate-limited is retried a few times, then reported", async () => {
+  let calls = 0;
+  const fetchImpl = async () => { calls++; return new Response(JSON.stringify({ error: "Too many questions." }), { status: 429 }); };
+  const { c, acct, clock } = conductor({ scalvsUrl: "http://scalvs.test", fetchImpl, rateRetryMs: 1 });
+  await c.run(acct, "in 5 minutes ask scalvs why");
+  clock.t += 6 * 60 * 1000;
+  await c.tick();
+  assert.equal(calls, 4);
+  assert.match(acct.activity[0].text, /couldn't answer: Too many questions/);
+});
