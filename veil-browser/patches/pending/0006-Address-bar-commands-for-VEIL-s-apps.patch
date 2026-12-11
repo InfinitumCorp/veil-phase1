@@ -17,12 +17,12 @@ VEIL-Reason: Run VEIL's apps from the address bar without leaking the request
 ---
  .../urlbar/UrlbarProvidersManager.sys.mjs     |   6 +
  .../components/veil/VeilAppCommands.sys.mjs   |  81 +++++++++++++
- .../veil/VeilUrlbarProvider.sys.mjs           | 120 ++++++++++++++++++
+ .../veil/VeilUrlbarProvider.sys.mjs           | 127 ++++++++++++++++++
  .../components/veil/content/icons/cndctr.svg  |   1 +
  .../components/veil/content/icons/scalvs.svg  |   1 +
  browser/components/veil/jar.mn                |   2 +
  browser/components/veil/moz.build             |   2 +
- 7 files changed, 213 insertions(+)
+ 7 files changed, 220 insertions(+)
  create mode 100644 browser/components/veil/VeilAppCommands.sys.mjs
  create mode 100644 browser/components/veil/VeilUrlbarProvider.sys.mjs
  create mode 100644 browser/components/veil/content/icons/cndctr.svg
@@ -134,10 +134,10 @@ index 0000000000000000000000000000000000000000..46a4f61ace7248febf243093c17e6dc4
 +}
 diff --git a/browser/components/veil/VeilUrlbarProvider.sys.mjs b/browser/components/veil/VeilUrlbarProvider.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..cf3c23a9c6067037ef01ab0ea47f56bb2febd8b2
+index 0000000000000000000000000000000000000000..9bdfbc5aff1e6b6ee18a309bb5fec3aada012cd5
 --- /dev/null
 +++ b/browser/components/veil/VeilUrlbarProvider.sys.mjs
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,127 @@
 +/* VEIL address-bar commands for Firefox's urlbar (patch 0006).
 + *
 + * Typing "@scalvs ..." or "@cndctr ..." (also "@scalus", "@conductor") shows
@@ -253,9 +253,16 @@ index 0000000000000000000000000000000000000000..cf3c23a9c6067037ef01ab0ea47f56bb
 +      return;
 +    }
 +    const win = controller.browserWindow;
-+    VeilAppCommands.run(result.payload.input, lazy.VeilBrowser.appPanelFor(win));
-+    controller.view.close();
-+    controller.input.handleRevert();
++    try {
++      // A window without a panel, or an app address the panel refuses,
++      // throws; the address bar must still close and revert.
++      VeilAppCommands.run(result.payload.input, lazy.VeilBrowser.appPanelFor(win));
++    } catch (e) {
++      console.error("VEIL: the command could not open its panel:", e);
++    } finally {
++      controller.view.close();
++      controller.input.handleRevert();
++    }
 +  }
 +}
 diff --git a/browser/components/veil/content/icons/cndctr.svg b/browser/components/veil/content/icons/cndctr.svg
