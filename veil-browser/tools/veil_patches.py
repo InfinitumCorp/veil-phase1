@@ -290,11 +290,23 @@ def new(patch_dir: Path, tag: str, subject: str) -> int:
     if tag not in TAGS:
         print(f"new: unknown tag '{tag}'", file=sys.stderr)
         return 2
+    subject = subject.strip()
+    # The subject becomes a mail header line: a line break in it would start a
+    # header or trailer of its own (a second VEIL-Tag, say).
+    if not subject or any(ord(c) < 0x20 or ord(c) == 0x7f for c in subject):
+        print("new: the subject must be one non-empty line", file=sys.stderr)
+        return 2
+    if not patch_dir.is_dir():
+        print(f"new: {patch_dir} is not a directory", file=sys.stderr)
+        return 2
     series = read_series(patch_dir) if (patch_dir / "series").exists() else []
     # After the highest number in use, not the count: a series may skip one (0005).
-    numbers = [int(m.group(1)) for m in (re.match(r"(\d+)-", p.name) for p in series) if m]
+    # Patch files not (yet) in the series count too, so none is overwritten.
+    names = [p.name for p in series] + [p.name for p in patch_dir.glob("*.patch")]
+    numbers = [int(m.group(1)) for m in (re.match(r"(\d+)-", n) for n in names) if m]
     number = max(numbers, default=0) + 1
-    slug = re.sub(r"[^a-z0-9]+", "-", subject.lower()).strip("-")[:48]
+    # A subject with no ASCII letters or digits (Russian, say) still names the file.
+    slug = re.sub(r"[^a-z0-9]+", "-", subject.lower()).strip("-")[:48].strip("-") or "patch"
     path = patch_dir / f"{number:04d}-{slug}.patch"
     reviewers = "Reviewed-by: FIRST REVIEWER <first@example.invalid>\n"
     if tag in TWO_REVIEWER_TAGS:

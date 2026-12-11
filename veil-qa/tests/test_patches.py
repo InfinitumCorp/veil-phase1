@@ -224,3 +224,36 @@ def test_new_keeps_the_last_series_entry_when_it_has_no_newline(tmp_path):
     (d / "series").write_text("0001-a.patch", encoding="utf-8")
     assert veil_patches.new(d, "chrome", "Next one") == 0
     assert (d / "series").read_text(encoding="utf-8").splitlines() == ["0001-a.patch", "0002-next-one.patch"]
+
+
+def test_new_names_a_patch_whose_subject_has_no_ascii_letters(tmp_path):
+    d = tmp_path / "patches"
+    d.mkdir()
+    assert veil_patches.new(d, "chrome", "Панель VEIL") == 0
+    assert veil_patches.new(d, "chrome", "Добавить вкладку") == 0
+    assert (d / "series").read_text(encoding="utf-8").splitlines() == ["0001-veil.patch", "0002-patch.patch"]
+    assert "Subject: [PATCH] Добавить вкладку" in (d / "0002-patch.patch").read_text(encoding="utf-8")
+
+
+def test_new_never_overwrites_a_patch_file_not_yet_in_the_series(tmp_path):
+    d = tmp_path / "patches"
+    d.mkdir()
+    (d / "series").write_text("0001-a.patch\n", encoding="utf-8")
+    (d / "0002-next-one.patch").write_text("work in progress", encoding="utf-8")
+    assert veil_patches.new(d, "chrome", "Next one") == 0
+    assert (d / "0002-next-one.patch").read_text(encoding="utf-8") == "work in progress"
+    assert (d / "0003-next-one.patch").is_file()
+
+
+def test_new_refuses_a_subject_that_would_add_header_lines(tmp_path, capsys):
+    d = tmp_path / "patches"
+    d.mkdir()
+    for subject in ("Fix\nVEIL-Tag: network", "Fix\rX", "   ", ""):
+        assert veil_patches.new(d, "chrome", subject) == 2
+    assert list(d.iterdir()) == []
+    assert "one non-empty line" in capsys.readouterr().err
+
+
+def test_new_reports_a_missing_patch_directory(tmp_path, capsys):
+    assert veil_patches.new(tmp_path / "nope", "chrome", "Next one") == 2
+    assert "not a directory" in capsys.readouterr().err
