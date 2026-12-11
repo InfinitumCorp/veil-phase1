@@ -240,3 +240,18 @@ def test_registry_commit_date_does_not_depend_on_the_builders_time_zone(root, tm
                                check=True).stdout.strip())
         subprocess.run(["git", "-C", str(repo), "reset", "-q", "--hard", "HEAD~1"], check=True)
     assert len(ids) == 1, "the registry commit id changed with the builder's time zone"
+
+
+def test_build_target_must_match_a_whole_make_target(root, tmp_path):
+    """"linux" is not "release-linux-x86_64": grep -w broke words at "-"."""
+    work, env = _fake_tbb(tmp_path)
+    for target in ("linux", "x86_64", "linux-x86"):
+        r = run(root / "veil-build" / "build.sh", env, target)
+        assert r.returncode == 1 and "has no target" in r.stderr, (target, r.stderr)
+    # A long help listing (make writing more than a pipe holds) still finds it.
+    (tmp_path / "bin" / "make").write_text(
+        '#!/usr/bin/env bash\n'
+        'if [[ "$3" == help ]]; then echo "release-linux-x86_64"; for i in $(seq 1 20000); do echo "other-target-$i  some help text"; done; exit 0; fi\n'
+        'echo "built $3 $RANDOM" > "$2/release/veil-$3.tar.xz"\n', encoding="utf-8", newline="\n")
+    r = run(root / "veil-build" / "build.sh", env, "linux-x86_64")
+    assert r.returncode == 0, r.stderr
