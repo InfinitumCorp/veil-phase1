@@ -12,7 +12,7 @@ import url from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "../../..");
-const { createCumulusID, validateRegistration, hashPassword, checkPassword, checkClients } = await import(url.pathToFileURL(path.join(root, "cumulus-id/server.mjs")).href);
+const { createCumulusID, validateRegistration, hashPassword, checkPassword, hashPasswordAsync, checkPasswordAsync, checkClients } = await import(url.pathToFileURL(path.join(root, "cumulus-id/server.mjs")).href);
 const { CumulusID } = await import(url.pathToFileURL(path.join(root, "veil-browser/src/VeilCumulusID.sys.mjs")).href);
 const { verifyJwt } = await import(url.pathToFileURL(path.join(root, "infinitum-common/jwt.mjs")).href);
 
@@ -174,6 +174,42 @@ test("repeated wrong passwords are rate limited", async () => {
   assert.equal(status, 429);
 });
 
+test("wrong passwords sent all at once are still limited to five", async () => {
+  const b = browser();
+  await register(b, { email: "burst@example.com" });
+  b.jar.delete("cid_sid");
+  const page = await (await b.go(`${issuer}/login`)).text();
+  const csrf = b.field(page, "csrf");
+  const statuses = await Promise.all(Array.from({ length: 12 }, () =>
+    b.post(`${issuer}/login`, { csrf, email: "burst@example.com", password: "wrong password!" }).then(r => r.status)));
+  assert.equal(statuses.filter(s => s === 401).length, 5, String(statuses));
+  assert.equal(statuses.filter(s => s === 429).length, 7, String(statuses));
+});
+
+test("a sign-in does not hold up other requests while the password is checked", async () => {
+  const b = browser();
+  const page = await (await b.go(`${issuer}/login`)).text();
+  const csrf = b.field(page, "csrf");
+  const logins = Array.from({ length: 8 }, (_, i) =>
+    b.post(`${issuer}/login`, { csrf, email: `stall-${i}@example.com`, password: "wrong password!" }));
+  const t0 = Date.now();
+  const ticks = [];
+  const timer = setInterval(() => ticks.push(Date.now()), 5);
+  await Promise.all(logins);
+  clearInterval(timer);
+  // With scryptSync the loop froze for each check in turn; on the thread
+  // pool the timer keeps firing.
+  const gaps = ticks.map((t, i) => t - (i ? ticks[i - 1] : t0));
+  assert.ok(Math.max(...gaps) < 250, `event loop stalled ${Math.max(...gaps)} ms`);
+});
+
+test("two sign-ups for one email sent together make one account", async () => {
+  const b1 = browser(), b2 = browser();
+  const rs = await Promise.all([register(b1, { email: "twice@example.com" }), register(b2, { email: "twice@example.com" })]);
+  assert.deepEqual(rs.map(r => r.status).sort(), [303, 400]);
+  assert.equal(Object.values(_internal.users()).filter(u => u && u.email === "twice@example.com").length, 1);
+});
+
 test("an over-long email at sign-in is refused and not kept in the failure record", async () => {
   const b = browser();
   const before = _internal.failures.size;
@@ -198,6 +234,18 @@ test("passwords are stored as scrypt hashes, never in the clear", () => {
   const h = hashPassword("another long password");
   assert.ok(checkPassword("another long password", h));
   assert.ok(!checkPassword("wrong", h));
+});
+
+test("the async password helpers agree with the sync ones", async () => {
+  const h = await hashPasswordAsync("another long password");
+  assert.match(h, /^scrypt\$16384\$8\$1\$/);
+  assert.ok(checkPassword("another long password", h));
+  assert.ok(await checkPasswordAsync("another long password", hashPassword("another long password")));
+  assert.equal(await checkPasswordAsync("wrong", h), false);
+  const [, N, r, p, salt] = h.split("$");
+  for (const stored of [`scrypt$${N}$${r}$${p}$${salt}$`, `scrypt$3$${r}$${p}$${salt}$${"A".repeat(43)}`, "", undefined, null]) {
+    assert.equal(await checkPasswordAsync("anything at all", stored), false, String(stored));
+  }
 });
 
 test("a damaged password record never verifies and never throws", () => {
