@@ -255,3 +255,24 @@ test("a truncated list is rejected and does not become a block", () => {
   assert.throws(() => parseGeoSite(Uint8Array.from([0x0a, 0x0f])), GeoDataError);
   assert.equal(decide({ hostname: "ads.example", geosite: { lists: new Map() }, extraBlocking: true }).block, false);
 });
+
+test("a regex that would backtrack badly in JavaScript is dropped (v2fly writes them for linear-time RE2)", () => {
+  const risky = [
+    "^(a+)+$", "^(a|aa)*$", "^(?:x*)+y$", "^([a-z0-9-]+\\.){2,}x$", "^(a?b)+$",
+    "^a*a*a*a*b$", "ad.*x.*\\.com", `^${"a?".repeat(18)}${"a".repeat(18)}$`, "^(a)\\1$", "^(?=a)a", "^(?!a)b", "^(?<=a)b", "^(?<n>a)\\k<n>$",
+  ];
+  const safe = [
+    "^(.+\\.)?ad[sx]?\\d*\\.example\\.com$",
+    "^adservice\\.google\\.([a-z]{2}|com?)(\\.[a-z]{2})?$",
+    "^a{2}(b+)?$", "ad.*\\.com", "^(?:ads|track)\\d{1,3}\\.test$", "^[(+*]+x$", "^a\\+{2,3}$",
+  ];
+  const geosite = parseGeoSite(siteList([...risky, ...safe].map(value => ["category-ads-all", 1, value])));
+  assert.deepEqual(geosite.lists.get("category-ads-all").map(rule => rule.value), safe);
+  // The classic one no longer stalls a check on a hostname a page chose.
+  const alone = parseGeoSite(siteList([["category-ads-all", 1, "^(a+)+$"]]));
+  const started = Date.now();
+  assert.equal(decide({ hostname: `${"a".repeat(40)}b`, geosite: alone, extraBlocking: true }).block, false);
+  assert.ok(Date.now() - started < 1000);
+  assert.equal(decide({ hostname: "ads7.example.com", geosite, extraBlocking: true }).block, true);
+  assert.equal(decide({ hostname: "adservice.google.co.uk", geosite, extraBlocking: true }).block, true);
+});

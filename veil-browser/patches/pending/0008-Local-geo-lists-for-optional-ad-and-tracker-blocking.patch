@@ -16,17 +16,17 @@ and writes a gitignored cache.
 VEIL-Tag: chrome
 VEIL-Reason: Optional local ad blocking must not weaken Tor
 ---
- browser/components/veil/VeilGeoData.sys.mjs | 344 ++++++++++++++++++++
+ browser/components/veil/VeilGeoData.sys.mjs | 434 ++++++++++++++++++++
  browser/components/veil/moz.build           |   1 +
- 2 files changed, 345 insertions(+)
+ 2 files changed, 435 insertions(+)
  create mode 100644 browser/components/veil/VeilGeoData.sys.mjs
 
 diff --git a/browser/components/veil/VeilGeoData.sys.mjs b/browser/components/veil/VeilGeoData.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..00a3e28f3684ea7659644bc65b31a17d0359a077
+index 0000000000000000000000000000000000000000..d41395d81a007f24fb4fe2e4b570045e23a841ae
 --- /dev/null
 +++ b/browser/components/veil/VeilGeoData.sys.mjs
-@@ -0,0 +1,344 @@
+@@ -0,0 +1,434 @@
 +/* Local geo lists for VEIL.
 + *
 + * geoip.dat and geosite.dat are read as bytes the caller already has.
@@ -174,8 +174,98 @@ index 0000000000000000000000000000000000000000..00a3e28f3684ea7659644bc65b31a17d
 +  return re ? { type, value, re } : null;
 +}
 +
++// v2fly writes its regexes for RE2, which runs in linear time. JavaScript
++// backtracks, so a pattern that is harmless in RE2 can take seconds or
++// longer on a hostname a page chose ("^(a+)+$" against 28 a's and a "b").
++// Such a pattern is dropped, like one that does not compile:
++//  - a group repeated by *, + or {n,} / {n,m} (m > 1) whose body holds a
++//    quantifier or an alternation (exponential backtracking);
++//  - a pattern whose quantifiers together allow too many ways to split a
++//    hostname (polynomial): each quantifier counts as the number of lengths
++//    it may take (a hostname is at most 253 characters, so *, + and {n,}
++//    count 254 and ? counts 2), the counts are multiplied, and a pattern
++//    not anchored with ^ is also tried at every start (another 254);
++//  - a backreference or a lookaround, which RE2 does not have.
++// The bound lets an anchored pattern hold two unbounded quantifiers and two
++// ?s (^(.+\.)?ad[sx]?\d*\.example\.com$) and stays near 50 ms at worst.
++const HOST_LENGTHS = 254;
++const MAX_REGEX_COST = HOST_LENGTHS * HOST_LENGTHS * 4;
++
++function quantifierAt(pattern, i) {
++  const c = pattern[i];
++  if (c === "*" || c === "+") return { end: i + 1, repeats: true, ways: HOST_LENGTHS };
++  if (c === "?") return { end: i + 1, repeats: false, ways: 2 };
++  if (c === "{") {
++    const m = /^\{(\d+)(,(\d*))?\}/.exec(pattern.slice(i));
++    if (!m) return null;
++    const min = Number(m[1]);
++    const max = m[2] === undefined ? min : (m[3] === "" ? Infinity : Number(m[3]));
++    const ways = Math.min(HOST_LENGTHS, Math.max(1, max - min + 1));
++    return { end: i + m[0].length, repeats: max > 1, ways };
++  }
++  return null;
++}
++
++function backtracksBadly(pattern) {
++  if (/\\[1-9]|\\k<|\(\?<?[=!]/.test(pattern)) return true;
++  const stack = [{ inner: false }];
++  let cost = pattern.startsWith("^") ? 1 : HOST_LENGTHS;
++  let i = 0;
++  const afterAtom = (from, innerOfAtom) => {
++    // from: index just after an atom; innerOfAtom: the atom holds a quantifier.
++    let q = quantifierAt(pattern, from);
++    if (!q) return { next: from, bad: false };
++    cost *= q.ways;
++    const bad = q.repeats && innerOfAtom;
++    stack[stack.length - 1].inner = true;
++    let next = q.end;
++    if (pattern[next] === "?") next++; // lazy modifier
++    return { next, bad };
++  };
++  while (i < pattern.length) {
++    const c = pattern[i];
++    if (c === "\\") {
++      const r = afterAtom(i + 2, false);
++      if (r.bad) return true;
++      i = r.next;
++    } else if (c === "[") {
++      let j = i + 1;
++      if (pattern[j] === "^") j++;
++      if (pattern[j] === "]") j++;
++      while (j < pattern.length && pattern[j] !== "]") j += pattern[j] === "\\" ? 2 : 1;
++      const r = afterAtom(j + 1, false);
++      if (r.bad) return true;
++      i = r.next;
++    } else if (c === "(") {
++      stack.push({ inner: false });
++      i++;
++      if (pattern[i] === "?") {
++        // (?:...) or (?<name>...): skip the group's prefix, not a quantifier.
++        const m = /^\?(:|<[A-Za-z_][A-Za-z0-9_]*>|P<[A-Za-z_][A-Za-z0-9_]*>)/.exec(pattern.slice(i));
++        i += m ? m[0].length : 1;
++      }
++    } else if (c === ")") {
++      const group = stack.length > 1 ? stack.pop() : { inner: false };
++      if (group.inner) stack[stack.length - 1].inner = true;
++      const r = afterAtom(i + 1, group.inner);
++      if (r.bad) return true;
++      i = r.next;
++    } else if (c === "|") {
++      stack[stack.length - 1].inner = true;
++      i++;
++    } else {
++      const r = afterAtom(i + 1, false);
++      if (r.bad) return true;
++      i = r.next;
++    }
++    if (cost > MAX_REGEX_COST) return true;
++  }
++  return false;
++}
++
 +function compileRegex(pattern) {
 +  if (pattern.length > 128) return null;
++  if (backtracksBadly(pattern)) return null;
 +  try {
 +    return new RegExp(pattern);
 +  } catch {
