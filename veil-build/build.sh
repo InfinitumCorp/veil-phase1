@@ -27,7 +27,11 @@ echo "==> building $TARGET on channel $CHANNEL"
 # tor-browser-build exposes make targets per channel and platform; the exact
 # target name is checked against `make help` so a renamed target fails loudly.
 MAKE_TARGET="$CHANNEL-$TARGET"
-if ! make -C "$TBB" help 2>/dev/null | grep -qw -- "$MAKE_TARGET"; then
+# The help text is read in full first: with pipefail, grep -q leaving early can
+# make `make` die of SIGPIPE and fail a target that exists. The name must stand
+# alone, not as the start of a longer target (grep -w counts "-" as a break).
+HELP_TEXT="$(make -C "$TBB" help 2>/dev/null)" || HELP_TEXT=""
+if ! grep -Eq -- "(^|[[:space:]])${MAKE_TARGET}(:|[[:space:]]|\$)" <<<"$HELP_TEXT"; then
   echo "tor-browser-build has no target '$MAKE_TARGET'; check 'make -C $TBB help'" >&2
   exit 1
 fi

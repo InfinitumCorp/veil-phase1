@@ -271,3 +271,46 @@ def test_a_failed_bootstrap_leaves_no_old_pin(root, tmp_path):
     r = run(copy / "veil-build" / "bootstrap.sh", {"WORK_DIR": str(work)}, "--skip-verify")
     assert r.returncode != 0
     assert not (work / "pin.lock").exists()
+
+
+def test_build_target_must_stand_alone_in_make_help(root, tmp_path):
+    """A longer target that merely starts with the name ("release-linux-x86_64-asan")
+    is not the target; "name: description" lines and the bare name are."""
+    work, env = _fake_tbb(tmp_path)
+    make = tmp_path / "bin" / "make"
+    for help_line, ok in (("release-linux-x86_64-asan: sanitizer build", False),
+                          ("release-linux-x86_64: Linux x86_64 build", True),
+                          ("  release-linux-x86_64", True)):
+        make.write_text(
+            '#!/usr/bin/env bash\n'
+            f'if [[ "$3" == help ]]; then echo "{help_line}"; exit 0; fi\n'
+            'echo "built $3 $RANDOM" > "$2/release/veil-$3.tar.xz"\n', encoding="utf-8", newline="\n")
+        r = run(root / "veil-build" / "build.sh", env, "linux-x86_64")
+        assert (r.returncode == 0) == ok, (help_line, r.stderr)
+        if not ok:
+            assert "has no target 'release-linux-x86_64'" in r.stderr
+
+
+def test_build_reads_a_long_make_help_without_sigpipe(root, tmp_path):
+    """With pipefail, `make help | grep -q` failed when grep stopped reading before
+    make had written everything (make dies of SIGPIPE)."""
+    work, env = _fake_tbb(tmp_path)
+    (tmp_path / "bin" / "make").write_text(
+        '#!/usr/bin/env bash\n'
+        'if [[ "$3" == help ]]; then echo "release-linux-x86_64"; '
+        'for i in $(seq 3000); do echo "other-target-$i: padding padding padding"; done; exit 0; fi\n'
+        'echo "built $3 $RANDOM" > "$2/release/veil-$3.tar.xz"\n', encoding="utf-8", newline="\n")
+    r = run(root / "veil-build" / "build.sh", env, "linux-x86_64")
+    assert r.returncode == 0, r.stderr
+
+
+def test_bootstrap_dates_the_registry_commit_with_a_real_git_date(root):
+    """The registry commit copies the date of the commit below it, time zone included;
+    a format git doesn't know ("%cz") left the zone to the builder's own clock."""
+    text = (root / "veil-build" / "bootstrap.sh").read_text(encoding="utf-8")
+    line = next(l for l in text.splitlines() if l.strip().startswith("REGISTRY_DATE="))
+    args = line.split("log -1 ", 1)[1].split(" HEAD", 1)[0].split()
+    out = subprocess.run(["git", "-C", str(root), "log", "-1", *args, "HEAD"],
+                         capture_output=True, text=True, check=True).stdout.strip()
+    import re
+    assert re.fullmatch(r"\d+ [+-]\d{4}", out), out
