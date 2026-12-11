@@ -9,7 +9,7 @@
 // SCALVS.ai (asks on your behalf and posts the answer).
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { json, readBody, jsonStore, randomToken, listen } from "../../infinitum-common/http.mjs";
+import { json, readBody, jsonStore, randomToken, listen, runMain } from "../../infinitum-common/http.mjs";
 import { createInfinitumApp } from "../../infinitum-common/app-server.mjs";
 import { parseCommand, nextRun, describeSchedule, describeAction, validTimeZone, HELP } from "./commands.mjs";
 
@@ -261,11 +261,18 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const port = Number(process.env.CNDCTR_PORT || 8402);
-  const { server } = createConductor({
-    publicUrl: process.env.CNDCTR_URL || `http://localhost:${port}`, issuer: process.env.CID_ISSUER || "http://localhost:8400",
-    clientSecret: process.env.CNDCTR_CLIENT_SECRET, dataDir: process.env.CNDCTR_DATA || path.join(HERE, "data"),
-    frameAncestors: process.env.FRAME_ANCESTORS || "'none'",
+  runMain("cndctr", async () => {
+    const port = Number(process.env.CNDCTR_PORT || 8402);
+    const conductor = createConductor({
+      publicUrl: process.env.CNDCTR_URL || `http://localhost:${port}`, issuer: process.env.CID_ISSUER || "http://localhost:8400",
+      clientSecret: process.env.CNDCTR_CLIENT_SECRET, dataDir: process.env.CNDCTR_DATA || path.join(HERE, "data"),
+      frameAncestors: process.env.FRAME_ANCESTORS || "'none'",
+    });
+    try {
+      console.log(`/CNDCTR/ on port ${await listen(conductor.server, port)}`);
+    } catch (err) {
+      conductor.stop();             // the scheduler would otherwise keep the process alive
+      throw err;
+    }
   });
-  listen(server, port).then(p => console.log(`/CNDCTR/ on port ${p}`));
 }

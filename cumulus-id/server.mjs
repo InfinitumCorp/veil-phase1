@@ -23,7 +23,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   createApp, html, json, redirect, send, cookie, readBody, escapeHtml, DEFAULT_CSP,
-  signer, persistentSecret, jsonStore, randomToken, listen,
+  signer, persistentSecret, jsonStore, randomToken, listen, runMain,
 } from "../infinitum-common/http.mjs";
 import { loadSigningKey, signJwt } from "../infinitum-common/jwt.mjs";
 
@@ -497,10 +497,15 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
 
 // Run directly: node cumulus-id/server.mjs  (configure with CID_* environment variables)
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const port = Number(process.env.CID_PORT || 8400);
-  const issuer = process.env.CID_ISSUER || `http://localhost:${port}`;
-  const clients = JSON.parse(process.env.CID_CLIENTS || "[]");
-  const { server } = createCumulusID({ issuer, dataDir: process.env.CID_DATA || path.join(HERE, "data"), clients,
-    frameAncestors: process.env.CID_FRAME_ANCESTORS || "'none'" });
-  listen(server, port).then(p => console.log(`Cumulus://ID on ${issuer} (port ${p})`));
+  runMain("cumulus-id", async () => {
+    const port = Number(process.env.CID_PORT || 8400);
+    const issuer = process.env.CID_ISSUER || `http://localhost:${port}`;
+    let clients;
+    try { clients = JSON.parse(process.env.CID_CLIENTS || "[]"); } catch {
+      throw new Error("CID_CLIENTS is not valid JSON");
+    }
+    const { server } = createCumulusID({ issuer, dataDir: process.env.CID_DATA || path.join(HERE, "data"), clients,
+      frameAncestors: process.env.CID_FRAME_ANCESTORS || "'none'" });
+    console.log(`Cumulus://ID on ${issuer} (port ${await listen(server, port)})`);
+  });
 }

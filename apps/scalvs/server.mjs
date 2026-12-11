@@ -10,7 +10,7 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { json, readBody, listen } from "../../infinitum-common/http.mjs";
+import { json, readBody, listen, runMain } from "../../infinitum-common/http.mjs";
 import { createInfinitumApp } from "../../infinitum-common/app-server.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -170,11 +170,13 @@ export function createScalvs({ publicUrl, issuer, clientSecret, dataDir, frameAn
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const port = Number(process.env.SCALVS_PORT || 8401);
-  const { server } = createScalvs({
-    publicUrl: process.env.SCALVS_URL || `http://localhost:${port}`, issuer: process.env.CID_ISSUER || "http://localhost:8400",
-    clientSecret: process.env.SCALVS_CLIENT_SECRET, dataDir: process.env.SCALVS_DATA || path.join(HERE, "data"),
-    frameAncestors: process.env.FRAME_ANCESTORS || "'none'",
+  runMain("scalvs", async () => {
+    const port = Number(process.env.SCALVS_PORT || 8401);
+    const { server } = createScalvs({
+      publicUrl: process.env.SCALVS_URL || `http://localhost:${port}`, issuer: process.env.CID_ISSUER || "http://localhost:8400",
+      clientSecret: process.env.SCALVS_CLIENT_SECRET, dataDir: process.env.SCALVS_DATA || path.join(HERE, "data"),
+      frameAncestors: process.env.FRAME_ANCESTORS || "'none'",
+    });
+    console.log(`SCALVS.ai on port ${await listen(server, port)}`);
   });
-  listen(server, port).then(p => console.log(`SCALVS.ai on port ${p}`));
 }

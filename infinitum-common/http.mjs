@@ -239,3 +239,18 @@ export function listen(server, port, host = process.env.INFINITUM_LISTEN_HOST ||
     });
   });
 }
+
+/**
+ * Run a service's start-up when its file is run directly. A bad setting (a
+ * client list that isn't JSON, a missing secret) or a port in use prints one
+ * line naming the service and exits 1, instead of a stack trace from an
+ * uncaught error or an unhandled rejection.
+ */
+export async function runMain(name, start) {
+  try {
+    await start();
+  } catch (err) {
+    console.error(`${name}: ${err?.message || err}`);
+    process.exitCode = 1;
+  }
+}
