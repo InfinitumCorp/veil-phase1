@@ -630,3 +630,9 @@ test("a question that stays rate-limited is retried a few times, then reported",
   assert.equal(calls, 4);
   assert.match(acct.activity[0].text, /couldn't answer: Too many questions/);
 });
+
+test("cutting a long message never leaves half an emoji", () => {
+  const { messages } = cleanMessages([{ role: "user", content: "x".repeat(3999) + "\u{1F600}tail" }]);
+  assert.equal(messages[0].content.length, 4000);
+  assert.equal(messages[0].content.isWellFormed(), true);
+});
