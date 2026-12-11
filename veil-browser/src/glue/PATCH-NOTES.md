@@ -23,6 +23,7 @@ Cut against tor-browser `1f8c6d9758e139aee1da08d170fe59a5b4580e87`
 | 0005 | update | VEIL's MAR certificates replace Tor's in `toolkit/mozapps/update/updater` | **not cut yet**: needs the certificates from VEIL's key ceremony |
 | 0006 | chrome | `@scalvs` / `@cndctr` address-bar commands | `urlbar/UrlbarProvidersManager.sys.mjs` (`localProviderModules`) |
 | 0007 | network | Optional VEIL VPN in front of Tor, off unless `veil.vpn.enabled` | `000-tor-browser.js` (one default pref), `browser/components/veil` modules. No chrome |
+| 0008 | chrome | `VeilGeoData` (local geo lists; extra ad and tracker blocking is off by default). The module only: no browser code calls it yet | `browser/components/veil` modules |
 
 `veil-build/patches/pending/0001` makes tor-browser-build build the VEIL branch
 (by commit, from `rbm.local.conf` written by bootstrap.sh) with VEIL's update URL
