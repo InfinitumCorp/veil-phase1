@@ -117,7 +117,14 @@ export function cidClient({ issuer, clientId, clientSecret, redirectUri, secret,
     return { sub: s.sub, name: typeof s.name === "string" ? s.name : "", email: typeof s.email === "string" ? s.email : "" };
   }
 
+  // Sign-out is a plain link (GET), so another site could send a visitor's
+  // browser here and sign them out. Browsers say where a request came from
+  // in Sec-Fetch-Site: only the app's own pages ("same-origin") and an
+  // address typed or bookmarked by the user ("none") sign out. A browser
+  // that sends no such header is let through.
   function logout(req, res) {
+    const site = req?.headers?.["sec-fetch-site"];
+    if (site !== undefined && site !== "same-origin" && site !== "none") return redirect(res, "/");
     redirect(res, "/", { "Set-Cookie": cookie(SESSION_COOKIE, "", { maxAge: 0, secure }) });
   }
 

@@ -185,6 +185,25 @@ test("a popup sign-in ends on the page that tells the panel to reload, and sign-
   assert.ok(setCookies(out).some(c => /^app_session=;.*Max-Age=0/.test(c)));
 });
 
+test("sign-out works from the app's own pages and a typed address, not from another site", () => {
+  // GET /auth/logout is a plain link: any other site could send a visitor's
+  // browser there (a link, a redirect, an <img>) and sign them out.
+  const auth = cidClient({ issuer, clientId: "app", clientSecret: "s", redirectUri: "https://app.example.test/cb", secret: "test-secret" });
+  const signOut = headers => { const res = fakeRes(); auth.logout({ headers }, res); return res; };
+  const cleared = res => setCookies(res).some(c => /^app_session=;.*Max-Age=0/.test(c));
+  for (const headers of [{ "sec-fetch-site": "same-origin" }, { "sec-fetch-site": "none" }, {}]) {
+    const res = signOut(headers);
+    assert.equal(res.status, 303);
+    assert.ok(cleared(res), JSON.stringify(headers));
+  }
+  for (const site of ["cross-site", "same-site", "bogus"]) {
+    const res = signOut({ "sec-fetch-site": site });
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.location, "/");
+    assert.ok(!cleared(res), site);
+  }
+});
+
 test("a signing key Cumulus://ID withdraws stops being trusted once the cached keys are old", async () => {
   // The keys were cached for the life of the process: a key rotated out
   // after a leak kept signing valid sessions until the app was restarted.
