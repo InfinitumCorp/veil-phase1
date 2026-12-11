@@ -20,7 +20,7 @@ const guard = await import(url.pathToFileURL(path.join(root, "veil-browser/src/V
 
 const {
   VeilVpnController, planEndpoint, parseServerList, leakProblems, hostAllowed,
-  assertDirectoryUrl, PUBLIC_DIRECTORY, VpnError,
+  assertDirectoryUrl, PUBLIC_DIRECTORY, VpnError, chooseTransport,
 } = vpn;
 const { startBridge, buffered, encodeClientHandshake, readClientHandshake, encodeServerHandshake, readServerHandshake, encodeChunk, readChunk } = tunnel;
 
@@ -271,6 +271,22 @@ test("the public server list yields a dialable node host from its id", () => {
     servers: [{ host: "vpn-use2.infinitumveilvpn.app", modes: ["wireguard", "ikev2", "openvpn"] }],
   });
   assert.deepEqual(onlyWireGuard, []);
+});
+
+test("directory modes named after Object members and out-of-range ports are not taken", () => {
+  // JSON.parse makes "__proto__" an own key, as the directory's JSON would.
+  const rows = JSON.parse(`{"servers":[{"host":"vpn-use2.infinitumveilvpn.app",
+    "modes":["__proto__","constructor","toString","hasOwnProperty"],"transports":["valueOf",{"protocol":"__proto__"}]}]}`);
+  assert.deepEqual(parseServerList(rows), []);
+  assert.equal(chooseTransport(parseServerList(rows), "constructor"), null);
+
+  const big = parseServerList({ servers: [{ host: "vpn-use2.infinitumveilvpn.app",
+    modes: [{ protocol: "proxy", port: 65536 }, { protocol: "ss2022", port: 70000 }] }] });
+  assert.deepEqual(big.map(e => e.port), [443, 16080]);
+  const odd = parseServerList({ servers: [{ host: "vpn-use2.infinitumveilvpn.app", proxy: { port: { toString: null } } }] });
+  assert.equal(odd[0].port, 443);
+  const kept = parseServerList({ servers: [{ host: "vpn-use2.infinitumveilvpn.app", modes: [{ protocol: "proxy", port: "8443" }] }] });
+  assert.equal(kept[0].port, 8443);
 });
 
 test("a directory entry can select Shadowsocks 2022 without dialing VLESS", () => {

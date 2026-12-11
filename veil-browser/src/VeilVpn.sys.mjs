@@ -170,7 +170,10 @@ const TRANSPORT_ALIAS = Object.freeze({
 
 function asTransport(value) {
   if (typeof value !== "string") return null;
-  return TRANSPORT_ALIAS[value.trim().toLowerCase()] || null;
+  const key = value.trim().toLowerCase();
+  // Own keys only: "__proto__", "constructor" or "toString" from the
+  // directory would otherwise name Object.prototype's members.
+  return Object.hasOwn(TRANSPORT_ALIAS, key) ? TRANSPORT_ALIAS[key] : null;
 }
 
 function str(value) {
@@ -228,7 +231,9 @@ export function parseServerList(json, { allowLoopback = false } = {}) {
       if (!name || supported.includes(name)) continue;
       const fromRow = typeof mode === "object" && mode ? mode : null;
       const nested = name === "shadowsocks-2022" ? (row.shadowsocks2022 || row.shadowsocks_2022) : row.proxy;
-      const port = Number(fromRow?.port ?? nested?.port ?? (name === "http-connect" ? row.proxyPort : row.ssPort) ?? 0);
+      const given = fromRow?.port ?? nested?.port ?? (name === "http-connect" ? row.proxyPort : row.ssPort) ?? 0;
+      // Numbers and numeric strings only: Number() of an object can throw.
+      const port = typeof given === "number" || typeof given === "string" ? Number(given) : 0;
       const method = str(fromRow?.method || nested?.method || "");
       supported.push(name);
       out.push({
@@ -236,7 +241,8 @@ export function parseServerList(json, { allowLoopback = false } = {}) {
         host,
         address,
         transport: name,
-        port: Number.isInteger(port) && port > 0 ? port : PUBLISHED_PORT[name],
+        // A port outside 1-65535 is not one; the published port is used.
+        port: Number.isInteger(port) && port > 0 && port <= 65535 ? port : PUBLISHED_PORT[name],
         method: method || (name === "shadowsocks-2022" ? "2022-blake3-aes-256-gcm" : ""),
       });
     }

@@ -16,11 +16,11 @@ VEIL-Reason: VEIL VPN must be optional, Tor must stay in front of every site, an
 ---
  browser/app/profile/000-tor-browser.js        |   4 +
  browser/components/veil/VeilBrowser.sys.mjs   |   4 +
- browser/components/veil/VeilVpn.sys.mjs       | 834 ++++++++++++++++++
+ browser/components/veil/VeilVpn.sys.mjs       | 840 ++++++++++++++++++
  browser/components/veil/VeilVpnBlake3.sys.mjs | 153 ++++
  browser/components/veil/VeilVpnTunnel.sys.mjs | 497 ++++++++++++
  browser/components/veil/moz.build             |   3 +
- 6 files changed, 1495 insertions(+)
+ 6 files changed, 1501 insertions(+)
  create mode 100644 browser/components/veil/VeilVpn.sys.mjs
  create mode 100644 browser/components/veil/VeilVpnBlake3.sys.mjs
  create mode 100644 browser/components/veil/VeilVpnTunnel.sys.mjs
@@ -76,10 +76,10 @@ index 854b57d4972b8f0b0d5f914c7feb163568c710ed..9b3d6b8cbe887b2b81a9ca371afc67d0
  };
 diff --git a/browser/components/veil/VeilVpn.sys.mjs b/browser/components/veil/VeilVpn.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..134b282da5f89405812525662ff9f699519997db
+index 0000000000000000000000000000000000000000..dea6bb524e201f12a5bcbdc05ce1e1f980c7fec6
 --- /dev/null
 +++ b/browser/components/veil/VeilVpn.sys.mjs
-@@ -0,0 +1,834 @@
+@@ -0,0 +1,840 @@
 +/* Optional VEIL VPN in front of Tor. Off unless veil.vpn.enabled is exactly
 + * true. While it is off this module does not open a socket, fetch a directory,
 + * or change Tor. While it is on, Tor's own upstream proxy is the loopback
@@ -252,7 +252,10 @@ index 0000000000000000000000000000000000000000..134b282da5f89405812525662ff9f699
 +
 +function asTransport(value) {
 +  if (typeof value !== "string") return null;
-+  return TRANSPORT_ALIAS[value.trim().toLowerCase()] || null;
++  const key = value.trim().toLowerCase();
++  // Own keys only: "__proto__", "constructor" or "toString" from the
++  // directory would otherwise name Object.prototype's members.
++  return Object.hasOwn(TRANSPORT_ALIAS, key) ? TRANSPORT_ALIAS[key] : null;
 +}
 +
 +function str(value) {
@@ -310,7 +313,9 @@ index 0000000000000000000000000000000000000000..134b282da5f89405812525662ff9f699
 +      if (!name || supported.includes(name)) continue;
 +      const fromRow = typeof mode === "object" && mode ? mode : null;
 +      const nested = name === "shadowsocks-2022" ? (row.shadowsocks2022 || row.shadowsocks_2022) : row.proxy;
-+      const port = Number(fromRow?.port ?? nested?.port ?? (name === "http-connect" ? row.proxyPort : row.ssPort) ?? 0);
++      const given = fromRow?.port ?? nested?.port ?? (name === "http-connect" ? row.proxyPort : row.ssPort) ?? 0;
++      // Numbers and numeric strings only: Number() of an object can throw.
++      const port = typeof given === "number" || typeof given === "string" ? Number(given) : 0;
 +      const method = str(fromRow?.method || nested?.method || "");
 +      supported.push(name);
 +      out.push({
@@ -318,7 +323,8 @@ index 0000000000000000000000000000000000000000..134b282da5f89405812525662ff9f699
 +        host,
 +        address,
 +        transport: name,
-+        port: Number.isInteger(port) && port > 0 ? port : PUBLISHED_PORT[name],
++        // A port outside 1-65535 is not one; the published port is used.
++        port: Number.isInteger(port) && port > 0 && port <= 65535 ? port : PUBLISHED_PORT[name],
 +        method: method || (name === "shadowsocks-2022" ? "2022-blake3-aes-256-gcm" : ""),
 +      });
 +    }
