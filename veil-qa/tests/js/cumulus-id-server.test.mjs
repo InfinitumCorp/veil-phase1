@@ -174,6 +174,21 @@ test("repeated wrong passwords are rate limited", async () => {
   assert.equal(status, 429);
 });
 
+test("an over-long email at sign-in is refused and not kept in the failure record", async () => {
+  const b = browser();
+  const before = _internal.failures.size;
+  const long = `${"a".repeat(60 * 1024)}@example.com`;
+  const page = await (await b.go(`${issuer}/login`)).text();
+  const r = await b.post(`${issuer}/login`, { csrf: b.field(page, "csrf"), email: long, password: "wrong password!" });
+  assert.equal(r.status, 401);
+  assert.equal(_internal.failures.size, before);
+  assert.ok(![..._internal.failures.keys()].some(k => k.length > 254));
+  // A normal unknown address is still counted.
+  const page2 = await (await b.go(`${issuer}/login`)).text();
+  await b.post(`${issuer}/login`, { csrf: b.field(page2, "csrf"), email: "nobody-here@example.com", password: "wrong password!" });
+  assert.ok(_internal.failures.has("nobody-here@example.com"));
+});
+
 test("passwords are stored as scrypt hashes, never in the clear", () => {
   const users = JSON.parse(fs.readFileSync(path.join(dataDir, "users.json"), "utf8")).users;
   for (const u of Object.values(users)) {

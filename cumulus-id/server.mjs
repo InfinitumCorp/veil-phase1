@@ -33,6 +33,7 @@ const TOKEN_TTL_S = 60 * 60;
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const REQUEST_TTL_MS = 10 * 60 * 1000;
 const MAX_FAILURES = 5;
+const MAX_EMAIL = 254;          // registration refuses longer addresses
 const FAILURE_WINDOW_MS = 15 * 60 * 1000;
 const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 32 };
 const SWEEP_INTERVAL_MS = 60 * 1000;
@@ -83,7 +84,7 @@ export function validateRegistration({ name, email, password, confirm }) {
   email = String(email || "").trim().toLowerCase();
   password = String(password || "");
   if (!name || name.length > 80) errors.push("Enter your name (up to 80 characters).");
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) errors.push("Enter a valid email address.");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > MAX_EMAIL) errors.push("Enter a valid email address.");
   if (password.length < 10) errors.push("Use a password of at least 10 characters.");
   if (password.length > 200) errors.push("Use a password of at most 200 characters.");
   if (password && password.toLowerCase() === email) errors.push("Your password can't be your email address.");
@@ -362,6 +363,12 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       checkCsrf(ctx, body);
       const email = String(body.email || "").trim().toLowerCase();
       const appName = (() => { const p = box.verify(body.req); return p ? clientById.get(p.params.client_id)?.name : ""; })();
+      // No account has an address this long. Refused before it becomes a key
+      // in the failure record, which a stream of made-up 60 KB addresses
+      // would otherwise grow by gigabytes for the 15-minute window.
+      if (email.length > MAX_EMAIL) {
+        return signInPage(res, ctx, { req: body.req, appName, status: 401, error: "That email and password don't match." });
+      }
       if (tooManyFailures(email)) {
         return signInPage(res, ctx, { req: body.req, email, appName, status: 429,
           error: "Too many attempts for this account. Wait 15 minutes and try again." });
