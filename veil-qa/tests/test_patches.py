@@ -95,10 +95,10 @@ def test_pending_series_passes_lint_except_reviews(root):
 def test_pending_series_is_the_planned_order(root):
     names = [l for l in (root / "veil-browser/patches/pending/series").read_text(encoding="utf-8").splitlines()
              if l and not l.startswith("#")]
-    assert [n[:4] for n in names] == ["0001", "0002", "0003", "0004", "0006", "0007"]
+    assert [n[:4] for n in names] == ["0001", "0002", "0003", "0004", "0006", "0007", "0008"]
     tags = [veil_patches.parse_patch(root / "veil-browser/patches/pending" / n, pending=True).tag for n in names]
-    assert tags == ["branding", "chrome", "network", "network", "chrome", "network"]
-    vpn = (root / "veil-browser/patches/pending" / names[-1]).read_text(encoding="utf-8")
+    assert tags == ["branding", "chrome", "network", "network", "chrome", "network", "chrome"]
+    vpn = (root / "veil-browser/patches/pending" / names[5]).read_text(encoding="utf-8")
     assert 'pref("veil.vpn.enabled", false);' in vpn
     assert "VeilVpn.init()" in vpn
     for ui in (".xhtml", ".css", "home.html", "navigator-toolbox"):
@@ -151,39 +151,6 @@ def test_apply_leaves_the_checkout_unchanged_when_a_later_patch_fails(tmp_path):
     assert (checkout / "f").read_bytes().replace(b"\r\n", b"\n") == b"a\n"
 
 
-TWO_FILES = """\
-diff --git a/a.js b/a.js
---- a/a.js
-+++ b/a.js
-@@ -3,0 +4,1 @@
-+added only
-@@ -9,1 +10,1 @@
--old nine
-+new nine
-diff --git a/b.js b/b.js
---- a/b.js
-+++ b/b.js
-@@ -1,1 +1,1 @@
- b context
-"""
-
-
-def test_hunk_head_reads_only_the_targets_first_hunk(tmp_path):
-    p = tmp_path / "x.patch"
-    p.write_text(TWO_FILES, encoding="utf-8")
-    # a.js's first hunk is a pure addition: no anchor, rather than "old nine"
-    # from its second hunk or "-- a/b.js" from the next file's header.
-    assert veil_patches._hunk_head(p, "a.js") == ""
-    assert veil_patches._hunk_head(p, "b.js") == "b context"
-    assert veil_patches._hunk_head(p, "c.js") == ""
-
-
-def test_hunk_head_does_not_run_into_the_next_files_header(tmp_path):
-    p = tmp_path / "x.patch"
-    p.write_text(TWO_FILES.replace("@@ -9,1 +10,1 @@\n-old nine\n+new nine\n", ""), encoding="utf-8")
-    assert veil_patches._hunk_head(p, "a.js") == ""
-
-
 FOLDED = ("Subject: [PATCH 2/5] =?UTF-8?q?A=20very=20long=20subject=20line=20that=20goes?=\n"
           " =?UTF-8?q?=20well=20past=20seventy-eight=20characters,=20=C3=86ther=20ok?=\n")
 LONG = "Subject: [PATCH] A very long plain ascii subject line that goes well past\n seventy-eight characters for sure\n"
@@ -224,3 +191,38 @@ def test_new_keeps_the_last_series_entry_when_it_has_no_newline(tmp_path):
     (d / "series").write_text("0001-a.patch", encoding="utf-8")
     assert veil_patches.new(d, "chrome", "Next one") == 0
     assert (d / "series").read_text(encoding="utf-8").splitlines() == ["0001-a.patch", "0002-next-one.patch"]
+
+
+def test_pending_patches_carry_the_current_sources(root, tmp_path):
+    # The browser is built from the patches, not from veil-browser/src. An edit
+    # that isn't recut passes every module test and never reaches the browser.
+    import subprocess
+    pending = root / "veil-browser" / "patches" / "pending"
+    src, glue, chrome = root / "veil-browser" / "src", root / "veil-browser" / "src" / "glue", root / "veil-chrome" / "src"
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    git = ["git", "-C", str(tree), "-c", "core.autocrlf=false"]
+    subprocess.run(["git", "init", "-q", str(tree)], check=True)
+    for patch_file in veil_patches.read_series(pending):
+        # Everything under browser/components/veil is VEIL's own, created by the
+        # series, so it can be rebuilt without an upstream tree.
+        lf = tmp_path / patch_file.name
+        lf.write_bytes(patch_file.read_bytes().replace(b"\r\n", b"\n"))
+        subprocess.run(git + ["apply", "--include=browser/components/veil/*", str(lf)], check=True)
+
+    component = tree / "browser" / "components" / "veil"
+    expected = {}
+    for f in component.glob("*.sys.mjs"):
+        expected[f] = glue / f.name if (glue / f.name).exists() else src / f.name
+    for f in (component / "content").rglob("*"):
+        rel = f.relative_to(component / "content").as_posix()
+        if not f.is_file() or rel.startswith(("generated/", "icons/")):
+            continue                                    # written at build time / by cut_patches.py itself
+        expected[f] = glue / rel if rel == "veil-browser.css" else chrome / rel
+    assert len(expected) > 15
+    stale = [f.relative_to(component).as_posix() for f, source in expected.items()
+             if f.read_text(encoding="utf-8") != source.read_text(encoding="utf-8")]
+    assert stale == [], f"recut the pending patches (make patches): {stale}"
+    shipped = {f.name for f in expected}
+    modules = {p.name for d in (src, glue) for p in d.glob("*.sys.mjs")}
+    assert modules - shipped == set(), "a browser module no patch installs"

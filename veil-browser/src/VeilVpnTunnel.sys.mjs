@@ -465,6 +465,14 @@ export async function startBridge({ node, listen, connect, now = () => Date.now(
   // after New Identity or a fail-closed, nothing keeps using the old tunnel.
   const open = new Set();
   let closed = false;
+  // Bumped by dropSessions(): a dial started before it must not be used.
+  let epoch = 0;
+  const closeOpen = () => {
+    for (const conn of [...open]) {
+      try { conn.close(); } catch { /* already closed */ }
+    }
+    open.clear();
+  };
   let listener;
   listener = await listen({
     host: "127.0.0.1",
@@ -476,7 +484,8 @@ export async function startBridge({ node, listen, connect, now = () => Date.now(
         return;
       }
       open.add(conn);
-      handleClient(conn, bound, now, open, () => closed).catch(() => {
+      const born = epoch;
+      handleClient(conn, bound, now, open, () => closed || born !== epoch).catch(() => {
         try { conn.close(); } catch { /* already closed */ }
       }).finally(() => open.delete(conn));
     },
@@ -485,13 +494,15 @@ export async function startBridge({ node, listen, connect, now = () => Date.now(
   return {
     port: listener.port,
     get openConnections() { return open.size; },
+    /** End every live session; the bridge keeps taking new ones. */
+    dropSessions() {
+      epoch++;
+      closeOpen();
+    },
     close() {
       closed = true;
       try { listener.close(); } catch { /* already closed */ }
-      for (const conn of [...open]) {
-        try { conn.close(); } catch { /* already closed */ }
-      }
-      open.clear();
+      closeOpen();
     },
   };
 }

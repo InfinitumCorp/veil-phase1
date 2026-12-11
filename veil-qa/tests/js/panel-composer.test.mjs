@@ -22,7 +22,7 @@ function load(page = {}) {
   const window = page.window || new Target();
   const location = page.location || { hash: "", pathname: "/", search: "", origin: "http://app.test" };
   const context = vm.createContext({
-    window, location,
+    window, location, performance: page.performance,
     history: { replaceState() { location.hash = ""; } }, BroadcastChannel: class { set onmessage(_) {} },
   });
   vm.runInContext(`${source}\nthis.Infinitum = Infinitum;`, context);
@@ -119,4 +119,24 @@ test("a prompt sent while the app is already open reaches it (only the #fragment
   location.hash = "#prompt=" + encodeURIComponent("what is Tor?");   // the same question again still counts
   window.fire("hashchange");
   assert.deepEqual(later, ["what is Tor?", "what is Tor?"]);
+});
+
+test("a prompt in a link from another site is dropped; one VEIL adds later still runs", () => {
+  const window = new Target();
+  const location = { hash: "#prompt=cancel%201", pathname: "/", search: "", origin: "http://app.test" };
+  const performance = { getEntriesByType: () => [{ serverTiming: [{ name: "cross-site" }] }] };
+  const app = load({ window, location, performance });
+  assert.equal(app.takePrompt(), "");
+  assert.equal(location.hash, "", "and removed from the address");
+  const seen = [];
+  app.onNewPrompt(p => seen.push(p));
+  location.hash = "#prompt=list";
+  window.fire("hashchange");
+  assert.deepEqual(seen, ["list"]);
+});
+
+test("a prompt on a page VEIL opened runs", () => {
+  const location = { hash: "#prompt=list", pathname: "/", search: "", origin: "http://app.test" };
+  const performance = { getEntriesByType: () => [{ serverTiming: [] }] };
+  assert.equal(load({ location, performance }).takePrompt(), "list");
 });

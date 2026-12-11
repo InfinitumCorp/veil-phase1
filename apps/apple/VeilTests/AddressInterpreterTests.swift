@@ -81,6 +81,24 @@ final class AddressInterpreterTests: XCTestCase {
         }
     }
 
+    func testHostWithPortOrAtSignInThePathIsNotSearched() throws {
+        let (registry, _) = try fixtureRegistry()
+        for input in ["example.com:8080", "example.com:8080/a?b=1", "medium.com/@name", "example.com/?to=a@b.org"] {
+            guard case .navigate(let url) = AddressInterpreter.decide(input, registry: registry, settings: .veilDefault) else {
+                return XCTFail(input)
+            }
+            XCTAssertEqual(url.absoluteString, "https://\(input)")
+        }
+        guard case .blocked = AddressInterpreter.decide("192.168.1.5:8080/admin", registry: registry, settings: .veilDefault) else {
+            return XCTFail("local host with a port")
+        }
+        for input in ["name@example.com", "name@example.com/x"] {
+            guard case .search = AddressInterpreter.decide(input, registry: registry, settings: .veilDefault) else {
+                return XCTFail(input)
+            }
+        }
+    }
+
     func testLocalAddressesAreBlockedAndNotSearched() throws {
         let (registry, _) = try fixtureRegistry()
         for input in ["127.0.0.1", "http://localhost/", "https://192.168.1.5/admin", "http://[::1]/", "10.1.2.3", "http://169.254.1.1/", "printer.local"] {

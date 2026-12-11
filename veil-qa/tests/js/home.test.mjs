@@ -25,7 +25,7 @@ function element(tag = "div") {
   };
 }
 
-function load(registry = {}) {
+function load(registry = {}, { native = true } = {}) {
   const els = new Map();
   const handlers = new Map();
   const document = {
@@ -33,15 +33,18 @@ function load(registry = {}) {
     createElement: tag => element(tag),
     addEventListener() {},
   };
+  const sent = [];
+  const intervals = [];
   const VeilBridge = {
-    native: true,
+    native,
     on: (name, fn) => handlers.set(name, fn),
-    send() {},
+    send: name => sent.push(name),
   };
   vm.runInContext(SRC, vm.createContext({
     document, VeilBridge, VEIL_REGISTRY: registry, location: { protocol: "about:", hostname: "" },
+    setInterval: (fn, ms) => intervals.push({ fn, ms }),
   }));
-  return { els, deliver: (name, data) => handlers.get(name)(data) };
+  return { els, sent, intervals, deliver: (name, data) => handlers.get(name)(data) };
 }
 
 test("bookmarks: only http(s) links are shown, whatever the browser side sends", () => {
@@ -75,6 +78,28 @@ test("Tor status: a state the page doesn't know reads as unknown, never as conne
     assert.equal(els.get("tor-status").dataset.state, "unknown");
     assert.equal(els.get("tor-status-text").textContent, "Tor status unknown");
   }
+});
+
+test("Tor status: the page keeps asking, so it can't stay on a state that has passed", () => {
+  const { sent, intervals } = load();
+  assert.equal(intervals.length, 1);
+  assert.ok(intervals[0].ms >= 1000 && intervals[0].ms <= 10000);
+  const before = sent.filter(n => n === "VEIL:GetTorStatus").length;
+  intervals[0].fn();
+  assert.equal(sent.filter(n => n === "VEIL:GetTorStatus").length, before + 1);
+  assert.equal(load({}, { native: false }).intervals.length, 0);     // preview: nothing changes there
+});
+
+test("Tor status: the same answer again doesn't rewrite the announced text", () => {
+  const { els, deliver } = load();
+  deliver("VEIL:TorStatus", { state: "connected" });
+  const text = els.get("tor-status-text");
+  let writes = 0, value = text.textContent;
+  Object.defineProperty(text, "textContent", { get: () => value, set: v => { writes++; value = v; } });
+  deliver("VEIL:TorStatus", { state: "connected" });
+  assert.equal(writes, 0);
+  deliver("VEIL:TorStatus", { state: "blocked" });
+  assert.equal(writes, 1);
 });
 
 test("apps: only https apps from the registry, sorted by letters and digits", () => {

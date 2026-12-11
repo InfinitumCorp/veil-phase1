@@ -15,7 +15,7 @@ only public keys and certificates are committed.
 ## Release flow
 
 1. Two builders run `veil-build/build.sh` and `compare_builds.py` confirms identical hashes.
-2. `release_manifest.py create` records artifacts, sizes, hashes and the upstream pin.
+2. `release_manifest.py create` records artifacts, sizes, hashes and the upstream pin. It takes the directory `build.sh` wrote: `--pin` must match the `pin.lock` there, `--channel` and `--target` must be the ones `build.sh` recorded in it, and the files must match its `sha256sums.txt`.
    It refuses a `pin.lock` whose upstream tags were not signature-checked
    (`upstream_verified=yes`, i.e. bootstrap.sh without `--skip-verify`) on any
    channel, and on the release channel one built from the pending, unreviewed

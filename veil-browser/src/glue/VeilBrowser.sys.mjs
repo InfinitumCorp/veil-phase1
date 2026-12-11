@@ -131,11 +131,15 @@ export const VeilBrowser = {
     const chip = win.document.getElementById("veil-anonymous-chip");
     if (chip) {
       // VeilSignIn always sends an object; only signedIn says who is signed in.
-      const unsubscribe = lazy.VeilSignIn.subscribe(account => {
+      const show = account => {
         const signedIn = account?.signedIn === true;
         chip.textContent = signedIn ? "Signed in" : "Anonymous";
         chip.toggleAttribute("signed-in", signedIn);
-      });
+      };
+      const unsubscribe = lazy.VeilSignIn.subscribe(show);
+      // subscribe() only reports changes: a window opened after signing in
+      // would otherwise say "Anonymous".
+      show(lazy.VeilSignIn.account?.());
       win.addEventListener("unload", unsubscribe, { once: true });
     }
   },

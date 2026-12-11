@@ -274,7 +274,10 @@ enum AddressInterpreter {
         if let command = AppCommands.parse(text) {
             return .command(command)
         }
-        if text.range(of: #"^[a-z][a-z0-9+.-]*:"#, options: [.regularExpression, .caseInsensitive]) != nil {
+        // "example.com:8080/x" is a host and port, not a scheme. Treated as
+        // one, the whole address went to the search engine.
+        let hostAndPort = text.range(of: #"^[^\s/:@]+\.[^\s/:@]+:[0-9]+([/?#]|$)"#, options: .regularExpression) != nil
+        if !hostAndPort, text.range(of: #"^[a-z][a-z0-9+.-]*:"#, options: [.regularExpression, .caseInsensitive]) != nil {
             if let url = directURL(text) {
                 return outcome(for: url, settings: settings)
             }
@@ -312,7 +315,10 @@ enum AddressInterpreter {
     }
 
     private static func hostURL(_ text: String) -> URL? {
-        guard !text.contains("@"), !text.contains("\\"), !text.hasPrefix("//") else { return nil }
+        // "@" is refused only before the path (user@host, mail addresses):
+        // medium.com/@name is a page, and must not go to the search engine.
+        let authority = text.prefix { $0 != "/" && $0 != "?" && $0 != "#" }
+        guard !authority.contains("@"), !text.contains("\\"), !text.hasPrefix("//") else { return nil }
         guard text.range(of: #"^[^\s/]+\.[^\s]{2,}"#, options: .regularExpression) != nil else { return nil }
         guard !text.contains(" ") else { return nil }
         return URL(string: "https://\(text)")

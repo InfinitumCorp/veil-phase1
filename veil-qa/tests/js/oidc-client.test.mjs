@@ -36,7 +36,7 @@ async function callbackWith(fetchImpl, extra = {}) {
   return res;
 }
 
-const noSession = res => assert.ok(!setCookies(res).some(c => /^app_session=[^;]+/.test(c) && !/Max-Age=0/.test(c)));
+const noSession = res => assert.ok(!setCookies(res).some(c => /^app_session_app=[^;]+/.test(c) && !/Max-Age=0/.test(c)));
 
 test("an unreachable Cumulus://ID gives the sign-in-failed page", async () => {
   const res = await callbackWith(async () => { throw new TypeError("fetch failed"); });
@@ -82,10 +82,10 @@ test("a sign-in transaction cookie is never accepted as a session", () => {
                            secret: "test-secret", fetchImpl: async () => { throw new Error("no network"); } });
   const start = fakeRes();
   auth.login({}, start, { query: new URLSearchParams() });
-  const tx = parseCookies(setCookies(start).map(c => c.split(";")[0]).join("; ")).cid_tx;
+  const tx = parseCookies(setCookies(start).map(c => c.split(";")[0]).join("; ")).cid_tx_app;
   assert.ok(tx);
-  // Same signing key: an attacker can copy their own cid_tx value into app_session.
-  assert.equal(auth.user({ cookies: { app_session: tx } }), null);
+  // Same signing key: an attacker can copy their own cid_tx_app value into app_session_app.
+  assert.equal(auth.user({ cookies: { app_session_app: tx } }), null);
 });
 
 test("a session cookie is never accepted as a sign-in transaction", async () => {
@@ -95,7 +95,7 @@ test("a session cookie is never accepted as a sign-in transaction", async () => 
   // An old-format session object carrying a state field must not start a token exchange.
   const forged = signer("test-secret").sign({ sub: "u", state: "s1", nonce: "n", verifier: "v", exp: Date.now() + 60000 });
   const res = fakeRes();
-  await auth.callback({}, res, { query: new URLSearchParams({ code: "c", state: "s1" }), cookies: { cid_tx: forged } });
+  await auth.callback({}, res, { query: new URLSearchParams({ code: "c", state: "s1" }), cookies: { cid_tx_app: forged } });
   assert.equal(res.status, 400);
   assert.match(res.body, /expired or was not started here/);
 });
@@ -145,8 +145,8 @@ test("a name or email claim that isn't text is left out of the session, which st
   const res = fakeRes();
   await auth.callback({}, res, { query: new URLSearchParams({ code: "c", state: loc.searchParams.get("state") }), cookies });
   assert.equal(res.status, 303, res.body);
-  const session = parseCookies(setCookies(res).map(c => c.split(";")[0]).join("; ")).app_session;
-  assert.deepEqual(auth.user({ cookies: { app_session: session } }), { sub: "u1", name: "", email: "" });
+  const session = parseCookies(setCookies(res).map(c => c.split(";")[0]).join("; ")).app_session_app;
+  assert.deepEqual(auth.user({ cookies: { app_session_app: session } }), { sub: "u1", name: "", email: "" });
 });
 
 test("a popup sign-in ends on the page that tells the panel to reload, and sign-out clears the session", async () => {
@@ -174,15 +174,25 @@ test("a popup sign-in ends on the page that tells the panel to reload, and sign-
   assert.equal(res.status, 200, res.body);
   assert.match(res.body, /<script src="\/static\/common\/popup-done\.js"><\/script>/);
   const set = setCookies(res);
-  assert.ok(set.some(c => /^cid_tx=;.*Max-Age=0/.test(c)), "the sign-in transaction is cleared");
-  const session = parseCookies(set.map(c => c.split(";")[0]).join("; ")).app_session;
-  assert.deepEqual(auth.user({ cookies: { app_session: session } }), { sub: "u2", name: "Ada", email: "ada@example.com" });
+  assert.ok(set.some(c => /^cid_tx_app=;.*Max-Age=0/.test(c)), "the sign-in transaction is cleared");
+  const session = parseCookies(set.map(c => c.split(";")[0]).join("; ")).app_session_app;
+  assert.deepEqual(auth.user({ cookies: { app_session_app: session } }), { sub: "u2", name: "Ada", email: "ada@example.com" });
 
   // Sign-out clears the session cookie.
   const out = fakeRes();
   auth.logout({}, out);
   assert.equal(out.status, 303);
-  assert.ok(setCookies(out).some(c => /^app_session=;.*Max-Age=0/.test(c)));
+  assert.ok(setCookies(out).some(c => /^app_session_app=;.*Max-Age=0/.test(c)));
+});
+
+test("two apps on one host keep their own cookies", () => {
+  const names = ["scalvs", "cndctr"].map(clientId => {
+    const auth = cidClient({ issuer, clientId, clientSecret: "s", redirectUri: "https://app.example.test/cb", secret: clientId });
+    const res = fakeRes();
+    auth.login({}, res, { query: new URLSearchParams() });
+    return setCookies(res)[0].split("=")[0];
+  });
+  assert.notEqual(names[0], names[1]);
 });
 
 test("a signing key Cumulus://ID withdraws stops being trusted once the cached keys are old", async () => {

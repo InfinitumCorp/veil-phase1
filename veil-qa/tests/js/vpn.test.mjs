@@ -1154,3 +1154,211 @@ test("the directory row the tunnel can dial wins over one listed first without a
   const none = parseServerList({ servers: [{ host: "vpn-fra1.infinitumveilvpn.app", modes: ["shadowsocks-2022"] }] });
   assert.throws(() => planEndpoint({ read, directory: none }), err => err.code === "need-address");
 });
+
+// A controller whose node is never dialed: bringing the bridge up only listens.
+function idleController(prefs, tor, extra = {}) {
+  let port = 40000;
+  return new VeilVpnController({
+    prefs, tor,
+    listen: async () => ({ port: ++port, close() {} }),
+    connect: async () => { throw new Error("not dialed"); },
+    ...extra,
+  });
+}
+
+const MANUAL_NODE = {
+  "veil.vpn.enabled": true,
+  "veil.vpn.server": "vpn-use2.infinitumveilvpn.app",
+  "veil.vpn.address": "45.67.89.10",
+  "veil.vpn.username": "veil",
+  "veil.vpn.password": "secret",
+};
+
+test("turning the VPN off after a restart restores the user's own proxy, not VEIL's old bridge", async () => {
+  const own = { host: "10.1.1.1", port: 1080, type: 1, username: "", password: "" };
+  const prefs = memPrefs({ ...LEAK_SAFE, ...MANUAL_NODE });
+  const tor = torDouble();
+  tor.current = own;
+  await idleController(prefs, tor).start();
+  assert.equal(tor.current.host, "127.0.0.1");
+  // Restart: Tor's setting and the prefs persist, the controller does not.
+  const second = idleController(prefs, tor);
+  await second.start();
+  prefs.set("veil.vpn.enabled", false);
+  await second.chain;
+  assert.deepEqual(tor.current, own);
+  assert.equal(prefs.values["veil.vpn.saved_proxy"], "");
+});
+
+test("a restart with the VPN already turned off restores the saved proxy too", async () => {
+  const prefs = memPrefs({ ...LEAK_SAFE, ...MANUAL_NODE });
+  const tor = torDouble();
+  await idleController(prefs, tor).start();
+  prefs.values["veil.vpn.enabled"] = false;
+  await idleController(prefs, tor).start();
+  assert.equal(tor.current, null);          // there was no proxy before the VPN
+});
+
+test("when the server list can't be fetched, the one that worked last time brings the tunnel up", async () => {
+  const servers = { servers: [{ id: "use2-1", address: "45.67.89.10", modes: ["proxy"] }] };
+  const prefs = memPrefs({ ...LEAK_SAFE, "veil.vpn.enabled": true, "veil.vpn.directory": PUBLIC_DIRECTORY,
+                           "veil.vpn.username": "veil", "veil.vpn.password": "secret" });
+  const tor = torDouble();
+  const first = idleController(prefs, tor, { fetch: async () => new Response(JSON.stringify(servers)) });
+  await first.start();
+  assert.equal(first.lastError, null);
+  const offline = async () => { throw new Error("offline"); };
+  const second = idleController(prefs, tor, { fetch: offline });
+  await second.start();
+  assert.equal(second.lastError, null);
+  assert.notEqual(prefs.values["veil.vpn.blocked"], true);
+  // A list saved for another directory address is not used.
+  prefs.values["veil.vpn.directory"] = "https://other.infinitumveilvpn.app/v1/servers";
+  const third = idleController(prefs, tor, { fetch: offline });
+  await third.start();
+  assert.equal(third.lastError, "directory");
+});
+
+test("putting a leak setting right brings the VPN back without a restart", async () => {
+  const prefs = memPrefs({ ...LEAK_SAFE, ...MANUAL_NODE, "network.dns.disablePrefetch": false });
+  const controller = idleController(prefs, torDouble());
+  await controller.start();
+  assert.equal(controller.lastError, "leak");
+  prefs.set("network.dns.disablePrefetch", true);
+  await controller.chain;
+  assert.equal(controller.lastError, null);
+  assert.equal(prefs.values["veil.vpn.blocked"], false);
+  prefs.set("media.peerconnection.enabled", true);
+  await controller.chain;
+  assert.equal(controller.lastError, "leak");
+});
+
+test("a directory transport object keeps its own method; an unpublished one leaves the user's", () => {
+  const row = transports => parseServerList({ servers: [{ host: "vpn-use2.infinitumveilvpn.app", address: "45.67.89.10", transports }] });
+  const published = row([{ protocol: "shadowsocks-2022", method: "2022-blake3-aes-128-gcm", port: 16080 }]);
+  assert.equal(published[0].method, "2022-blake3-aes-128-gcm");
+  assert.equal(row([{ mode: "shadowsocks-2022", method: "2022-blake3-aes-128-gcm" }])[0].method, "2022-blake3-aes-128-gcm");
+  const key = Buffer.alloc(16, 3).toString("base64");
+  const plan = planEndpoint({
+    read: name => ({ "veil.vpn.password": key, "veil.vpn.method": "2022-blake3-aes-128-gcm" }[name]),
+    directory: row(["shadowsocks-2022"]),
+  });
+  assert.equal(plan.method, "2022-blake3-aes-128-gcm");
+});
+
+test("a TLS node dial connects to the published address and checks the certificate by name, with no DNS", async () => {
+  let sink = null;
+  const dials = [];
+  const transport = {
+    setEventSink(s) { sink = s; },
+    openInputStream() {
+      queueMicrotask(() => sink.onTransportStatus(null, "connected"));
+      return { QueryInterface: () => ({ asyncWait() {} }) };
+    },
+    openOutputStream() { return { QueryInterface: () => ({}) }; },
+    close() {},
+  };
+  const saved = { Cc: globalThis.Cc, Ci: globalThis.Ci, Cr: globalThis.Cr, Services: globalThis.Services };
+  globalThis.Ci = { nsISocketTransport: { STATUS_CONNECTED_TO: "connected" }, nsITimer: { TYPE_ONE_SHOT: 0 } };
+  globalThis.Cr = { NS_OK: 0, NS_ERROR_ABORT: 1 };
+  globalThis.Services = { tm: { currentThread: {} } };
+  globalThis.Cc = {
+    "@mozilla.org/network/socket-transport-service;1": { getService: () => ({
+      QueryInterface: () => ({ createRoutedTransport: (...args) => { dials.push(args); return transport; } }),
+    }) },
+    "@mozilla.org/binaryinputstream;1": { createInstance: () => ({ setInputStream() {} }) },
+    "@mozilla.org/timer;1": { createInstance: () => ({ initWithCallback() {}, cancel() {} }) },
+  };
+  try {
+    const conn = await vpn.firefoxConnect({ host: "45.67.89.10", port: 443, tls: true, servername: "vpn.example.test" });
+    assert.deepEqual(dials, [[["ssl"], "vpn.example.test", 443, "45.67.89.10", 443, null, null]]);
+    conn.close();
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+});
+
+test("a node dial opens the streams before waiting, or Gecko never starts connecting", async () => {
+  let sink = null;
+  const opened = [];
+  const connected = () => queueMicrotask(() => sink.onTransportStatus(null, "connected"));
+  const transport = {
+    setEventSink(s) { sink = s; },
+    openInputStream() { opened.push("in"); connected(); return { QueryInterface: () => ({ asyncWait() {} }) }; },
+    openOutputStream() { opened.push("out"); return { QueryInterface: () => ({}) }; },
+    close() {},
+  };
+  const saved = { Cc: globalThis.Cc, Ci: globalThis.Ci, Cr: globalThis.Cr, Services: globalThis.Services };
+  globalThis.Ci = { nsISocketTransport: { STATUS_CONNECTED_TO: "connected" }, nsITimer: { TYPE_ONE_SHOT: 0 } };
+  globalThis.Cr = { NS_OK: 0, NS_ERROR_ABORT: 1 };
+  globalThis.Services = { tm: { currentThread: {} } };
+  let timeout = null;
+  globalThis.Cc = {
+    "@mozilla.org/network/socket-transport-service;1": { getService: () => ({ createTransport: () => transport }) },
+    "@mozilla.org/binaryinputstream;1": { createInstance: () => ({ setInputStream() {} }) },
+    // The timeout fires on the next turn unless the connection came first.
+    "@mozilla.org/timer;1": { createInstance: () => ({
+      initWithCallback(fn) { timeout = setTimeout(fn, 50); },
+      cancel() { clearTimeout(timeout); },
+    }) },
+  };
+  try {
+    const conn = await vpn.firefoxConnect({ host: "45.67.89.10", port: 16080, tls: false });
+    assert.deepEqual(opened, ["in", "out"]);
+    conn.close();
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+});
+
+test("a leak setting broken again while a retry waits on the server list keeps VEIL offline", async () => {
+  const prefs = memPrefs({
+    ...LEAK_SAFE, ...MANUAL_NODE, "media.peerconnection.enabled": true,
+    "veil.vpn.directory": PUBLIC_DIRECTORY,
+  });
+  const requests = [];
+  let fail;
+  const controller = idleController(prefs, torDouble(), {
+    fetch: (url, init) => { requests.push(init); return new Promise((_, reject) => { fail = reject; }); },
+    directoryTimeoutMs: 100,
+  });
+  await controller.start();
+  assert.equal(controller.lastError, "leak");
+  prefs.write("media.peerconnection.enabled", false);          // fixed: a retry starts
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.ok(fail, "the retry is waiting on the server list");
+  prefs.write("media.peerconnection.enabled", true);           // and broken again meanwhile
+  fail(new Error("offline"));
+  await controller.chain;
+  assert.equal(controller.lastError, "leak");
+  assert.equal(prefs.values["veil.vpn.blocked"], true);
+  assert.equal(controller.bridge, null);
+  assert.equal(requests[0].credentials, "omit");
+  assert.equal(requests[0].cache, "no-store");
+});
+
+test("dropping a bridge's sessions closes them and leaves it listening", async () => {
+  const binder = listenLoopback([]);
+  const bridge = await startBridge({
+    node: { transport: "http-connect", host: "127.0.0.1", port: 9, tls: false, username: "veil", password: "x" },
+    listen: spec => binder.listen(spec),
+    connect: async () => { throw new Error("not dialed"); },
+  });
+  try {
+    const first = net.connect({ host: "127.0.0.1", port: bridge.port });
+    await once(first, "connect");
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(bridge.openConnections, 1);
+    const ended = once(first, "close");
+    first.resume();
+    bridge.dropSessions();
+    await ended;
+    assert.equal(bridge.openConnections, 0);
+    const second = net.connect({ host: "127.0.0.1", port: bridge.port });
+    await once(second, "connect");
+    second.destroy();
+  } finally {
+    bridge.close();
+    closeAll(binder.servers);
+  }
+});

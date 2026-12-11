@@ -31,15 +31,15 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/about/components.conf      |   1 +
  browser/components/moz.build                  |   1 +
  .../veil/AboutVeilHomeChild.sys.mjs           |   9 +
- .../veil/AboutVeilHomeParent.sys.mjs          |  85 +++++
+ .../veil/AboutVeilHomeParent.sys.mjs          |  96 +++++
  browser/components/veil/VeilAppPanel.sys.mjs  | 120 +++++++
- browser/components/veil/VeilBrowser.sys.mjs   | 161 +++++++
+ browser/components/veil/VeilBrowser.sys.mjs   | 165 +++++++
  browser/components/veil/VeilCumulusID.sys.mjs | 279 ++++++++++++
  browser/components/veil/VeilSidePanel.sys.mjs |  62 ++++
  browser/components/veil/VeilSignIn.sys.mjs    | 111 ++++++
  .../veil/content/generated/.gitignore         |   3 +
  .../components/veil/content/home/home.html    |  60 ++++
- browser/components/veil/content/home/home.js  | 182 ++++++++++
+ browser/components/veil/content/home/home.js  | 193 ++++++++++
  .../components/veil/content/i18n/catalogs.js  |  35 ++
  browser/components/veil/content/i18n/i18n.css |  24 ++
  browser/components/veil/content/i18n/i18n.js  | 322 ++++++++++++++++++
@@ -50,7 +50,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/jar.mn                |  16 +
  browser/components/veil/moz.build             |  18 +
  .../modules/RemotePageAccessManager.sys.mjs   |  16 +
- 29 files changed, 1827 insertions(+), 2 deletions(-)
+ 29 files changed, 1853 insertions(+), 2 deletions(-)
  create mode 100644 browser/components/veil/AboutVeilHomeChild.sys.mjs
  create mode 100644 browser/components/veil/AboutVeilHomeParent.sys.mjs
  create mode 100644 browser/components/veil/VeilAppPanel.sys.mjs
@@ -236,10 +236,10 @@ index 0000000000000000000000000000000000000000..c247ba78df15ff81b53fa52fbfb70157
 +export class AboutVeilHomeChild extends RemotePageChild {}
 diff --git a/browser/components/veil/AboutVeilHomeParent.sys.mjs b/browser/components/veil/AboutVeilHomeParent.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b4136d17709bacf5524092e01788616e2b57a605
+index 0000000000000000000000000000000000000000..19e2b5202f8c3902a9bc2f7c4de31ff1954f085e
 --- /dev/null
 +++ b/browser/components/veil/AboutVeilHomeParent.sys.mjs
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,96 @@
 +/* about:veil-home, parent side (patch 0002).
 + *
 + * Answers the start page's bridge messages. The page can only send the
@@ -252,6 +252,7 @@ index 0000000000000000000000000000000000000000..b4136d17709bacf5524092e01788616e
 +  PlacesUtils: "resource://gre/modules/PlacesUtils.sys.mjs",
 +  TorConnect: "moz-src:///toolkit/modules/TorConnect.sys.mjs",
 +  TorDomainIsolator: "moz-src:///toolkit/components/tor-launcher/TorDomainIsolator.sys.mjs",
++  VeilAnonymityGuard: "moz-src:///browser/components/veil/VeilAnonymityGuard.sys.mjs",
 +  VeilBrowser: "moz-src:///browser/components/veil/VeilBrowser.sys.mjs",
 +  VeilSignIn: "moz-src:///browser/components/veil/VeilSignIn.sys.mjs",
 +});
@@ -265,6 +266,18 @@ index 0000000000000000000000000000000000000000..b4136d17709bacf5524092e01788616e
 +  ProviderStopped: "error",
 +  RegionNotFound: "error",
 +};
++
++/** What the start page should say about the connection. */
++function torState() {
++  // The guard first: Tor can be bootstrapped while VEIL is held offline, and
++  // the page must not say "Connected" then.
++  try {
++    if (lazy.VeilAnonymityGuard.isBlocked()) return "blocked";
++  } catch (err) {
++    console.error("VEIL: the anonymity guard's state can't be read.", err);
++  }
++  return TOR_STATES[lazy.TorConnect.stageName] || "connecting";
++}
 +
 +export class AboutVeilHomeParent extends JSWindowActorParent {
 +  #unsubscribe = null;
@@ -287,11 +300,9 @@ index 0000000000000000000000000000000000000000..b4136d17709bacf5524092e01788616e
 +
 +  async receiveMessage({ name, data }) {
 +    switch (name) {
-+      case "VEIL:GetTorStatus": {
-+        const state = TOR_STATES[lazy.TorConnect.stageName] || "connecting";
-+        this.#send("VEIL:TorStatus", { state });
++      case "VEIL:GetTorStatus":
++        this.#send("VEIL:TorStatus", { state: torState() });
 +        break;
-+      }
 +      case "VEIL:GetBookmarks": {
 +        const tree = await lazy.PlacesUtils.promiseBookmarksTree(lazy.PlacesUtils.bookmarks.toolbarGuid);
 +        const items = (tree.children || []).filter(c => c.uri && /^https?:/.test(c.uri)).slice(0, 12)
@@ -453,10 +464,10 @@ index 0000000000000000000000000000000000000000..fb86d57bfdbfc45199d01e80f0a7e3c9
 +}
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3836668d7686a872152b59dc516a6cfb1bee0421
+index 0000000000000000000000000000000000000000..d1beec12f08eaf994ca73ae76a14ea87139aedc9
 --- /dev/null
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,165 @@
 +/* VEIL browser hub: wires VEIL's modules into Tor Browser (patches 0002-0006).
 + *
 + * Called from Tor Browser (patch 0002):
@@ -585,11 +596,15 @@ index 0000000000000000000000000000000000000000..3836668d7686a872152b59dc516a6cfb
 +    const chip = win.document.getElementById("veil-anonymous-chip");
 +    if (chip) {
 +      // VeilSignIn always sends an object; only signedIn says who is signed in.
-+      const unsubscribe = lazy.VeilSignIn.subscribe(account => {
++      const show = account => {
 +        const signedIn = account?.signedIn === true;
 +        chip.textContent = signedIn ? "Signed in" : "Anonymous";
 +        chip.toggleAttribute("signed-in", signedIn);
-+      });
++      };
++      const unsubscribe = lazy.VeilSignIn.subscribe(show);
++      // subscribe() only reports changes: a window opened after signing in
++      // would otherwise say "Anonymous".
++      show(lazy.VeilSignIn.account?.());
 +      win.addEventListener("unload", unsubscribe, { once: true });
 +    }
 +  },
@@ -1165,15 +1180,17 @@ index 0000000000000000000000000000000000000000..1b8df9147466a6f30984240c567af5a1
 +</html>
 diff --git a/browser/components/veil/content/home/home.js b/browser/components/veil/content/home/home.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..50d3493827acf8f1d59337086701f98566a6b03e
+index 0000000000000000000000000000000000000000..99c034a7bc21e99614f6be48e6617dfb0a583167
 --- /dev/null
 +++ b/browser/components/veil/content/home/home.js
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,193 @@
 +"use strict";
 +
 +(() => {
 +  const statusBox = document.getElementById("tor-status");
 +  const statusText = document.getElementById("tor-status-text");
++
++  const STATUS_POLL_MS = 3000;
 +
 +  // VEIL never falls back to a direct connection, so "not connected" means
 +  // nothing loads until Tor is back.
@@ -1187,8 +1204,13 @@ index 0000000000000000000000000000000000000000..50d3493827acf8f1d59337086701f985
 +
 +  VeilBridge.on("VEIL:TorStatus", ({ state }) => {
 +    const known = Object.prototype.hasOwnProperty.call(STATUS_TEXT, state);
-+    statusBox.dataset.state = known ? state : "unknown";
-+    statusText.textContent = known ? STATUS_TEXT[state] : "Tor status unknown";
++    const shown = known ? state : "unknown";
++    const text = known ? STATUS_TEXT[state] : "Tor status unknown";
++    // Only on a change: this is a live region, and rewriting the same text
++    // would have a screen reader announce it every few seconds.
++    if (statusBox.dataset.state === shown && statusText.textContent === text) return;
++    statusBox.dataset.state = shown;
++    statusText.textContent = text;
 +  });
 +
 +  const registry = (typeof VEIL_REGISTRY === "object" && VEIL_REGISTRY) || {};
@@ -1348,6 +1370,10 @@ index 0000000000000000000000000000000000000000..50d3493827acf8f1d59337086701f985
 +  document.getElementById("new-circuit").addEventListener("click", () => VeilBridge.send("VEIL:NewCircuit"));
 +
 +  VeilBridge.send("VEIL:GetTorStatus");
++  // The browser answers when asked: keep asking, or a page opened while Tor
++  // was still connecting says so for good, and one opened before the
++  // connection was lost keeps saying "Connected".
++  if (VeilBridge.native) setInterval(() => VeilBridge.send("VEIL:GetTorStatus"), STATUS_POLL_MS);
 +  VeilBridge.send("VEIL:GetBookmarks");
 +  VeilBridge.send("VEIL:GetAccount");
 +})();

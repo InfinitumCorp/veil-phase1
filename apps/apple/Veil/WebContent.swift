@@ -15,8 +15,10 @@ struct TabWebView: View {
 
     var body: some View {
         if let tab = model.tabs.first(where: { $0.id == tabID }), let url = tab.url {
+            // One web view per tab and session. A view reused for another
+            // tab kept showing the old page and reported it as the new one.
             WebRepresentable(model: model, tabID: tabID, url: url, generation: tab.loadGeneration)
-                .id(model.sessionGeneration)
+                .id("\(tabID.uuidString)-\(model.sessionGeneration)")
         }
     }
 }
@@ -27,8 +29,10 @@ struct PanelWebView: View {
     let generation: Int
 
     var body: some View {
+        // One web view per app and session: another app's panel starts at
+        // generation 1 too, so a reused view never loaded it.
         WebRepresentable(model: model, tabID: nil, url: url, generation: generation)
-            .id(model.sessionGeneration)
+            .id("\(model.panel?.appID ?? "")-\(model.sessionGeneration)")
     }
 }
 
@@ -56,8 +60,9 @@ struct WebRepresentable: VeilRepresentable {
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
         webView.isInspectable = false
-        #if os(iOS)
+        // A link preview loads the page outside this web view's Tor proxy.
         webView.allowsLinkPreview = false
+        #if os(iOS)
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         #endif
         context.coordinator.attach(webView, url: url, generation: generation)
@@ -79,13 +84,22 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDown
     private var loadedGeneration = -1
     private var appliedOrder = 0
     private var downloads: [ObjectIdentifier: UUID] = [:]
+    /// WKDownload holds its delegate weakly, and switching tabs drops this
+    /// coordinator. It keeps itself until its downloads have ended.
+    private var retainedForDownloads: WebCoordinator?
+    /// The identity this web view belongs to. A download that is still being
+    /// set up when New Identity is chosen must not start.
+    private let identity: Int
 
     init(model: BrowserModel, tabID: UUID?) {
         self.model = model
         self.tabID = tabID
+        self.identity = model.identityGeneration
     }
 
     func attach(_ webView: WKWebView, url: URL, generation: Int) {
+        // An order given to this tab's earlier web view is not for this one.
+        appliedOrder = model.tabOrder?.token ?? 0
         guard model.gate.allowsLoads else { return }
         loadedGeneration = generation
         webView.load(URLRequest(url: url))
@@ -135,12 +149,32 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDown
         }
         switch decision {
         case .allow:
+            #if os(iOS)
+            // A tapped link to another site can open the app that claims the
+            // domain, which would fetch it without Tor. A load started by
+            // VEIL itself never does that.
+            if navigationAction.navigationType == .linkActivated,
+               navigationAction.targetFrame?.isMainFrame ?? true,
+               url.host?.lowercased() != webView.url?.host?.lowercased() {
+                decisionHandler(.cancel)
+                if navigationAction.targetFrame == nil {
+                    model.openURL(url, newTab: true)
+                } else {
+                    webView.load(URLRequest(url: url))
+                }
+                return
+            }
+            #endif
             decisionHandler(.allow)
         case .cancel:
             decisionHandler(.cancel)
         case .redirect(let replacement):
             decisionHandler(.cancel)
-            webView.load(URLRequest(url: replacement))
+            // Only the page itself is reloaded at the upgraded address: a
+            // frame's http link must not navigate the whole tab.
+            if navigationAction.targetFrame?.isMainFrame ?? true {
+                webView.load(URLRequest(url: replacement))
+            }
         }
     }
 
@@ -165,6 +199,7 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDown
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if tabID == nil { model.panelFinishedLoading(webView.url) }
         report(webView, loading: false)
     }
 
@@ -215,13 +250,17 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDown
             suggested: suggested,
             exists: { FileManager.default.fileExists(atPath: $0.path) }
         )
-        guard SessionPaths.isWipeable(directory) else {
+        guard identity == model.identityGeneration, SessionPaths.isWipeable(directory) else {
             completionHandler(nil)
             return
         }
         let item = DownloadItem(id: UUID(), filename: destination.lastPathComponent, path: destination, state: .running)
         downloads[ObjectIdentifier(download)] = item.id
-        model.addDownload(item)
+        retainedForDownloads = self
+        model.addDownload(item) { [weak self] in
+            download.cancel { _ in }
+            self?.forget(download)
+        }
         completionHandler(destination)
     }
 
@@ -238,16 +277,23 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDown
     }
 
     func downloadDidFinish(_ download: WKDownload) {
-        if let id = downloads[ObjectIdentifier(download)] {
+        if let id = forget(download) {
             model.updateDownload(id, state: .finished)
         }
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
         // Resume data can contain the URL. It is not written to disk.
-        if let id = downloads[ObjectIdentifier(download)] {
+        if let id = forget(download) {
             model.updateDownload(id, state: .failed("The download stopped."))
         }
+    }
+
+    @discardableResult
+    private func forget(_ download: WKDownload) -> UUID? {
+        let id = downloads.removeValue(forKey: ObjectIdentifier(download))
+        if downloads.isEmpty { retainedForDownloads = nil }
+        return id
     }
 
     private func report(_ webView: WKWebView, loading: Bool) {

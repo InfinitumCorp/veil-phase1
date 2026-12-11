@@ -119,6 +119,20 @@ def check_provenance(channel: str, pin: dict) -> None:
                             f"not '{pin.get('veil_patches', 'unknown')}'")
 
 
+def check_against_sums(hashes: dict, sums: Path) -> None:
+    listed = {}
+    for line in sums.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        parts = line.strip().split(maxsplit=1)
+        if len(parts) != 2:
+            raise ManifestError(f"{sums.name}: not a sha256sum line: {line!r}")
+        listed[parts[1].lstrip("*")] = parts[0].lower()
+    wrong = sorted(n for n in set(hashes) | set(listed) if hashes.get(n) != listed.get(n))
+    if wrong:
+        raise ManifestError(f"artifacts do not match {sums.name}: {', '.join(wrong)}")
+
+
 def create(channel: str, version: str, target: str, artifacts: Path, pin: Path) -> dict:
     if channel not in CHANNELS:
         raise ManifestError(f"unknown channel '{channel}'")
@@ -126,17 +140,38 @@ def create(channel: str, version: str, target: str, artifacts: Path, pin: Path) 
     check_target(target)
     upstream = read_pin(pin)
     check_provenance(channel, upstream)
+    # build.sh leaves its own copy of the pin beside what it built. --pin from
+    # a later bootstrap would vouch for these files with another tree's record.
+    beside = artifacts / "pin.lock"
+    if not beside.is_file():
+        raise ManifestError(f"no pin.lock in {artifacts}; use the directory build.sh wrote")
+    built = read_pin(beside)
+    # build.sh adds these two to its copy; work/pin.lock doesn't have them.
+    own = ("channel", "target")
+    if {k: v for k, v in built.items() if k not in own} != {k: v for k, v in upstream.items() if k not in own}:
+        raise ManifestError(f"{pin} is not the pin these artifacts were built from ({beside} differs)")
+    for key, wanted in (("channel", channel), ("target", target)):
+        if built.get(key) != wanted:
+            raise ManifestError(f"these artifacts were built for {key} '{built.get(key, 'unrecorded')}', "
+                                f"not '{wanted}' ({beside}; re-run build.sh if it records none)")
     files = sorted(p for p in artifacts.iterdir()
                    if p.is_file() and p.name not in ("sha256sums.txt", "pin.lock"))
     if not files:
         raise ManifestError(f"no artifacts in {artifacts}")
+    hashes = {p.name: sha256_file(p) for p in files}
+    # build.sh's sums are what the two builders compared (Gate 1): sign those
+    # files, not ones changed, added or lost since.
+    sums = artifacts / "sha256sums.txt"
+    if not sums.is_file():
+        raise ManifestError(f"no sha256sums.txt in {artifacts}; use the directory build.sh wrote")
+    check_against_sums(hashes, sums)
     return {
         "schema": 1,
         "channel": channel,
         "version": version,
         "target": target,
         "upstream": {k: upstream[k] for k in PIN_KEYS},
-        "artifacts": [{"name": p.name, "sha256": sha256_file(p), "size": p.stat().st_size}
+        "artifacts": [{"name": p.name, "sha256": hashes[p.name], "size": p.stat().st_size}
                       for p in files],
     }
 

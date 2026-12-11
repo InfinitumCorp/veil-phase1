@@ -201,3 +201,35 @@ def test_extra_blocking_waits_for_the_local_list(geo_demo):
     assert not [u for u in requested if "ads.example" in u], requested
     assert any("other.example" in u for u in requested), requested
     assert errors == [], errors
+
+
+@pytest.mark.skipif(_browser() is None or shutil.which("node") is None, reason="needs Chrome and Node")
+def test_back_does_not_request_a_listed_address_once_blocking_is_on(geo_demo):
+    from playwright.sync_api import sync_playwright
+
+    errors, requested = [], []
+    with sync_playwright() as p:
+        b = p.chromium.launch(executable_path=_browser(), args=["--no-sandbox"])
+        page = b.new_context().new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("request", lambda r: requested.append(r.url))
+        page.goto(geo_demo)
+        page.wait_for_function("window.veilPrototype !== undefined")
+        for host in ("ads.example", "other.example"):          # blocking is off
+            page.click("#address")
+            page.keyboard.type(host)
+            page.keyboard.press("Enter")
+            page.locator(f".tab .title >> text={host}").wait_for()
+        page.wait_for_timeout(300)
+        before = len([u for u in requested if "ads.example" in u])
+        assert before
+
+        page.evaluate('localStorage.setItem("veil.geosite.extraBlocking", "1")')
+        page.click("#back")
+        page.locator("#toast >> text=Blocked ads.example").wait_for()
+        page.wait_for_timeout(300)
+        assert page.locator(".tab .title").all_inner_texts() == ["other.example"]
+        b.close()
+
+    assert len([u for u in requested if "ads.example" in u]) == before, requested
+    assert errors == [], errors

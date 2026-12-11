@@ -173,14 +173,19 @@ def install(lock: dict, dest: Path, read_url) -> list[Path]:
             if target.parent != dest.resolve():
                 raise VerifyError(f"refusing to write outside the cache: {target}")
             partial = dest / f".{name}.partial"
-            partials.append(partial)
+            partials.append((partial, target))
             partial.write_bytes(blob)
+        # Replace only once every file is on disk, so a full disk changes nothing.
+        for partial, target in partials:
             partial.replace(target)
             written.append(target)
-    except Exception:
-        for partial in partials:
+    except OSError as exc:
+        done = ", ".join(p.name for p in written)
+        raise VerifyError(f"could not write the cache: {exc}"
+                          + (f" (already replaced: {done}; run again)" if done else "")) from exc
+    finally:
+        for partial, _ in partials:
             partial.unlink(missing_ok=True)
-        raise
     return written
 
 
@@ -222,7 +227,7 @@ def main(argv: list[str] | None = None) -> int:
         written = install(lock, args.cache, http_read)
     except VerifyError as exc:
         print(f"fetch_geo: {exc}", file=sys.stderr)
-        print("fetch_geo: nothing new was published; stopping.", file=sys.stderr)
+        print("fetch_geo: stopping.", file=sys.stderr)
         return 1
     for path in written:
         print(f"verified {path.name} -> {path}")

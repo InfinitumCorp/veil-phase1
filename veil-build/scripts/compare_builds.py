@@ -12,6 +12,7 @@ Exit status: 0 identical, 1 mismatch, 2 bad input.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -33,6 +34,23 @@ def read_sums(path: Path) -> dict[str, str]:
             raise ValueError(f"{path}:{lineno}: duplicate entry {name}")
         sums[name] = digest.lower()
     return sums
+
+
+def altered_files(directory: Path, sums: dict[str, str]) -> list[str]:
+    """Artifacts lying beside sha256sums.txt that no longer match it. Matching
+    sum files prove nothing about a file that was changed or replaced since."""
+    altered = []
+    for name, digest in sorted(sums.items()):
+        path = directory / name
+        if not path.is_file():
+            continue            # the sums and pin alone may have been sent over
+        h = hashlib.sha256()
+        with path.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                h.update(chunk)
+        if h.hexdigest() != digest:
+            altered.append(str(path))
+    return altered
 
 
 def read_pin(path: Path) -> dict[str, str]:
@@ -59,7 +77,7 @@ def read_pin(path: Path) -> dict[str, str]:
 
 def compare(a: Path, b: Path) -> dict:
     report: dict = {"identical": False, "pin_mismatch": {}, "only_a": [],
-                    "only_b": [], "differ": [], "matched": 0}
+                    "only_b": [], "differ": [], "altered": [], "matched": 0}
 
     pin_a, pin_b = read_pin(a / "pin.lock"), read_pin(b / "pin.lock")
     for key in sorted(set(pin_a) | set(pin_b)):
@@ -67,6 +85,7 @@ def compare(a: Path, b: Path) -> dict:
             report["pin_mismatch"][key] = [pin_a.get(key), pin_b.get(key)]
 
     sums_a, sums_b = read_sums(a / "sha256sums.txt"), read_sums(b / "sha256sums.txt")
+    report["altered"] = altered_files(a, sums_a) + altered_files(b, sums_b)
     report["only_a"] = sorted(set(sums_a) - set(sums_b))
     report["only_b"] = sorted(set(sums_b) - set(sums_a))
     for name in sorted(set(sums_a) & set(sums_b)):
@@ -77,6 +96,7 @@ def compare(a: Path, b: Path) -> dict:
 
     report["identical"] = (not report["pin_mismatch"] and not report["only_a"]
                            and not report["only_b"] and not report["differ"]
+                           and not report["altered"]
                            and report["matched"] > 0)
     return report
 
@@ -105,6 +125,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"ONLY IN B    {n}")
         for n in report["differ"]:
             print(f"DIFFERS      {n}")
+        for n in report["altered"]:
+            print(f"ALTERED      {n} no longer matches its sha256sums.txt")
         verdict = "REPRODUCIBLE" if report["identical"] else "NOT REPRODUCIBLE"
         print(f"{verdict}: {report['matched']} artifact(s) matched")
     return 0 if report["identical"] else 1

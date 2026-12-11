@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -204,4 +205,30 @@ test("parseCookies keeps the first value of a repeated name and treats __proto__
   assert.equal("bad" in c, false);
   assert.deepEqual(Object.keys(c), ["sid", "theme", "__proto__"]);
   assert.deepEqual(Object.keys(parseCookies(undefined)), []);
+});
+
+test("a page another site navigated to is marked and cut off from its opener; frames and sign-in aren't", async () => {
+  const server = createApp({ name: "t", log: false, routes: [
+    { method: "GET", path: "/", handler: (req, res) => send(res, 200, "ok") },
+    { method: "GET", path: "/auth/callback", handler: (req, res) => send(res, 200, "ok") },
+  ] });
+  const port = await listen(server, 0);
+  const get = (path, site, dest) => new Promise((resolve, reject) => {
+    http.get({ port, host: "127.0.0.1", path, headers: { "sec-fetch-site": site, "sec-fetch-dest": dest } },
+      res => { res.resume(); resolve(res.headers); }).on("error", reject);
+  });
+  try {
+    const marked = await get("/", "cross-site", "document");
+    assert.equal(marked["server-timing"], "cross-site");
+    assert.equal(marked["cross-origin-opener-policy"], "same-origin");
+    for (const [path, site, dest] of [["/", "none", "document"], ["/", "same-origin", "document"],
+      ["/", "cross-site", "iframe"], ["/auth/callback", "cross-site", "document"]]) {
+      const h = await get(path, site, dest);
+      assert.equal(h["server-timing"], undefined, `${path} ${site} ${dest}`);
+      assert.equal(h["cross-origin-opener-policy"], undefined, `${path} ${site} ${dest}`);
+    }
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 });
