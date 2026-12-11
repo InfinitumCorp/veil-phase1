@@ -1331,3 +1331,12 @@ test("dropping a bridge's sessions closes them and leaves it listening", async (
     closeAll(binder.servers);
   }
 });
+
+test("a node with no published address doesn't hide a later one that can be dialed", () => {
+  const directory = parseServerList([
+    { id: "ams-1", modes: ["proxy"] },
+    { id: "fra-1", ip: "8.8.8.8", modes: ["proxy"] },
+  ]);
+  const plan = planEndpoint({ read: () => undefined, directory, credential: { username: "u", password: "p" } });
+  assert.match(JSON.stringify(plan), /8\.8\.8\.8/);
+});

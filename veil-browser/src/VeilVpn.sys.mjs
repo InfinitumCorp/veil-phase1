@@ -271,7 +271,11 @@ export function planEndpoint({ read, directory = null, allowLoopback = false, cr
   if (!server && directory) {
     const withHost = directory.filter(entry => entry.host);
     if (!withHost.length) throw new VpnError("directory-has-no-endpoint");
-    const choice = chooseTransport(withHost, transport);
+    // The tunnel dials an address and never resolves a name, so unless the user
+    // gave one, prefer the nodes that publish theirs.
+    const dialable = address ? withHost : withHost.filter(entry => entry.address || isIpv4(entry.host));
+    // With none dialable, the first node's choice reports "need-address" below.
+    const choice = chooseTransport(dialable, transport) || chooseTransport(withHost, transport);
     if (!choice) throw new VpnError("no-supported-transport");
     server = choice.host;
     if (!address) address = choice.address;

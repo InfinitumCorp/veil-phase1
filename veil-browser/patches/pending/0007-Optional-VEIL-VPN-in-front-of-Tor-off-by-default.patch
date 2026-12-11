@@ -76,10 +76,10 @@ index 827820a1e6ef00c0e906b9ef8fcad3b1740ba306..6c9c8f607357d5f7db091b257b891d74
  };
 diff --git a/browser/components/veil/VeilVpn.sys.mjs b/browser/components/veil/VeilVpn.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7f866b5591db0c5ef31e16474dbe11202c096684
+index 0000000000000000000000000000000000000000..5845312690d9f01f16a39be0bd59917babcc4016
 --- /dev/null
 +++ b/browser/components/veil/VeilVpn.sys.mjs
-@@ -0,0 +1,894 @@
+@@ -0,0 +1,898 @@
 +/* Optional VEIL VPN in front of Tor. Off unless veil.vpn.enabled is exactly
 + * true. While it is off this module does not open a socket, fetch a directory,
 + * or change Tor. While it is on, Tor's own upstream proxy is the loopback
@@ -353,7 +353,11 @@ index 0000000000000000000000000000000000000000..7f866b5591db0c5ef31e16474dbe1120
 +  if (!server && directory) {
 +    const withHost = directory.filter(entry => entry.host);
 +    if (!withHost.length) throw new VpnError("directory-has-no-endpoint");
-+    const choice = chooseTransport(withHost, transport);
++    // The tunnel dials an address and never resolves a name, so unless the user
++    // gave one, prefer the nodes that publish theirs.
++    const dialable = address ? withHost : withHost.filter(entry => entry.address || isIpv4(entry.host));
++    // With none dialable, the first node's choice reports "need-address" below.
++    const choice = chooseTransport(dialable, transport) || chooseTransport(withHost, transport);
 +    if (!choice) throw new VpnError("no-supported-transport");
 +    server = choice.host;
 +    if (!address) address = choice.address;
