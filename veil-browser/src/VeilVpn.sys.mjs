@@ -67,7 +67,30 @@ const PREF = Object.freeze({
   password: "veil.vpn.password",
   directory: "veil.vpn.directory",
   blocked: BLOCKED_PREF,
+  // Tor's own proxy setting from before the VPN replaced it, kept until it
+  // is put back. TorSettings may keep the VPN's loopback proxy across a
+  // crash or a kill; without this, the next session would remember that
+  // dead port as "Tor's setting" and restore it when the VPN is turned off.
+  savedTor: "veil.vpn.saved_tor_proxy",
 });
+
+/** The saved Tor proxy pref: undefined if nothing is saved, else null or a proxy. */
+export function decodeSavedTor(value) {
+  if (typeof value !== "string" || !value) return undefined;
+  let parsed;
+  try { parsed = JSON.parse(value); } catch { return undefined; }
+  if (parsed === null) return null;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+  const port = parsed.port;
+  if (typeof parsed.host !== "string" || !parsed.host || !Number.isInteger(port) || port < 1 || port > 65535) return undefined;
+  return {
+    host: parsed.host,
+    port,
+    type: Number.isInteger(parsed.type) ? parsed.type : 1,
+    username: typeof parsed.username === "string" ? parsed.username : "",
+    password: typeof parsed.password === "string" ? parsed.password : "",
+  };
+}
 
 const PUBLISHED_PORT = Object.freeze({
   "http-connect": 443,
@@ -372,6 +395,10 @@ export class VeilVpnController {
     // failed closed, that value is ours to clear once the tunnel is up (or the
     // VPN is off); otherwise the guard would keep VEIL offline for good.
     if (this.prefs.read(PREF.blocked) === true) this.blockedByUs = true;
+    // Likewise a Tor proxy setting the last session replaced and never put
+    // back: that, not whatever TorSettings holds now, is Tor's own setting.
+    const saved = decodeSavedTor(this.prefs.read(PREF.savedTor));
+    if (saved !== undefined) this.savedTor = saved;
     this.prefs.watch("veil.vpn.", () => {
       if (!this.silent) this.kick();
     });
@@ -522,6 +549,7 @@ export class VeilVpnController {
     if (this.savedTor !== undefined) {
       await this.tor.set(this.savedTor);
       this.savedTor = undefined;
+      this.#writeQuietly(PREF.savedTor, "");
     }
     this.#setBlocked(false);
     this.activated = false;
@@ -529,7 +557,18 @@ export class VeilVpnController {
   }
 
   async #rememberTor() {
-    if (this.savedTor === undefined) this.savedTor = await this.tor.get();
+    if (this.savedTor !== undefined) return;
+    this.savedTor = await this.tor.get();
+    this.#writeQuietly(PREF.savedTor, JSON.stringify(this.savedTor));
+  }
+
+  #writeQuietly(name, value) {
+    this.silent = true;
+    try {
+      this.prefs.write(name, value);
+    } finally {
+      this.silent = false;
+    }
   }
 
   async #closeBridge() {

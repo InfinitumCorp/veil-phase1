@@ -1280,3 +1280,46 @@ test("an HTTP CONNECT reply with a megabyte behind it is read quickly, and the b
   assert.ok(Date.now() - started < 3000, `took ${Date.now() - started} ms`);
   assert.deepEqual(reader.take(), body);
 });
+
+test("Tor's own proxy setting survives a session that ended with the VPN's proxy still in place", async () => {
+  // Session 1: the tunnel comes up over the user's own upstream proxy setting.
+  const original = { host: "198.51.100.20", port: 3128, type: 2, username: "", password: "" };
+  const prefs = memPrefs({ ...LEAK_SAFE, "veil.vpn.enabled": true, "veil.vpn.server": "127.0.0.1", "veil.vpn.port": 9 });
+  const tor = torDouble();
+  tor.current = original;
+  const binder = listenLoopback([]);
+  const first = new VeilVpnController({ prefs, tor, allowLoopback: true, listen: spec => binder.listen(spec),
+                                        connect: async () => { throw new VpnError("tunnel-down"); } });
+  try {
+    first.start();
+    await first.noteCredential({ username: "veil", password: "from-login" });
+    assert.equal(first.activated, true);
+    assert.equal(tor.current.host, "127.0.0.1");
+    assert.deepEqual(vpn.decodeSavedTor(prefs.values["veil.vpn.saved_tor_proxy"]), original);
+  } finally {
+    closeAll(binder.servers);
+  }
+  // The browser is killed here: TorSettings still holds the VPN's dead port.
+  // Session 2, VPN turned off: Tor gets the user's setting back, not that port.
+  prefs.values["veil.vpn.enabled"] = false;
+  const second = new VeilVpnController({ prefs, tor, listen: async () => { throw new Error("no"); },
+                                         connect: async () => { throw new Error("no"); } });
+  await second.start();
+  assert.deepEqual(tor.current, original);
+  assert.equal(prefs.values["veil.vpn.saved_tor_proxy"], "");
+  // Session 3: nothing left to restore, nothing written.
+  const writes = prefs.writes.length;
+  const third = new VeilVpnController({ prefs, tor, listen: async () => { throw new Error("no"); },
+                                        connect: async () => { throw new Error("no"); } });
+  await third.start();
+  assert.equal(prefs.writes.length, writes);
+  assert.deepEqual(tor.current, original);
+});
+
+test("a saved Tor proxy pref that is damaged is ignored", () => {
+  for (const bad of [undefined, "", "{", "[]", "1", '{"host":"","port":1}', '{"host":"a","port":0}', '{"host":"a","port":"80"}']) {
+    assert.equal(vpn.decodeSavedTor(bad), undefined, String(bad));
+  }
+  assert.equal(vpn.decodeSavedTor("null"), null);
+  assert.deepEqual(vpn.decodeSavedTor('{"host":"h","port":80}'), { host: "h", port: 80, type: 1, username: "", password: "" });
+});
