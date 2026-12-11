@@ -21,6 +21,8 @@ const SAFE = {
   "network.proxy.failover_direct": false,
   "network.proxy.no_proxies_on": "",
   "network.trr.mode": 5,
+  "media.peerconnection.enabled": true,                          // Tor Browser 13.5+: WebRTC on,
+  "media.peerconnection.ice.proxy_only_if_behind_proxy": true,   // ICE kept on the proxy
 };
 
 function fakeBrowser(initial = SAFE) {
@@ -74,6 +76,27 @@ test("a local socket needs no port, but only the platform's own kind", () => {
   assert.deepEqual(check(pipe, "Linux"), ["network.proxy.socks_port"]);
   assert.deepEqual(check(unix, undefined), []);
   assert.deepEqual(check(pipe, undefined), []);
+});
+
+test("WebRTC is safe when off or kept on the proxy; on with direct ICE is unsafe", () => {
+  const webrtc = extra => assess(n => ({ ...SAFE, ...extra })[n]).map(p => p.pref);
+  assert.deepEqual(webrtc({}), []);
+  assert.deepEqual(webrtc({ "media.peerconnection.enabled": false, "media.peerconnection.ice.proxy_only_if_behind_proxy": false }), []);
+  assert.deepEqual(webrtc({ "media.peerconnection.ice.proxy_only_if_behind_proxy": false, "media.peerconnection.ice.proxy_only": true }), []);
+  assert.deepEqual(webrtc({ "media.peerconnection.ice.proxy_only_if_behind_proxy": false }), ["media.peerconnection.enabled"]);
+  assert.deepEqual(webrtc({ "media.peerconnection.ice.proxy_only_if_behind_proxy": undefined }), ["media.peerconnection.enabled"]);
+  assert.deepEqual(webrtc({ "media.peerconnection.enabled": undefined, "media.peerconnection.ice.proxy_only_if_behind_proxy": undefined }),
+    ["media.peerconnection.enabled"]);
+});
+
+test("turning off WebRTC's proxy-only ICE takes VEIL offline", () => {
+  const { guard, io, set } = fakeBrowser();
+  guard.start();
+  assert.equal(io.offline, false);
+  set("media.peerconnection.ice.proxy_only_if_behind_proxy", false);
+  assert.equal(io.offline, true);
+  set("media.peerconnection.enabled", false);
+  assert.equal(io.offline, false);
 });
 
 test("the guard goes offline when the SOCKS port is cleared", () => {

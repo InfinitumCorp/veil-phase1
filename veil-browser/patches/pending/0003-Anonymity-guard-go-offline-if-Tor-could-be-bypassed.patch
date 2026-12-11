@@ -15,10 +15,10 @@ VEIL-Tag: network
 VEIL-Reason: VEIL is always anonymous: a weakened Tor setting must stop traffic, not leak it
 ---
  browser/components/BrowserGlue.sys.mjs        |   6 +
- .../veil/VeilAnonymityGuard.sys.mjs           | 257 ++++++++++++++++++
+ .../veil/VeilAnonymityGuard.sys.mjs           | 267 ++++++++++++++++++
  browser/components/veil/VeilBrowser.sys.mjs   |   2 +
  browser/components/veil/moz.build             |   1 +
- 4 files changed, 266 insertions(+)
+ 4 files changed, 276 insertions(+)
  create mode 100644 browser/components/veil/VeilAnonymityGuard.sys.mjs
 
 diff --git a/browser/components/BrowserGlue.sys.mjs b/browser/components/BrowserGlue.sys.mjs
@@ -40,10 +40,10 @@ index 13112da9038f621cdbbefa7ce5fa50a5e3b7ce81..7c65e5b0ab013f24057ea95c758e3021
      try {
 diff --git a/browser/components/veil/VeilAnonymityGuard.sys.mjs b/browser/components/veil/VeilAnonymityGuard.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..01d4fe06956d36cd4bdffefa2226a4904c7190aa
+index 0000000000000000000000000000000000000000..c202cdf173b5736465a313795a00897d0e5357cc
 --- /dev/null
 +++ b/browser/components/veil/VeilAnonymityGuard.sys.mjs
-@@ -0,0 +1,257 @@
+@@ -0,0 +1,267 @@
 +/* VEIL anonymity guard: VEIL is always anonymous.
 + *
 + * VEIL has one workspace and every connection goes over Tor. This module
@@ -145,6 +145,16 @@ index 0000000000000000000000000000000000000000..01d4fe06956d36cd4bdffefa2226a490
 +    why: "DNS over HTTPS must stay off; Tor resolves names",
 +  },
 +  {
++    // WebRTC's ICE gathers candidates over UDP, outside the SOCKS proxy, which
++    // reveals the real address. Tor Browser either turns WebRTC off or keeps
++    // ICE on the proxy (proxy_only_if_behind_proxy); either one is safe.
++    pref: "media.peerconnection.enabled",
++    ok: (v, ctx) => v === false
++      || ctx.read("media.peerconnection.ice.proxy_only_if_behind_proxy") === true
++      || ctx.read("media.peerconnection.ice.proxy_only") === true,
++    why: "WebRTC must be off or kept on the Tor proxy",
++  },
++  {
 +    pref: "veil.vpn.blocked",
 +    // Only the VPN controller sets this, and only while the feature is on
 +    // but the tunnel is not. Unset is the normal Tor-only browser.
@@ -163,7 +173,7 @@ index 0000000000000000000000000000000000000000..01d4fe06956d36cd4bdffefa2226a490
 +  return unix;
 +}
 +
-+const WATCHED_BRANCHES = ["network.proxy.", "network.trr.", "veil.vpn."];
++const WATCHED_BRANCHES = ["network.proxy.", "network.trr.", "media.peerconnection.", "veil.vpn."];
 +export const BLOCKED_TOPIC = "veil-anonymity-blocked";
 +export const RESTORED_TOPIC = "veil-anonymity-restored";
 +

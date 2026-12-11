@@ -99,6 +99,16 @@ export const RULES = Object.freeze([
     why: "DNS over HTTPS must stay off; Tor resolves names",
   },
   {
+    // WebRTC's ICE gathers candidates over UDP, outside the SOCKS proxy, which
+    // reveals the real address. Tor Browser either turns WebRTC off or keeps
+    // ICE on the proxy (proxy_only_if_behind_proxy); either one is safe.
+    pref: "media.peerconnection.enabled",
+    ok: (v, ctx) => v === false
+      || ctx.read("media.peerconnection.ice.proxy_only_if_behind_proxy") === true
+      || ctx.read("media.peerconnection.ice.proxy_only") === true,
+    why: "WebRTC must be off or kept on the Tor proxy",
+  },
+  {
     pref: "veil.vpn.blocked",
     // Only the VPN controller sets this, and only while the feature is on
     // but the tunnel is not. Unset is the normal Tor-only browser.
@@ -117,7 +127,7 @@ export function isLocalSocket(host, platform) {
   return unix;
 }
 
-const WATCHED_BRANCHES = ["network.proxy.", "network.trr.", "veil.vpn."];
+const WATCHED_BRANCHES = ["network.proxy.", "network.trr.", "media.peerconnection.", "veil.vpn."];
 export const BLOCKED_TOPIC = "veil-anonymity-blocked";
 export const RESTORED_TOPIC = "veil-anonymity-restored";
 
