@@ -135,9 +135,17 @@ function makeWindow({ crossOrigin = false } = {}) {
     configurable: true, enumerable: true,
     get() { try { return this.frameWindow.document; } catch { return null; } },
   });
+  class ShadowRoot extends Node {}
+  Object.defineProperty(ShadowRoot.prototype, "innerHTML", {
+    configurable: true,
+    enumerable: true,
+    get() { return ""; },
+    set(value) { if (value.includes("<iframe")) win[win.length++] = makeWindow(); },
+  });
+  Element.prototype.setHTMLUnsafe = function (value) { if (value.includes("<iframe")) win[win.length++] = makeWindow(); };
   class Document extends Node {}
   Document.prototype.write = function () { win[win.length++] = makeWindow(); };
-  Object.assign(win, { Node, Element, HTMLIFrameElement, Document });
+  Object.assign(win, { Node, Element, HTMLIFrameElement, ShadowRoot, Document });
   return win;
 }
 
@@ -183,7 +191,7 @@ test("a frame inserted into the page and read as window[0] is sealed", () => {
   assert.ok(isBlocked(top[0]), "window[0] has no working RTCPeerConnection right after appendChild");
 });
 
-test("frames made by innerHTML and document.write are sealed; insertion results and errors pass through", () => {
+test("frames made by innerHTML, document.write, a shadow root or setHTMLUnsafe are sealed; insertion results and errors pass through", () => {
   const top = runIn(makeWindow());
   const el = new top.Element();
   el.innerHTML = "<iframe></iframe>";
@@ -191,6 +199,10 @@ test("frames made by innerHTML and document.write are sealed; insertion results 
   assert.ok(isBlocked(top[0]), "innerHTML frame sealed");
   new top.Document().write("<iframe>");
   assert.ok(isBlocked(top[1]), "document.write frame sealed");
+  new top.ShadowRoot().innerHTML = "<iframe></iframe>";
+  assert.ok(isBlocked(top[2]), "shadow root innerHTML frame sealed");
+  new top.Element().setHTMLUnsafe("<iframe></iframe>");
+  assert.ok(isBlocked(top[3]), "setHTMLUnsafe frame sealed");
   assert.equal(new top.Element().replaceChild(), "replaced", "a wrapped method returns its result");
   assert.throws(() => new top.Element().insertBefore(), /insert failed/, "a wrapped method's error is not swallowed");
 });

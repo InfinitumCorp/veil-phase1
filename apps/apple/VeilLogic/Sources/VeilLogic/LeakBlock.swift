@@ -118,8 +118,12 @@ public enum LeakBlock {
         for (var m = 0; m < elementMethods.length; m++) sweepAfter(win, elementProto, elementMethods[m]);
         sweepAfter(win, documentProto, "write");
         sweepAfter(win, documentProto, "writeln");
+        var shadowProto = win.ShadowRoot && win.ShadowRoot.prototype;
+        sweepAfter(win, elementProto, "setHTMLUnsafe");
+        sweepAfter(win, shadowProto, "setHTMLUnsafe");
         sweepAfterSet(win, elementProto, "innerHTML");
         sweepAfterSet(win, elementProto, "outerHTML");
+        sweepAfterSet(win, shadowProto, "innerHTML");
         // Watch from the start of the document, not once it is parsed:
         // a hint in the parsed <head> is acted on before then. A link whose
         // rel is changed to a hint later is caught as well.
