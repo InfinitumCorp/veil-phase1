@@ -1166,3 +1166,80 @@ test("the directory row the tunnel can dial wins over one listed first without a
   const none = parseServerList({ servers: [{ host: "vpn-fra1.infinitumveilvpn.app", modes: ["shadowsocks-2022"] }] });
   assert.throws(() => planEndpoint({ read, directory: none }), err => err.code === "need-address");
 });
+
+test("a Shadowsocks 2022 reply that echoes another salt, is out of time, or was altered is refused", async () => {
+  const key = new Uint8Array(32);
+  crypto.getRandomValues(key);
+  const salt = new Uint8Array(32);
+  crypto.getRandomValues(salt);
+  const serverSalt = new Uint8Array(32);
+  crypto.getRandomValues(serverSalt);
+  const now = () => 1_700_000_000_000;
+  const readerOf = bytes => {
+    let buf = bytes;
+    return {
+      async exact(n) {
+        if (buf.length < n) throw new VpnError("eof");
+        const out = buf.slice(0, n);
+        buf = buf.slice(n);
+        return out;
+      },
+    };
+  };
+  const reply = async (opts = {}) => (await encodeServerHandshake({
+    key, clientSalt: salt, serverSalt, payload: text.encode("ok"), now, ...opts,
+  })).bytes;
+
+  // Another session's salt echoed back: a replayed or misrouted reply.
+  const otherSalt = salt.slice();
+  otherSalt[0] ^= 1;
+  await assert.rejects(readServerHandshake(readerOf(await reply({ clientSalt: otherSalt })), key, salt, now),
+    err => err.code === "bad-header");
+  // A reply stamped more than 30 seconds away from the local clock.
+  await assert.rejects(readServerHandshake(readerOf(await reply({ now: () => now() - 31_000 })), key, salt, now),
+    err => err.code === "bad-timestamp");
+  await assert.rejects(readServerHandshake(readerOf(await reply({ now: () => now() + 31_000 })), key, salt, now),
+    err => err.code === "bad-timestamp");
+  // One flipped bit anywhere after the salt fails authentication.
+  const altered = await reply();
+  altered[40] ^= 1;
+  await assert.rejects(readServerHandshake(readerOf(altered), key, salt, now), err => err.code === "auth");
+  // The wrong key cannot open it either.
+  const wrongKey = key.slice();
+  wrongKey[0] ^= 1;
+  await assert.rejects(readServerHandshake(readerOf(await reply()), wrongKey, salt, now), err => err.code === "auth");
+  // Within the window it opens.
+  const opened = await readServerHandshake(readerOf(await reply({ now: () => now() - 29_000 })), key, salt, now);
+  assert.equal(new TextDecoder().decode(opened.initial), "ok");
+});
+
+test("a Shadowsocks 2022 request out of time, or with neither padding nor payload, is refused by the reader", async () => {
+  const key = new Uint8Array(16);
+  crypto.getRandomValues(key);
+  const salt = new Uint8Array(16);
+  crypto.getRandomValues(salt);
+  const now = () => 1_700_000_000_000;
+  const readerOf = bytes => {
+    let buf = bytes;
+    return {
+      async exact(n) {
+        if (buf.length < n) throw new VpnError("eof");
+        const out = buf.slice(0, n);
+        buf = buf.slice(n);
+        return out;
+      },
+    };
+  };
+  const stale = await encodeClientHandshake({ key, salt, host: "guard.example", port: 443, now: () => now() - 60_000 });
+  await assert.rejects(readClientHandshake(readerOf(stale.bytes), key, now), err => err.code === "bad-timestamp");
+  const bare = await encodeClientHandshake({ key, salt, host: "guard.example", port: 443, padding: 0, now });
+  await assert.rejects(readClientHandshake(readerOf(bare.bytes), key, now), err => err.code === "bad-padding");
+  await assert.rejects(encodeClientHandshake({ key, salt, host: "guard.example", port: 443, padding: 901, now }),
+    err => err.code === "bad-padding");
+  // The default padding is never zero when there is no payload.
+  for (let i = 0; i < 50; i++) {
+    const ok = await encodeClientHandshake({ key, salt, host: "guard.example", port: 443, now });
+    const req = await readClientHandshake(readerOf(ok.bytes), key, now);
+    assert.equal(req.host, "guard.example");
+  }
+});
