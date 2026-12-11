@@ -226,3 +226,22 @@ def test_pending_patches_carry_the_current_sources(root, tmp_path):
     shipped = {f.name for f in expected}
     modules = {p.name for d in (src, glue) for p in d.glob("*.sys.mjs")}
     assert modules - shipped == set(), "a browser module no patch installs"
+
+
+def test_template_placeholders_and_self_review_do_not_pass(tmp_path, capsys):
+    (tmp_path / "series").write_text("")
+    assert veil_patches.new(tmp_path, "network", "Change the proxy") == 0
+    path = next(tmp_path.glob("*.patch"))
+    path.write_text(path.read_text(encoding="utf-8") + "\ndiff --git a/f b/f\n", encoding="utf-8")
+    info = veil_patches.parse_patch(path)
+    assert any("placeholder" in e and "Reviewed-by" in e for e in info.errors)
+    assert any("VEIL-Reason" in e for e in info.errors)
+
+    own = tmp_path / "own.patch"
+    own.write_text(
+        "From abc Mon Sep 17 00:00:00 2001\nFrom: Dev <d@x.org>\nSubject: [PATCH] x\n\n"
+        "VEIL-Tag: network\nVEIL-Reason: r\nReviewed-by: Dev <D@x.org>\nReviewed-by: B <b@x.org>\n"
+        "---\n\ndiff --git a/f b/f\n", encoding="utf-8")
+    errors = veil_patches.parse_patch(own).errors
+    assert any("own patch" in e for e in errors)
+    assert any("needs 2 distinct reviewer(s), found 1" in e for e in errors)
