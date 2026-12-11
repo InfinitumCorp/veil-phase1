@@ -36,6 +36,17 @@ def browser_path():
             return str(c)
     return None
 
+def pytest_configure(config):
+    """Short tracebacks unless asked otherwise (--tb=...).
+
+    The default ("auto") prints the last frame long, with its arguments. When
+    a subprocess.run(..., env={**os.environ, ...}) call fails, that frame is
+    inside subprocess and its kwargs hold the whole environment: every API key
+    and token of the machine or CI runner went into the test log."""
+    if getattr(config.option, "tbstyle", "auto") == "auto":
+        config.option.tbstyle = "short"
+
+
 for tool_dir in ("veil-build/scripts", "veil-browser/tools", "veil-chrome/tools", "veil-update/tools"):
     sys.path.insert(0, str(ROOT / tool_dir))
 
