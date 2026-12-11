@@ -16,6 +16,8 @@
 //  - Codes are single-use and expire after 60 seconds.
 //  - Forms carry a CSRF token (double-submit cookie); failed sign-ins are
 //    rate-limited per email address.
+//  - At most MAX_PASSWORD_WORK password checks and hashes queue at once;
+//    past that, sign-in and sign-up answer 503 (busy) instead of waiting.
 //  - Pages cannot be framed, except by origins listed in frameAncestors
 //    (used only by the local prototype).
 import crypto from "node:crypto";
