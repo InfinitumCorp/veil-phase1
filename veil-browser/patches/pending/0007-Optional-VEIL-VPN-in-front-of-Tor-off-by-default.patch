@@ -16,11 +16,11 @@ VEIL-Reason: VEIL VPN must be optional, Tor must stay in front of every site, an
 ---
  browser/app/profile/000-tor-browser.js        |   4 +
  browser/components/veil/VeilBrowser.sys.mjs   |   4 +
- browser/components/veil/VeilVpn.sys.mjs       | 840 ++++++++++++++++++
+ browser/components/veil/VeilVpn.sys.mjs       | 845 ++++++++++++++++++
  browser/components/veil/VeilVpnBlake3.sys.mjs | 153 ++++
  browser/components/veil/VeilVpnTunnel.sys.mjs | 500 ++++++++++++
  browser/components/veil/moz.build             |   3 +
- 6 files changed, 1504 insertions(+)
+ 6 files changed, 1509 insertions(+)
  create mode 100644 browser/components/veil/VeilVpn.sys.mjs
  create mode 100644 browser/components/veil/VeilVpnBlake3.sys.mjs
  create mode 100644 browser/components/veil/VeilVpnTunnel.sys.mjs
@@ -76,10 +76,10 @@ index 854b57d4972b8f0b0d5f914c7feb163568c710ed..9b3d6b8cbe887b2b81a9ca371afc67d0
  };
 diff --git a/browser/components/veil/VeilVpn.sys.mjs b/browser/components/veil/VeilVpn.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..dea6bb524e201f12a5bcbdc05ce1e1f980c7fec6
+index 0000000000000000000000000000000000000000..aa702d42c92bc65c88e6bfb808d7f1d744a677a2
 --- /dev/null
 +++ b/browser/components/veil/VeilVpn.sys.mjs
-@@ -0,0 +1,840 @@
+@@ -0,0 +1,845 @@
 +/* Optional VEIL VPN in front of Tor. Off unless veil.vpn.enabled is exactly
 + * true. While it is off this module does not open a socket, fetch a directory,
 + * or change Tor. While it is on, Tor's own upstream proxy is the loopback
@@ -811,7 +811,7 @@ index 0000000000000000000000000000000000000000..dea6bb524e201f12a5bcbdc05ce1e1f9
 +  let timer = null;
 +  try {
 +    transport = sts.createTransport(tls ? ["ssl"] : [], tls ? servername : host, port, null, null);
-+    await new Promise((resolve, reject) => {
++    const connected = new Promise((resolve, reject) => {
 +      transport.setEventSink({
 +        onTransportStatus(_t, status) {
 +          if (status === Ci.nsISocketTransport.STATUS_CONNECTED_TO) resolve();
@@ -820,7 +820,12 @@ index 0000000000000000000000000000000000000000..dea6bb524e201f12a5bcbdc05ce1e1f9
 +      timer = Cc["@mozilla.org/timer;1"].createInstance(Ci.nsITimer);
 +      timer.initWithCallback(() => reject(new VpnError("tunnel-down")), 15000, Ci.nsITimer.TYPE_ONE_SHOT);
 +    });
-+    return xpcomConnection(transport);
++    // A socket transport only starts connecting once a stream is opened, so
++    // the streams are opened first (the status sink is already listening);
++    // waiting for "connected" before opening them would always time out.
++    const conn = xpcomConnection(transport);
++    await connected;
++    return conn;
 +  } catch (err) {
 +    try { transport?.close(globalThis.Cr.NS_ERROR_ABORT); } catch { /* never opened */ }
 +    throw err;

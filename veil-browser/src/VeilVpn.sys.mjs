@@ -729,7 +729,7 @@ async function firefoxConnect({ host, port, tls, servername }) {
   let timer = null;
   try {
     transport = sts.createTransport(tls ? ["ssl"] : [], tls ? servername : host, port, null, null);
-    await new Promise((resolve, reject) => {
+    const connected = new Promise((resolve, reject) => {
       transport.setEventSink({
         onTransportStatus(_t, status) {
           if (status === Ci.nsISocketTransport.STATUS_CONNECTED_TO) resolve();
@@ -738,7 +738,12 @@ async function firefoxConnect({ host, port, tls, servername }) {
       timer = Cc["@mozilla.org/timer;1"].createInstance(Ci.nsITimer);
       timer.initWithCallback(() => reject(new VpnError("tunnel-down")), 15000, Ci.nsITimer.TYPE_ONE_SHOT);
     });
-    return xpcomConnection(transport);
+    // A socket transport only starts connecting once a stream is opened, so
+    // the streams are opened first (the status sink is already listening);
+    // waiting for "connected" before opening them would always time out.
+    const conn = xpcomConnection(transport);
+    await connected;
+    return conn;
   } catch (err) {
     try { transport?.close(globalThis.Cr.NS_ERROR_ABORT); } catch { /* never opened */ }
     throw err;
