@@ -304,3 +304,43 @@ def test_create_refuses_a_bad_target(env, target):
     tmp, _, art = env
     with pytest.raises(rm.ManifestError, match="bad target"):
         rm.create("release", "1.1.0", target, art, tmp / "pin.lock")
+
+
+def _encrypted_key(path, passphrase=b"correct horse"):
+    k = Ed25519PrivateKey.generate()
+    path.write_bytes(k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                     serialization.BestAvailableEncryption(passphrase)))
+    return k
+
+
+def test_cli_sign_opens_an_encrypted_key_with_the_passphrase_from_the_environment(env, capsys, monkeypatch):
+    tmp, _, art = env
+    key_path = tmp / "release.key"
+    k = _encrypted_key(key_path)
+    (tmp / "keys" / "release.pub").write_bytes(k.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
+    m = tmp / "m.json"
+    m.write_text(json.dumps(rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")), encoding="utf-8")
+
+    monkeypatch.delenv(rm.PASSPHRASE_ENV, raising=False)
+    assert rm.main(["sign", str(m), str(key_path)]) == 1          # was a TypeError traceback
+    assert "encrypted" in capsys.readouterr().err
+    monkeypatch.setenv(rm.PASSPHRASE_ENV, "wrong")
+    assert rm.main(["sign", str(m), str(key_path)]) == 1
+    assert "wrong passphrase" in capsys.readouterr().err
+    monkeypatch.setenv(rm.PASSPHRASE_ENV, "correct horse")
+    assert rm.main(["sign", str(m), str(key_path)]) == 0
+    assert "correct horse" not in capsys.readouterr().out
+    assert rm.main(["verify", str(m), "--channels", str(tmp / "channels.json"), "--channel", "release"]) == 0
+
+
+def test_cli_sign_refuses_a_passphrase_for_a_plain_key(env, capsys, monkeypatch):
+    tmp, _, art = env
+    key = tmp / "k.pem"
+    key.write_bytes(Ed25519PrivateKey.generate().private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    m = tmp / "m.json"
+    m.write_text(json.dumps(rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")), encoding="utf-8")
+    monkeypatch.setenv(rm.PASSPHRASE_ENV, "x")
+    assert rm.main(["sign", str(m), str(key)]) == 1
+    assert "not encrypted" in capsys.readouterr().err

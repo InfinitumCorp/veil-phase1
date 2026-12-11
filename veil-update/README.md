@@ -20,7 +20,9 @@ only public keys and certificates are committed.
    (`upstream_verified=yes`, i.e. bootstrap.sh without `--skip-verify`) on any
    channel, and on the release channel one built from the pending, unreviewed
    patch series (`veil_patches=reviewed` is required).
-3. The HSM signs the manifest; it is published.
+3. The HSM signs the manifest; it is published. (For a development key on disk,
+   `release_manifest.py sign` opens a passphrase-encrypted PEM with
+   `$VEIL_SIGNING_KEY_PASSPHRASE`; a passphrase is never taken on the command line.)
 4. After `rollout_hold_hours`, the update is served. Anyone can run `release_manifest.py verify` against their own build in the meantime.
    Pass `--channel` and `--target` for the channel and platform you expect: the manifest names its own channel,
    so without `--channel` a manifest properly signed for alpha would also pass a release check.

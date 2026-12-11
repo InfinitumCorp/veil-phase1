@@ -97,6 +97,27 @@ def signed_registry(root, tmp_path):
     return reg, keys, tmp_path
 
 
+def test_sign_opens_an_encrypted_key_only_with_its_passphrase(root, tmp_path, monkeypatch, capsys):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    reg = tmp_path / "registry.json"
+    shutil.copy(root / "veil-chrome" / "registry" / "registry.json", reg)
+    key = tmp_path / "enc.key"
+    key.write_bytes(Ed25519PrivateKey.generate().private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+        serialization.BestAvailableEncryption(b"pass phrase")))
+    monkeypatch.delenv("VEIL_SIGNING_KEY_PASSPHRASE", raising=False)
+    assert registry_tool.main(["sign", str(reg), str(key)]) == 1      # was a TypeError traceback
+    assert "encrypted" in capsys.readouterr().err
+    monkeypatch.setenv("VEIL_SIGNING_KEY_PASSPHRASE", "nope")
+    assert registry_tool.main(["sign", str(reg), str(key)]) == 1
+    assert "wrong passphrase" in capsys.readouterr().err
+    assert not reg.with_suffix(".json.sig").exists()
+    monkeypatch.setenv("VEIL_SIGNING_KEY_PASSPHRASE", "pass phrase")
+    assert registry_tool.main(["sign", str(reg), str(key)]) == 0
+    assert reg.with_suffix(".json.sig").exists()
+
+
 def test_keygen_never_overwrites_a_key(tmp_path):
     assert registry_tool.cmd_keygen(tmp_path / "dev") == 0
     before = (tmp_path / "dev.key").read_bytes(), (tmp_path / "dev.pub").read_bytes()

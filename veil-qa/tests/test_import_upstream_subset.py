@@ -78,6 +78,16 @@ def test_rejects_every_spelling_of_the_git_directory(tmp_path, bad):
     assert not (tmp_path / "work").exists()
 
 
+@pytest.mark.parametrize("bad", ["./browser/a.js", "browser//a.js", "browser/./a.js", "browser/a.js/"])
+def test_rejects_paths_not_spelled_as_git_lists_them(tmp_path, bad):
+    # "./a" was written as "a" and then failed late with a confusing
+    # "committed as None"; "a" and "./a" both passed the duplicate check.
+    make_tar(tmp_path / "s.tar", {bad: b"x"})
+    with pytest.raises(ValueError, match="unsafe"):
+        ius.import_subset(tmp_path / "s.tar", tmp_path / "work")
+    assert not (tmp_path / "work").exists()
+
+
 @pytest.mark.parametrize("ok", [".github/workflows/x.yml", "a/.gitignore", "gitx/y", "a/git~/b"])
 def test_names_that_only_look_like_git_are_fine(ok):
     assert ius.safe_path(ok)
@@ -96,6 +106,10 @@ GOOD_ID = "e" * 40
     {"repo": "r", "commit": "c", "tag": "t", "files": [{"path": "browser/a.js", "id": GOOD_ID, "mode": "120000"}]},
     {"repo": "r", "commit": "c", "tag": "t", "files": [{"path": "browser/a.js", "id": GOOD_ID},
                                                        {"path": "browser/a.js", "id": GOOD_ID}]},
+    {"repo": "r", "commit": "c", "tag": "t", "files": [{"path": ["browser/a.js"], "id": GOOD_ID}]},
+    {"repo": "r", "commit": "c", "tag": "t", "files": [{"id": GOOD_ID}]},
+    {"repo": "r", "commit": "c", "tag": "t", "files": [{"path": "browser/a.js", "id": GOOD_ID},
+                                                       {"path": "Browser/A.js", "id": GOOD_ID}]},
 ])
 def test_misshapen_manifest_is_a_value_error(tmp_path, manifest):
     # A list, a missing field or a symlink mode was a TypeError/KeyError traceback

@@ -198,7 +198,18 @@ def cmd_sign(reg_path: Path, priv_path: Path) -> int:
     if errors:
         print("refusing to sign: " + "; ".join(errors), file=sys.stderr)
         return 1
-    key = serialization.load_pem_private_key(priv_path.read_bytes(), password=None)
+    # A key encrypted at rest is opened with $VEIL_SIGNING_KEY_PASSPHRASE
+    # (never a command-line argument, which other users can read).
+    pw = os.environ.get("VEIL_SIGNING_KEY_PASSPHRASE")
+    try:
+        key = serialization.load_pem_private_key(priv_path.read_bytes(), password=pw.encode() if pw else None)
+    except TypeError:                 # encrypted key and no passphrase, or the reverse
+        print("the signing key is encrypted: set VEIL_SIGNING_KEY_PASSPHRASE" if not pw
+              else "the signing key is not encrypted: unset VEIL_SIGNING_KEY_PASSPHRASE", file=sys.stderr)
+        return 1
+    except ValueError:
+        print("could not read the signing key (wrong passphrase, or not a PEM private key)", file=sys.stderr)
+        return 1
     if not isinstance(key, Ed25519PrivateKey):
         print("not an Ed25519 private key", file=sys.stderr)
         return 1
