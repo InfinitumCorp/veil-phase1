@@ -86,7 +86,8 @@ test("VEIL signs in with Cumulus://ID end to end", async () => {
   const back = r.headers.get("location");
   assert.ok(veil.isRedirect(back));
   const account = await veil.handleRedirect(back);
-  assert.deepEqual(account, { signedIn: true, name: "Ada Lovelace" });
+  assert.deepEqual(account, { signedIn: true, name: "Ada Lovelace", expiresAt: veil.session.expiresAt });
+  assert.ok(account.expiresAt > Date.now(), "the session ends when the ID token does, in the future");
 
   // The ID token is properly signed by Cumulus://ID.
   const jwks = await (await fetch(`${issuer}/jwks.json`)).json();

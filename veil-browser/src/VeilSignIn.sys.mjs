@@ -47,8 +47,9 @@ export function signInUrl(registry) {
   return url.href;
 }
 
-/** Account state shown on the start page. */
-const state = { signedIn: false, name: "" };
+/** Account state shown on the start page. expiresAt is when the Cumulus://ID
+ * session ends (ms since the epoch); after it the user is no longer signed in. */
+const state = { signedIn: false, name: "", expiresAt: Infinity };
 const listeners = new Set();
 
 export const VeilSignIn = {
@@ -80,14 +81,20 @@ export const VeilSignIn = {
   },
 
   /** Current account state, as sent to the start page. */
-  account() {
-    return { signedIn: state.signedIn, name: state.signedIn ? state.name : "" };
+  account(now = Date.now()) {
+    // An expired session is not shown as signed in: Cumulus://ID no longer
+    // counts it (CumulusID.signedIn()), so Sign In must be offered again.
+    const signedIn = state.signedIn && now < state.expiresAt;
+    return { signedIn, name: signedIn ? state.name : "" };
   },
 
   /** Called when Cumulus://ID sign-in finishes or the user signs out. */
-  setAccount({ signedIn, name = "" }) {
+  setAccount({ signedIn, name = "", expiresAt = Infinity }) {
     state.signedIn = signedIn === true;
     state.name = state.signedIn && typeof name === "string" ? name.slice(0, 64) : "";
+    // Anything but a real time (NaN, a string) is read as already expired.
+    state.expiresAt = !state.signedIn ? Infinity
+      : expiresAt === Infinity || Number.isFinite(expiresAt) ? expiresAt : -Infinity;
     // One broken start page must not keep the others showing a stale account.
     for (const fn of listeners) {
       try { fn(this.account()); } catch (err) { console.error("VeilSignIn listener failed", err); }

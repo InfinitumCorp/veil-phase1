@@ -36,7 +36,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/VeilBrowser.sys.mjs   | 165 +++++++
  browser/components/veil/VeilCumulusID.sys.mjs | 279 ++++++++++++
  browser/components/veil/VeilSidePanel.sys.mjs |  62 ++++
- browser/components/veil/VeilSignIn.sys.mjs    | 111 ++++++
+ browser/components/veil/VeilSignIn.sys.mjs    | 118 ++++++
  .../veil/content/generated/.gitignore         |   3 +
  .../components/veil/content/home/home.html    |  60 ++++
  browser/components/veil/content/home/home.js  | 199 ++++++++++
@@ -50,7 +50,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/jar.mn                |  16 +
  browser/components/veil/moz.build             |  18 +
  .../modules/RemotePageAccessManager.sys.mjs   |  16 +
- 29 files changed, 1859 insertions(+), 2 deletions(-)
+ 29 files changed, 1866 insertions(+), 2 deletions(-)
  create mode 100644 browser/components/veil/AboutVeilHomeChild.sys.mjs
  create mode 100644 browser/components/veil/AboutVeilHomeParent.sys.mjs
  create mode 100644 browser/components/veil/VeilAppPanel.sys.mjs
@@ -635,7 +635,7 @@ index 0000000000000000000000000000000000000000..d1beec12f08eaf994ca73ae76a14ea87
 +};
 diff --git a/browser/components/veil/VeilCumulusID.sys.mjs b/browser/components/veil/VeilCumulusID.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..9f604d61bde5a023e8cb8d53e05f32ced42603c6
+index 0000000000000000000000000000000000000000..43c3322fb20db3d1f2051219a53fd5043bf3bb2d
 --- /dev/null
 +++ b/browser/components/veil/VeilCumulusID.sys.mjs
 @@ -0,0 +1,279 @@
@@ -904,7 +904,7 @@ index 0000000000000000000000000000000000000000..9f604d61bde5a023e8cb8d53e05f32ce
 +      accessToken: typeof tokens.access_token === "string" ? tokens.access_token : null,
 +      expiresAt: claims.exp * 1000,
 +    };
-+    return { signedIn: true, name: this.session.name };
++    return { signedIn: true, name: this.session.name, expiresAt: this.session.expiresAt };
 +  }
 +
 +  signedIn() {
@@ -988,10 +988,10 @@ index 0000000000000000000000000000000000000000..6d7b6e6db6afb5e8b23ce05362d1e318
 +}
 diff --git a/browser/components/veil/VeilSignIn.sys.mjs b/browser/components/veil/VeilSignIn.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..cc9cd710d3fdecbb2dc68c06d58e020c0d0b9c5d
+index 0000000000000000000000000000000000000000..37f37e6571442c879e89277d6bfe492e3efd8d69
 --- /dev/null
 +++ b/browser/components/veil/VeilSignIn.sys.mjs
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,118 @@
 +/* VEIL Sign In: the browser side of the "Sign In" link on the start page.
 + *
 + * VEIL stays anonymous at the network level whether or not the user signs
@@ -1041,8 +1041,9 @@ index 0000000000000000000000000000000000000000..cc9cd710d3fdecbb2dc68c06d58e020c
 +  return url.href;
 +}
 +
-+/** Account state shown on the start page. */
-+const state = { signedIn: false, name: "" };
++/** Account state shown on the start page. expiresAt is when the Cumulus://ID
++ * session ends (ms since the epoch); after it the user is no longer signed in. */
++const state = { signedIn: false, name: "", expiresAt: Infinity };
 +const listeners = new Set();
 +
 +export const VeilSignIn = {
@@ -1074,14 +1075,20 @@ index 0000000000000000000000000000000000000000..cc9cd710d3fdecbb2dc68c06d58e020c
 +  },
 +
 +  /** Current account state, as sent to the start page. */
-+  account() {
-+    return { signedIn: state.signedIn, name: state.signedIn ? state.name : "" };
++  account(now = Date.now()) {
++    // An expired session is not shown as signed in: Cumulus://ID no longer
++    // counts it (CumulusID.signedIn()), so Sign In must be offered again.
++    const signedIn = state.signedIn && now < state.expiresAt;
++    return { signedIn, name: signedIn ? state.name : "" };
 +  },
 +
 +  /** Called when Cumulus://ID sign-in finishes or the user signs out. */
-+  setAccount({ signedIn, name = "" }) {
++  setAccount({ signedIn, name = "", expiresAt = Infinity }) {
 +    state.signedIn = signedIn === true;
 +    state.name = state.signedIn && typeof name === "string" ? name.slice(0, 64) : "";
++    // Anything but a real time (NaN, a string) is read as already expired.
++    state.expiresAt = !state.signedIn ? Infinity
++      : expiresAt === Infinity || Number.isFinite(expiresAt) ? expiresAt : -Infinity;
 +    // One broken start page must not keep the others showing a stale account.
 +    for (const fn of listeners) {
 +      try { fn(this.account()); } catch (err) { console.error("VeilSignIn listener failed", err); }

@@ -263,7 +263,7 @@ export class CumulusID {
       accessToken: typeof tokens.access_token === "string" ? tokens.access_token : null,
       expiresAt: claims.exp * 1000,
     };
-    return { signedIn: true, name: this.session.name };
+    return { signedIn: true, name: this.session.name, expiresAt: this.session.expiresAt };
   }
 
   signedIn() {

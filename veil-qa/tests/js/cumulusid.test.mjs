@@ -79,7 +79,7 @@ test("a successful sign-in shows the user's name and keeps tokens in memory", as
   const { client, begin, redirect, requests } = setup();
   const q = await begin();
   const account = await client.handleRedirect(redirect(q));
-  assert.deepEqual(account, { signedIn: true, name: "Ada Lovelace" });
+  assert.deepEqual(account, { signedIn: true, name: "Ada Lovelace", expiresAt: NOW + 3600 * 1000 });
   assert.ok(client.signedIn());
   const body = new URLSearchParams(requests[0].init.body);
   assert.equal(requests[0].url, CID.token_url);
@@ -141,7 +141,8 @@ test("a forged redirect does not cancel the sign-in in progress", async () => {
   await assert.rejects(s.client.handleRedirect(`${CID.redirect_uri}?code=evil&state=forged`), /state/);
   await assert.rejects(s.client.handleRedirect(`${CID.redirect_uri}?error=access_denied`), /state/);
   assert.equal(s.requests.length, 0);
-  assert.deepEqual(await s.client.handleRedirect(s.redirect(q)), { signedIn: true, name: "Ada Lovelace" });
+  assert.deepEqual(await s.client.handleRedirect(s.redirect(q)),
+                   { signedIn: true, name: "Ada Lovelace", expiresAt: NOW + 3600 * 1000 });
 });
 
 test("a failed token request is reported", async () => {
@@ -154,7 +155,7 @@ test("New Identity forgets the Cumulus://ID session", async () => {
   const s = setup();
   const q = await s.begin();
   await VeilSignIn.finish({ cumulusId: s.client, address: s.redirect(q) });
-  assert.deepEqual(VeilSignIn.account(), { signedIn: true, name: "Ada Lovelace" });
+  assert.deepEqual(VeilSignIn.account(NOW), { signedIn: true, name: "Ada Lovelace" });
   VeilSignIn.onNewIdentity(s.client);
   assert.ok(!s.client.signedIn());
   assert.deepEqual(VeilSignIn.account(), { signedIn: false, name: "" });
@@ -218,7 +219,7 @@ test("a forged redirect while signed in doesn't show the user as signed out", as
   await assert.rejects(VeilSignIn.finish({ cumulusId: s.client, address: `${CID.redirect_uri}?code=evil&state=forged` }),
                        /no sign-in was started/);
   assert.ok(s.client.signedIn());
-  assert.deepEqual(VeilSignIn.account(), { signedIn: true, name: "Ada Lovelace" });
+  assert.deepEqual(VeilSignIn.account(NOW), { signedIn: true, name: "Ada Lovelace" });
   // A failed sign-in with no session behind it still shows signed out.
   VeilSignIn.onNewIdentity(s.client);
   await assert.rejects(VeilSignIn.finish({ cumulusId: s.client, address: `${CID.redirect_uri}?code=x&state=y` }));
@@ -273,4 +274,29 @@ test("a token endpoint that redirects fails the sign-in; the code and verifier a
     id.close();
     elsewhere.close();
   }
+});
+
+test("the start page stops showing signed in once the Cumulus://ID session expires", async () => {
+  const s = setup();
+  const q = await s.begin();
+  await VeilSignIn.finish({ cumulusId: s.client, address: s.redirect(q) });
+  const end = NOW + 3600 * 1000;
+  assert.deepEqual(VeilSignIn.account(end - 1), { signedIn: true, name: "Ada Lovelace" });
+  s.clock.t = end;
+  assert.equal(s.client.signedIn(), false);
+  assert.deepEqual(VeilSignIn.account(end), { signedIn: false, name: "" });
+  // A failed redirect now leaves it signed out too: no session is held.
+  await assert.rejects(VeilSignIn.finish({ cumulusId: s.client, address: `${CID.redirect_uri}?code=x&state=y` }));
+  assert.deepEqual(VeilSignIn.account(NOW), { signedIn: false, name: "" });
+  VeilSignIn.onNewIdentity(s.client);
+});
+
+test("an account with an unreadable expiry is not shown as signed in", () => {
+  for (const expiresAt of [NaN, "soon", null]) {
+    VeilSignIn.setAccount({ signedIn: true, name: "Ada", expiresAt });
+    assert.equal(VeilSignIn.account(NOW).signedIn, false, String(expiresAt));
+  }
+  VeilSignIn.setAccount({ signedIn: true, name: "Ada" });     // no expiry given: signed in until signed out
+  assert.equal(VeilSignIn.account(NOW).signedIn, true);
+  VeilSignIn.onNewIdentity();
 });
