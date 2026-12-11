@@ -84,8 +84,11 @@ function parseFields(buf) {
   while (offset < buf.length) {
     let key;
     [key, offset] = readVarint(buf, offset);
-    const field = key >> 3;
-    const wire = key & 7;
+    // Keys go up to 35 bits: >> and & would cut them to 32, and a key such
+    // as 2^32 + 10 would then read as field 1 (an entry) instead of field
+    // 536870913.
+    const field = Math.floor(key / 8);
+    const wire = key % 8;
     if (field <= 0) throw new GeoDataError("invalid field");
     if (wire === 0) {
       let value;

@@ -16,17 +16,17 @@ and writes a gitignored cache.
 VEIL-Tag: chrome
 VEIL-Reason: Optional local ad blocking must not weaken Tor
 ---
- browser/components/veil/VeilGeoData.sys.mjs | 434 ++++++++++++++++++++
+ browser/components/veil/VeilGeoData.sys.mjs | 437 ++++++++++++++++++++
  browser/components/veil/moz.build           |   1 +
- 2 files changed, 435 insertions(+)
+ 2 files changed, 438 insertions(+)
  create mode 100644 browser/components/veil/VeilGeoData.sys.mjs
 
 diff --git a/browser/components/veil/VeilGeoData.sys.mjs b/browser/components/veil/VeilGeoData.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..d41395d81a007f24fb4fe2e4b570045e23a841ae
+index 0000000000000000000000000000000000000000..bc16bef10683836c888b0df1edc06eedc49869e4
 --- /dev/null
 +++ b/browser/components/veil/VeilGeoData.sys.mjs
-@@ -0,0 +1,434 @@
+@@ -0,0 +1,437 @@
 +/* Local geo lists for VEIL.
 + *
 + * geoip.dat and geosite.dat are read as bytes the caller already has.
@@ -113,8 +113,11 @@ index 0000000000000000000000000000000000000000..d41395d81a007f24fb4fe2e4b570045e
 +  while (offset < buf.length) {
 +    let key;
 +    [key, offset] = readVarint(buf, offset);
-+    const field = key >> 3;
-+    const wire = key & 7;
++    // Keys go up to 35 bits: >> and & would cut them to 32, and a key such
++    // as 2^32 + 10 would then read as field 1 (an entry) instead of field
++    // 536870913.
++    const field = Math.floor(key / 8);
++    const wire = key % 8;
 +    if (field <= 0) throw new GeoDataError("invalid field");
 +    if (wire === 0) {
 +      let value;

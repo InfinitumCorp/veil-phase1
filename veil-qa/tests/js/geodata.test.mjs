@@ -276,3 +276,18 @@ test("a regex that would backtrack badly in JavaScript is dropped (v2fly writes 
   assert.equal(decide({ hostname: "ads7.example.com", geosite, extraBlocking: true }).block, true);
   assert.equal(decide({ hostname: "adservice.google.co.uk", geosite, extraBlocking: true }).block, true);
 });
+
+test("a field key past 32 bits is not read as field 1", () => {
+  // Key 2^32 + 10 is field 536870913, wire 2. Cut to 32 bits it would be
+  // field 1, wire 2: a GeoSite entry smuggled in under an unknown field.
+  const key = [];
+  for (let v = 2n ** 32n + 10n; ; ) {
+    const b = Number(v & 0x7fn);
+    v >>= 7n;
+    if (v) key.push(b | 0x80); else { key.push(b); break; }
+  }
+  const entry = Buffer.concat([lengthDelimited(1, Buffer.from("category-ads")), lengthDelimited(2, domain(2, "ads.example"))]);
+  const smuggled = Buffer.concat([Buffer.from(key), varint(entry.length), entry]);
+  assert.equal(parseGeoSite(smuggled).lists.size, 0);
+  assert.equal(parseGeoSite(siteList([["category-ads", 2, "ads.example"]])).lists.size, 1);
+});
