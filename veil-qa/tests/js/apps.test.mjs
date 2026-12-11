@@ -387,6 +387,26 @@ test("a damaged task is dropped with a note, and doesn't stop anyone else's task
   await c.tick();                                                // the scheduler keeps going
 });
 
+test("a task whose account's notes can't be written doesn't lose other accounts' due tasks", async () => {
+  const { c, acct, clock } = conductor();
+  const other = c.account("user-2");
+  other.tz = "UTC";
+  await c.run(acct, "in 1 minute note broken");
+  await c.run(other, "in 1 minute remind me to drink water");
+  acct.notes = "not a list";                                    // hand-edited store
+  clock.t += 60_000;
+  const errors = [];
+  const original = console.error;
+  console.error = (...args) => errors.push(args.join(" "));
+  try {
+    await c.tick();
+  } finally {
+    console.error = original;
+  }
+  assert.equal(other.activity[0].text, "Reminder: drink water");
+  assert.equal(errors.length, 1);
+});
+
 test("SCALVS.ai's errors reach the panel and /CNDCTR/ as JSON with the reason, not a bare status", async () => {
   const fetchImpl = async () => { throw new Error("offline"); };
   const { server } = createScalvs({ publicUrl: "http://localhost:1", issuer: "http://localhost:2", clientSecret: "x", dataDir: tmp(),

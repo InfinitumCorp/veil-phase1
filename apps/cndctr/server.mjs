@@ -155,15 +155,25 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     }
     if (!due.length) return;
     store.save();
+    // The tasks are already taken: one that fails to run (an account whose
+    // notes or activity a hand-edited store made unusable) must not throw
+    // the rest of this pass away with it.
+    const attempt = async (acct, task) => {
+      try {
+        await perform(acct, task);
+      } catch (err) {
+        console.error("[cndctr] a scheduled task failed:", err?.message || err);
+      }
+    };
     // Reminders and notes first: they must not wait behind questions to
     // SCALVS.ai, which can take a minute or more each.
-    for (const { acct, task } of due) if (task.action.type !== "ask") await perform(acct, task);
+    for (const { acct, task } of due) if (task.action.type !== "ask") await attempt(acct, task);
     store.save();
     // Questions a few at a time, so one account's slow answer doesn't hold up
     // everyone else's, without flooding SCALVS.ai.
     const asks = due.filter(({ task }) => task.action.type === "ask");
     const worker = async () => {
-      for (let job = asks.shift(); job; job = asks.shift()) await perform(job.acct, job.task);
+      for (let job = asks.shift(); job; job = asks.shift()) await attempt(job.acct, job.task);
     };
     await Promise.all(Array.from({ length: Math.min(ASK_CONCURRENCY, asks.length) }, worker));
     store.save();
