@@ -15,11 +15,12 @@ VEIL its own update server and MAR channel IDs.
 """
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "veil-browser" / "tools"))
-from cut_patches import AnchorError, Tree  # noqa: E402
+from cut_patches import AnchorError, Tree, git_error  # noqa: E402
 
 # Placeholder until VEIL's update service exists (see veil-update/channels.json):
 # an .invalid host can never resolve, so no update is fetched from anywhere else.
@@ -83,11 +84,7 @@ SERIES = [("0001", p0001_build_veil)]
 def cut(tree: Path, out: Path) -> list[Path]:
     tree, out = tree.resolve(), out.resolve()
     t = Tree(tree)
-    if t.git("status", "--porcelain").strip():
-        raise SystemExit(f"{tree} has uncommitted changes")
-    base = t.git("rev-parse", "HEAD").strip()
-    for _, fn in SERIES:
-        fn(t)
+    base = t.apply_series(SERIES)
     out.mkdir(parents=True, exist_ok=True)
     for old in out.glob("*.patch"):
         old.unlink()
@@ -109,3 +106,7 @@ if __name__ == "__main__":
             print(p.name)
     except AnchorError as exc:
         sys.exit(f"cut_build_patches: upstream changed; fix the anchor:\n{exc}")
+    except subprocess.CalledProcessError as exc:
+        sys.exit(f"cut_build_patches: {git_error(exc)}")
+    except OSError as exc:
+        sys.exit(f"cut_build_patches: {exc}")
