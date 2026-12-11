@@ -358,15 +358,25 @@ final class ProxiedFormPoster: FormPosting, @unchecked Sendable {
         configuration.httpShouldSetCookies = false
         configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         configuration.timeoutIntervalForRequest = 30
-        let session = URLSession(configuration: configuration)
+        let session = URLSession(configuration: configuration, delegate: RedirectRefuser(), delegateQueue: nil)
+        // Also when the request fails: a session not invalidated is never freed.
+        defer { session.finishTasksAndInvalidate() }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.httpBody = Data(body.utf8)
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, response) = try await session.data(for: request)
-        session.finishTasksAndInvalidate()
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         return HTTPResult(status: status, body: data)
+    }
+}
+
+/// The token endpoint never redirects. URLSession would follow a 307/308 with
+/// the POST body (the sign-in code and its verifier) to any address, plain
+/// http too; refusing hands back the 3xx, which fails the sign-in.
+final class RedirectRefuser: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? {
+        nil
     }
 }

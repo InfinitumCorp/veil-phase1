@@ -34,7 +34,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  .../veil/AboutVeilHomeParent.sys.mjs          |  96 +++++
  browser/components/veil/VeilAppPanel.sys.mjs  | 120 +++++++
  browser/components/veil/VeilBrowser.sys.mjs   | 165 +++++++
- browser/components/veil/VeilCumulusID.sys.mjs | 275 ++++++++++++
+ browser/components/veil/VeilCumulusID.sys.mjs | 279 ++++++++++++
  browser/components/veil/VeilSidePanel.sys.mjs |  62 ++++
  browser/components/veil/VeilSignIn.sys.mjs    | 111 ++++++
  .../veil/content/generated/.gitignore         |   3 +
@@ -50,7 +50,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/jar.mn                |  16 +
  browser/components/veil/moz.build             |  18 +
  .../modules/RemotePageAccessManager.sys.mjs   |  16 +
- 29 files changed, 1855 insertions(+), 2 deletions(-)
+ 29 files changed, 1859 insertions(+), 2 deletions(-)
  create mode 100644 browser/components/veil/AboutVeilHomeChild.sys.mjs
  create mode 100644 browser/components/veil/AboutVeilHomeParent.sys.mjs
  create mode 100644 browser/components/veil/VeilAppPanel.sys.mjs
@@ -635,10 +635,10 @@ index 0000000000000000000000000000000000000000..d1beec12f08eaf994ca73ae76a14ea87
 +};
 diff --git a/browser/components/veil/VeilCumulusID.sys.mjs b/browser/components/veil/VeilCumulusID.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f8cf65dd7d21d3dabc856c8906bebabfd1c6c800
+index 0000000000000000000000000000000000000000..9f604d61bde5a023e8cb8d53e05f32ced42603c6
 --- /dev/null
 +++ b/browser/components/veil/VeilCumulusID.sys.mjs
-@@ -0,0 +1,275 @@
+@@ -0,0 +1,279 @@
 +/* VEIL sign-in with Cumulus://ID.
 + *
 + * "Sign In" on the start page runs a standard OpenID Connect sign-in
@@ -874,6 +874,10 @@ index 0000000000000000000000000000000000000000..f8cf65dd7d21d3dabc856c8906bebabf
 +        }).toString(),
 +        credentials: "omit",
 +        referrerPolicy: "no-referrer",
++        // A token endpoint never redirects. Following one (307/308 keep the
++        // body) would hand the code and its verifier to another address,
++        // perhaps plain http; a redirect is just a failed request.
++        redirect: "manual",
 +        ...(signal ? { signal } : {}),
 +      });
 +      stillCurrent();

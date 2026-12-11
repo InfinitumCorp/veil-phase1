@@ -233,6 +233,10 @@ export class CumulusID {
         }).toString(),
         credentials: "omit",
         referrerPolicy: "no-referrer",
+        // A token endpoint never redirects. Following one (307/308 keep the
+        // body) would hand the code and its verifier to another address,
+        // perhaps plain http; a redirect is just a failed request.
+        redirect: "manual",
         ...(signal ? { signal } : {}),
       });
       stillCurrent();

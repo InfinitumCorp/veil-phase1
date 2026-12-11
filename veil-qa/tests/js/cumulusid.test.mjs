@@ -239,3 +239,38 @@ test("a token endpoint that never answers fails the sign-in instead of hanging",
   assert.equal(client.signedIn(), false);
   assert.equal(client.pending, null);                  // one use only: the redirect can't be replayed
 });
+
+test("a token endpoint that redirects fails the sign-in; the code and verifier are not sent on", async () => {
+  // The browser's fetch follows a 307/308 with the POST body unless told not to.
+  const http = await import("node:http");
+  const seen = [];
+  const listen = handler => new Promise(resolve => {
+    const server = http.createServer(handler).listen(0, "127.0.0.1", () => resolve(server));
+  });
+  const elsewhere = await listen((req, res) => {
+    let body = "";
+    req.on("data", d => { body += d; });
+    req.on("end", () => { seen.push(body); res.writeHead(200, { "Content-Type": "application/json" }).end("{}"); });
+  });
+  const id = await listen((req, res) => {
+    req.resume();
+    res.writeHead(307, { Location: `http://127.0.0.1:${elsewhere.address().port}/steal` }).end();
+  });
+  try {
+    const base = `http://127.0.0.1:${id.address().port}`;
+    const cid = { ...CID, issuer: base, authorize_url: `${base}/authorize`, token_url: `${base}/token`, redirect_uri: `${base}/veil/callback` };
+    const inits = [];
+    const client = new CumulusID({
+      registry: { signin: { ...REGISTRY.signin, cid } }, openTab: () => {}, allowLoopbackHttp: true,
+      fetch: (u, init) => { inits.push(init); return fetch(u, init); },
+    });
+    const q = new URL(await client.start()).searchParams;
+    await assert.rejects(client.handleRedirect(`${cid.redirect_uri}?code=abc&state=${q.get("state")}`), /token request failed/);
+    assert.equal(inits[0].redirect, "manual");
+    assert.deepEqual(seen, []);
+    assert.ok(!client.signedIn());
+  } finally {
+    id.close();
+    elsewhere.close();
+  }
+});

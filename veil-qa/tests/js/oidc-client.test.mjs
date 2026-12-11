@@ -197,3 +197,29 @@ test("two apps on one host keep their own cookies", () => {
   });
   assert.notEqual(names[0], names[1]);
 });
+
+test("a token endpoint that redirects gets no session, and the code and verifier are not sent on", async () => {
+  // Real fetch against real sockets: a 307/308 is followed with the POST body
+  // unless the client refuses redirects.
+  const http = await import("node:http");
+  const seen = [];
+  const listen = handler => new Promise(resolve => {
+    const server = http.createServer(handler).listen(0, "127.0.0.1", () => resolve(server));
+  });
+  const elsewhere = await listen((req, res) => {
+    let body = "";
+    req.on("data", d => { body += d; });
+    req.on("end", () => { seen.push(body); res.writeHead(200, { "Content-Type": "application/json" }).end("{}"); });
+  });
+  const target = `http://127.0.0.1:${elsewhere.address().port}/steal`;
+  const id = await listen((req, res) => { req.resume(); res.writeHead(307, { Location: target }).end(); });
+  try {
+    const res = await callbackWith(undefined, { issuer: `http://127.0.0.1:${id.address().port}`, fetchImpl: fetch });
+    assert.match(res.body, /Token request failed \(307\)/);
+    noSession(res);
+    assert.deepEqual(seen, []);
+  } finally {
+    id.close();
+    elsewhere.close();
+  }
+});

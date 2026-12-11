@@ -77,6 +77,9 @@ export function cidClient({ issuer, clientId, clientSecret, redirectUri, secret,
           Authorization: "Basic " + Buffer.from(`${encodeURIComponent(clientId)}:${encodeURIComponent(clientSecret)}`).toString("base64"),
         },
         body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: redirectUri, code_verifier: tx.verifier }).toString(),
+        // The token endpoint never redirects; a 307/308 would resend the code
+        // and verifier to wherever it points. A redirect is a failed request.
+        redirect: "manual",
       });
     } catch {
       return fail("Cumulus://ID could not be reached. Please try again.");

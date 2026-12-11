@@ -344,6 +344,20 @@ final class TorConfigurationTests: XCTestCase {
         } catch {}
         XCTAssertTrue(session.signedIn())
     }
+
+    func testTokenPostRefusesRedirects() async throws {
+        // A followed 307/308 would resend the code and verifier elsewhere.
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let task = session.dataTask(with: URL(string: "https://id.example.invalid/token")!)
+        let redirect = try XCTUnwrap(HTTPURLResponse(
+            url: URL(string: "https://id.example.invalid/token")!, statusCode: 307, httpVersion: "HTTP/1.1",
+            headerFields: ["Location": "http://elsewhere.example.invalid/steal"]))
+        let next = await RedirectRefuser().urlSession(
+            session, task: task, willPerformHTTPRedirection: redirect,
+            newRequest: URLRequest(url: URL(string: "http://elsewhere.example.invalid/steal")!))
+        XCTAssertNil(next)
+    }
 }
 
 private func jwt(_ claims: [String: Any]) throws -> String {
