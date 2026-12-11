@@ -99,21 +99,39 @@
     return a;
   }
 
+  // The trademark sits small, raised, and faded, as on infinitumcorporation.ai.
+  // textContent of the link is unchanged, so the name still reads in full.
+  function setMarked(el, text) {
+    el.replaceChildren();
+    const mark = "™";
+    const at = text.lastIndexOf(mark);
+    if (at < 0) {
+      el.textContent = text;
+      return;
+    }
+    el.append(text.slice(0, at));
+    const sup = document.createElement("sup");
+    sup.className = "tm";
+    sup.textContent = mark;
+    el.append(sup);
+    if (at + mark.length < text.length) el.append(text.slice(at + mark.length));
+  }
+
   // Bottom row: the apps that run in the side panel.
   const launcher = document.getElementById("launcher");
   for (const app of apps.filter(a => a.panel === true)) {
     const a = appLink(app, "app-link");
     a.title = app.summary;
-    a.textContent = app.name;
+    setMarked(a, app.name);
     launcher.append(a);
   }
 
-  // Footer line: apps marked "footer" in the signed list (FABRIC), as links.
+  // Footer line: apps marked "footer" in the signed list, as links.
   const footerLinks = document.getElementById("footer-links");
   for (const app of apps.filter(a => a.footer === true)) {
     const link = appLink(app, "footer-link");
     link.title = app.summary;
-    link.textContent = app.name;
+    setMarked(link, app.name);
     footerLinks.append(link);
   }
 
@@ -133,7 +151,7 @@
     a.setAttribute("role", "menuitem");
     const name = document.createElement("span");
     name.className = "menu-app-name";
-    name.textContent = app.name;
+    setMarked(name, app.name);
     const summary = document.createElement("span");
     summary.className = "menu-app-summary";
     summary.textContent = app.panel === true ? `${app.summary} · opens beside the page` : app.summary;

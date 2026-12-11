@@ -302,7 +302,7 @@ def test_start_page_in_a_real_browser(signed_registry, root, tmp_path):
     assert menu_names == by_name(data["apps"])
     assert mail_href == data["mail"]["url"]
     assert footer_links == [[a["name"], a["url"]] for a in data["apps"] if a.get("footer")]
-    assert [n for n, _ in footer_links] == ["FABRIC™"]
+    assert [n for n, _ in footer_links] == ["FabriC++™"]
     assert top_right == sorted(top_right) and top_right[0] > 900     # Mail, Apps, Sign In, in that order, at the right
     assert menu_hidden and menu_open and menu_closed
     assert signin_text == "Sign In" and signin_visible and signin_right

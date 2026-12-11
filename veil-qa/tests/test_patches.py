@@ -88,8 +88,9 @@ def test_new_writes_template_with_right_reviewer_slots(tmp_path):
 def test_pending_series_passes_lint_except_reviews(root):
     for d in ("veil-browser/patches/pending", "veil-build/patches/pending"):
         assert veil_patches.lint(root / d, pending=True) == 0, d
-        # ...and is not accepted as a reviewed series.
-        assert veil_patches.lint(root / d) == 1, d
+    # The browser series has its reviewers. The build series is still short one.
+    assert veil_patches.lint(root / "veil-browser/patches/pending") == 0
+    assert veil_patches.lint(root / "veil-build/patches/pending") == 1
 
 
 def test_pending_series_is_the_planned_order(root):
