@@ -52,7 +52,37 @@ test("stock Tor Browser settings are safe", () => {
 });
 
 test("Unix socket and TCP SOCKS paths are both accepted", () => {
-  assert.deepEqual(assess(n => ({ ...SAFE, "network.proxy.socks": "127.0.0.1" })[n]), []);
+  assert.deepEqual(assess(n => ({ ...SAFE, "network.proxy.socks": "127.0.0.1", "network.proxy.socks_port": 9150 })[n]), []);
+});
+
+test("a TCP SOCKS host without a port is unsafe: Firefox skips it and connects directly", () => {
+  for (const port of [undefined, 0, -1, 65536, 9150.5, "9150"]) {
+    const problems = assess(n => ({ ...SAFE, "network.proxy.socks": "127.0.0.1", "network.proxy.socks_port": port })[n]);
+    assert.deepEqual(problems.map(p => p.pref), ["network.proxy.socks_port"], `port ${port}`);
+  }
+});
+
+test("a local socket needs no port, but only the platform's own kind", () => {
+  const unix = "file:///run/user/1000/tor/socks.socket";
+  const pipe = "\\\\.\\pipe\\tor\\socks";
+  const check = (host, platform) =>
+    assess(n => ({ ...SAFE, "network.proxy.socks": host, "network.proxy.socks_port": 0 })[n], { platform }).map(p => p.pref);
+  assert.deepEqual(check(unix, "Linux"), []);
+  assert.deepEqual(check(unix, "Darwin"), []);
+  assert.deepEqual(check(pipe, "WINNT"), []);
+  assert.deepEqual(check(unix, "WINNT"), ["network.proxy.socks_port"]);
+  assert.deepEqual(check(pipe, "Linux"), ["network.proxy.socks_port"]);
+  assert.deepEqual(check(unix, undefined), []);
+  assert.deepEqual(check(pipe, undefined), []);
+});
+
+test("the guard goes offline when the SOCKS port is cleared", () => {
+  const { guard, io, set, events } = fakeBrowser({ ...SAFE, "network.proxy.socks": "127.0.0.1", "network.proxy.socks_port": 9150 });
+  guard.start();
+  assert.equal(io.offline, false);
+  set("network.proxy.socks_port", 0);
+  assert.equal(io.offline, true);
+  assert.deepEqual(events.at(-1).problems.map(p => p.pref), ["network.proxy.socks_port"]);
 });
 
 for (const [pref, bad] of [
@@ -158,6 +188,8 @@ test("fixing only one of two problems keeps VEIL offline", () => {
   b.set("network.proxy.type", 1);
   assert.equal(b.io.offline, true);
   b.set("network.proxy.socks", "127.0.0.1");
+  assert.equal(b.io.offline, true);              // no port yet: Firefox would go direct
+  b.set("network.proxy.socks_port", 9150);
   assert.equal(b.io.offline, false);
 });
 

@@ -24,7 +24,9 @@
 
 // Each rule names one preference and says what a safe value is. All of
 // these are standard Firefox network preferences that stock Tor Browser
-// already sets to the safe value.
+// already sets to the safe value. ok(value, ctx) gets ctx.read(name) for a
+// rule that depends on another preference, and ctx.platform (Firefox's
+// Services.appinfo.OS: "WINNT", "Linux", "Darwin"; undefined in tests).
 export const RULES = Object.freeze([
   {
     pref: "network.proxy.type",
@@ -35,6 +37,20 @@ export const RULES = Object.freeze([
     pref: "network.proxy.socks",
     ok: v => typeof v === "string" && v.trim() !== "",
     why: "a Tor SOCKS proxy must be configured",
+  },
+  {
+    // Firefox uses the SOCKS proxy only if it has a port (1-65535) or is a
+    // local socket: a "file:" path on Unix, a \\.\pipe\ name on Windows.
+    // Anything else, such as "127.0.0.1" with the default port 0, is skipped
+    // and the browser connects directly. With no SOCKS host at all the rule
+    // above already reports it.
+    pref: "network.proxy.socks_port",
+    ok: (v, ctx) => {
+      const host = ctx.read("network.proxy.socks");
+      if (typeof host !== "string" || host.trim() === "") return true;
+      return (Number.isInteger(v) && v >= 1 && v <= 65535) || isLocalSocket(host, ctx.platform);
+    },
+    why: "the Tor SOCKS proxy needs a port (or a local socket path)",
   },
   {
     pref: "network.proxy.socks_version",
@@ -91,13 +107,31 @@ export const RULES = Object.freeze([
   },
 ]);
 
+/** Is host a SOCKS target Firefox uses without a port (a local socket)? */
+export function isLocalSocket(host, platform) {
+  if (typeof host !== "string") return false;
+  const unix = host.startsWith("file:");
+  const pipe = host.startsWith("\\\\.\\pipe\\");
+  if (platform === "WINNT") return pipe;
+  if (platform === undefined) return unix || pipe;
+  return unix;
+}
+
 const WATCHED_BRANCHES = ["network.proxy.", "network.trr.", "veil.vpn."];
 export const BLOCKED_TOPIC = "veil-anonymity-blocked";
 export const RESTORED_TOPIC = "veil-anonymity-restored";
 
 /** Check every rule. Returns a list of {pref, value, why} problems (empty = safe). */
-export function assess(readPref) {
+export function assess(readPref, { platform } = {}) {
   const problems = [];
+  const read = name => {
+    try {
+      return readPref(name);
+    } catch {
+      return undefined;
+    }
+  };
+  const ctx = { read, platform };
   for (const rule of RULES) {
     let value;
     try {
@@ -107,7 +141,7 @@ export function assess(readPref) {
     }
     let ok = false;
     try {
-      ok = typeof value !== "symbol" && rule.ok(value);
+      ok = typeof value !== "symbol" && rule.ok(value, ctx);
     } catch {
       ok = false;
     }
@@ -129,8 +163,9 @@ export function assess(readPref) {
  *   notify(topic, problems)     -> tell the UI (status line, notification bar)
  */
 export class Guard {
-  constructor({ prefs, io, notify = () => {} }) {
+  constructor({ prefs, io, notify = () => {}, platform }) {
     this.prefs = prefs;
+    this.platform = platform;
     this.io = io;
     this.notify = notify;
     this.blocked = false;
@@ -149,7 +184,7 @@ export class Guard {
   }
 
   check() {
-    this.problems = assess(name => this.prefs.read(name));
+    this.problems = assess(name => this.prefs.read(name), { platform: this.platform });
     if (this.problems.length) {
       const wasBlocked = this.blocked;
       this.blocked = true;
@@ -209,7 +244,13 @@ export const VeilAnonymityGuard = {
     };
     const notify = (topic, problems) =>
       S.obs.notifyObservers(null, topic, JSON.stringify(problems));
-    this._guard = new Guard({ prefs, io, notify });
+    let platform;
+    try {
+      platform = S.appinfo.OS;
+    } catch {
+      platform = undefined;           // both socket forms accepted, port still checked
+    }
+    this._guard = new Guard({ prefs, io, notify, platform });
     this._guard.start();
     return this._guard;
   },
