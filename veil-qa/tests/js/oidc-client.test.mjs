@@ -102,9 +102,12 @@ test("a session cookie is never accepted as a sign-in transaction", async () => 
 
 test("a Cumulus://ID that never answers the token request fails the sign-in instead of hanging", async () => {
   let signal;
+  // The timer stands in for the request's socket: it keeps the event loop alive,
+  // which AbortSignal.timeout alone doesn't (Node 22 then cancels the tests).
   const res = await callbackWith((u, init) => new Promise((_, reject) => {
     signal = init?.signal;
-    signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+    const socket = setTimeout(() => reject(new Error("the request had no deadline")), 10_000);
+    signal?.addEventListener("abort", () => { clearTimeout(socket); reject(signal.reason); }, { once: true });
   }), { timeoutMs: 50 });
   assert.ok(signal, "the token request carries a deadline");
   assert.equal(res.status, 400);
