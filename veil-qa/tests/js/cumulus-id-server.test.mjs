@@ -485,3 +485,43 @@ test("the token endpoint's CORS preflight answers only the clients' allowed orig
     assert.equal(no.headers.get("access-control-allow-origin"), null, origin);
   }
 });
+
+test("password work past the cap is refused with 503 and not counted; it frees up once the queue drains", async () => {
+  const p = await freePort();
+  const iss = `http://localhost:${p}`;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cid-busy-"));
+  const small = createCumulusID({ issuer: iss, dataDir: dir, maxPasswordWork: 2, clients: [
+    { client_id: "veil-browser", name: "VEIL", type: "public", redirect_uris: [VEIL_CB] },
+  ] });
+  await new Promise(r => small.server.listen(p, "127.0.0.1", r));
+  try {
+    const b = browser();
+    const csrf = b.field(await (await b.go(`${iss}/login`)).text(), "csrf");
+    const logins = await Promise.all(Array.from({ length: 10 }, (_, i) =>
+      b.post(`${iss}/login`, { csrf, email: `busy-${i}@example.com`, password: "wrong password!" })));
+    const statuses = logins.map(r => r.status);
+    assert.ok(statuses.includes(503), String(statuses));
+    assert.ok(statuses.filter(s => s === 401).length >= 2, String(statuses));
+    assert.deepEqual([...new Set(statuses)].sort(), [401, 503]);
+    const busyPage = await logins[statuses.indexOf(503)].text();
+    assert.match(busyPage, /busy right now/);
+    // A refused attempt never reached the password check and is not a failure.
+    const failed = [...small._internal.failures.values()].reduce((n, list) => n + list.length, 0);
+    assert.equal(failed, statuses.filter(s => s === 401).length);
+
+    const regPage = await (await b.go(`${iss}/register`)).text();
+    const rcsrf = b.field(regPage, "csrf");
+    const regs = await Promise.all(Array.from({ length: 10 }, (_, i) => b.post(`${iss}/register`, {
+      csrf: rcsrf, req: "", name: "Busy", email: `reg-${i}@example.com`, password: "correct horse battery", confirm: "correct horse battery" })));
+    const rs = regs.map(r => r.status);
+    assert.ok(rs.includes(503), String(rs));
+    assert.equal(Object.keys(small._internal.users()).length, rs.filter(s => s === 303).length);
+
+    // Everything has drained: the next attempt is checked as usual.
+    const again = await b.post(`${iss}/login`, { csrf, email: "reg-0@example.com", password: "wrong password!" });
+    assert.equal(again.status, 401);
+  } finally {
+    small.server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

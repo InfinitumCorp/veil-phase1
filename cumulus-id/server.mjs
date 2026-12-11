@@ -34,6 +34,11 @@ const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const REQUEST_TTL_MS = 10 * 60 * 1000;
 const MAX_FAILURES = 5;
 const MAX_EMAIL = 254;          // registration refuses longer addresses
+// Password checks and hashes waiting for or running on the thread pool. Each
+// scrypt takes tens of milliseconds and libuv runs four at once, so a flood of
+// made-up sign-ins or sign-ups queued without limit and every real sign-in
+// waited behind it. Past this many, new ones are told to try again (503).
+const MAX_PASSWORD_WORK = 64;
 const FAILURE_WINDOW_MS = 15 * 60 * 1000;
 const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 32 };
 const SWEEP_INTERVAL_MS = 60 * 1000;
@@ -169,7 +174,8 @@ export function checkClients(clients) {
  *             redirect_uris: [...], post_logout_redirect_uris?: [...],
  *             allowed_origins?: [...] }]   // CORS for the token endpoint
  */
-export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'none'", secure = issuer.startsWith("https:"), demoBanner = false }) {
+export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'none'", secure = issuer.startsWith("https:"), demoBanner = false,
+                                  maxPasswordWork = MAX_PASSWORD_WORK }) {
   checkClients(clients);                       // before anything is written to dataDir
   const key = loadSigningKey(dataDir);
   const box = signer(persistentSecret(dataDir, "cookie-secret"));
@@ -188,6 +194,14 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
   const codes = new Map();        // code -> { ... }
   const accessTokens = new Map(); // token -> { sub, clientId, scope, exp }
   const failures = new Map();     // email -> [timestamps]
+  let passwordWork = 0;           // scrypt calls queued or running
+
+  const BUSY = "Cumulus://ID is busy right now. Wait a moment and try again.";
+  const passwordBusy = () => passwordWork >= maxPasswordWork;
+  async function passwordJob(work) {
+    passwordWork++;
+    try { return await work(); } finally { passwordWork--; }
+  }
 
   // Drop expired sessions, codes, tokens and old failure records, so the
   // maps do not grow without bound on a long-running server. Runs at most
@@ -405,13 +419,15 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
         return signInPage(res, ctx, { req: body.req, email, appName, status: 429,
           error: "Too many attempts for this account. Wait 15 minutes and try again." });
       }
+      // Not counted as a failed attempt: the password was never checked.
+      if (passwordBusy()) return signInPage(res, ctx, { req: body.req, email, appName, status: 503, error: BUSY });
       // The attempt is counted before the password check, which waits on the
       // thread pool: counted after, any number of guesses sent together would
       // all pass the limit above before the first one was recorded. A correct
       // password clears the record.
       failures.get(email).push(Date.now());
       const user = findByEmail(email);
-      const ok = await checkPasswordAsync(String(body.password || ""), user ? user.password : DUMMY_HASH) && user;
+      const ok = await passwordJob(() => checkPasswordAsync(String(body.password || ""), user ? user.password : DUMMY_HASH)) && user;
       if (!ok) {
         return signInPage(res, ctx, { req: body.req, email, appName, status: 401, error: "That email and password don't match." });
       }
@@ -427,7 +443,10 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       const v = validateRegistration(body);
       if (!v.errors.length && findByEmail(v.email)) v.errors.push("There's already a Cumulus://ID for that email. Sign in instead.");
       if (v.errors.length) return registerPage(res, ctx, { req: body.req, values: { name: v.name, email: v.email }, errors: v.errors, status: 400 });
-      const password = await hashPasswordAsync(v.password);
+      if (passwordBusy()) {
+        return registerPage(res, ctx, { req: body.req, values: { name: v.name, email: v.email }, errors: [BUSY], status: 503 });
+      }
+      const password = await passwordJob(() => hashPasswordAsync(v.password));
       // Checked again after the hash: two sign-ups for one email in flight
       // together both passed the check above while scrypt ran.
       if (findByEmail(v.email)) {
