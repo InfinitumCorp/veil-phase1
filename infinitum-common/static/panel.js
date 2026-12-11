@@ -12,6 +12,9 @@ const Infinitum = (() => {
   /** The server marks a page that another site opened or linked to. */
   function openedByAnotherSite() {
     try {
+      if (document.documentElement.hasAttribute("data-cross-site")) return true;
+    } catch { /* no document: the timing entry below still says */ }
+    try {
       return performance.getEntriesByType("navigation")[0].serverTiming.some(t => t.name === "cross-site");
     } catch {
       return false;

@@ -22,7 +22,7 @@ function load(page = {}) {
   const window = page.window || new Target();
   const location = page.location || { hash: "", pathname: "/", search: "", origin: "http://app.test" };
   const context = vm.createContext({
-    window, location, performance: page.performance,
+    window, location, performance: page.performance, document: page.document,
     history: { replaceState() { location.hash = ""; } }, BroadcastChannel: class { set onmessage(_) {} },
   });
   vm.runInContext(`${source}\nthis.Infinitum = Infinitum;`, context);
@@ -133,6 +133,13 @@ test("a prompt in a link from another site is dropped; one VEIL adds later still
   location.hash = "#prompt=list";
   window.fire("hashchange");
   assert.deepEqual(seen, ["list"]);
+});
+
+test("a cross-site page is recognised by its markup when the browser gives no timing entries", () => {
+  const location = { hash: "#prompt=cancel%201", pathname: "/", search: "", origin: "http://app.test" };
+  const document = { documentElement: { hasAttribute: name => name === "data-cross-site" } };
+  const performance = { getEntriesByType: () => [] };
+  assert.equal(load({ location, document, performance }).takePrompt(), "");
 });
 
 test("a prompt on a page VEIL opened runs", () => {

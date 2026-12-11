@@ -219,3 +219,22 @@ test("a page or frame another site navigated here is marked and cut off from its
     server.close();
   }
 });
+
+test("a page another site navigated to is marked in its markup; the same page opened directly is not", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "veil-mark-"));
+  fs.writeFileSync(path.join(dir, "index.html"), '<!doctype html>\n<html lang="en"><body>app</body></html>');
+  const server = createApp({ name: "t", log: false, staticDir: dir, routes: [] });
+  const port = await listen(server, 0);
+  const get = site => new Promise((resolve, reject) => {
+    http.get({ port, host: "127.0.0.1", path: "/static/index.html", headers: { "sec-fetch-site": site, "sec-fetch-dest": "document" } },
+      res => { let body = ""; res.on("data", d => { body += d; }); res.on("end", () => resolve(body)); }).on("error", reject);
+  });
+  try {
+    assert.match(await get("cross-site"), /<html data-cross-site lang="en">/);
+    assert.doesNotMatch(await get("none"), /data-cross-site/);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

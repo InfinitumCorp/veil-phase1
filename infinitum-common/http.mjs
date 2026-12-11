@@ -152,6 +152,12 @@ export function serveStatic(res, root, rel) {
   if (file !== base && !file.startsWith(base + path.sep)) return send(res, 404, "Not found");
   fs.readFile(file, (err, data) => {
     if (err) return send(res, 404, "Not found");
+    // A page another site navigated to says so in its markup too: Server-Timing
+    // is only visible through the Performance API, which a hardened browser may
+    // leave empty, and panel.js must not run that site's #prompt= then.
+    if (path.extname(file) === ".html" && res.getHeader("Server-Timing") === "cross-site") {
+      data = Buffer.from(data.toString("utf8").replace(/<html\b/i, "<html data-cross-site"));
+    }
     send(res, 200, data, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream" });
   });
 }
