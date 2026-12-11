@@ -344,3 +344,17 @@ def test_cli_sign_refuses_a_passphrase_for_a_plain_key(env, capsys, monkeypatch)
     monkeypatch.setenv(rm.PASSPHRASE_ENV, "x")
     assert rm.main(["sign", str(m), str(key)]) == 1
     assert "not encrypted" in capsys.readouterr().err
+
+
+def test_a_missing_or_unreadable_channel_key_is_a_clear_error(env):
+    # No channel key is committed until the HSM makes it: verify must say so,
+    # not print a bare file-not-found or a PEM parser error.
+    tmp, keys, art = env
+    m = rm.sign(rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock"), keys["release"])
+    pub = tmp / "keys" / "release.pub"
+    pub.unlink()
+    with pytest.raises(rm.ManifestError, match="has no manifest key yet"):
+        rm.verify(m, tmp / "channels.json")
+    pub.write_text("not a key", encoding="utf-8")
+    with pytest.raises(rm.ManifestError, match="not a PEM public key"):
+        rm.verify(m, tmp / "channels.json")

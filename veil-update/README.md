@@ -12,6 +12,11 @@ Each channel (release, alpha, nightly) has its own keys, so a key from one
 channel can never sign another's updates. All private keys live in the HSM;
 only public keys and certificates are committed.
 
+No channel key or certificate is committed yet: `keys/` and `certs/` are
+created when the HSM generates them, before the first public release. Until
+then `release_manifest.py verify` stops with "channel 'release' has no
+manifest key yet".
+
 ## Release flow
 
 1. Two builders run `veil-build/build.sh` and `compare_builds.py` confirms identical hashes.

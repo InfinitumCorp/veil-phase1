@@ -179,7 +179,14 @@ def load_channel_key(channels_path: Path, channel: str) -> Ed25519PublicKey:
         raise ManifestError(f"channel '{channel}' not defined in {channels_path.name}")
     if not isinstance(rel, str):
         raise ManifestError(f"channel '{channel}' manifest_key is not a file name")
-    key = serialization.load_pem_public_key((channels_path.parent / rel).read_bytes())
+    path = channels_path.parent / rel
+    if not path.is_file():
+        # No channel key is committed until the HSM generates it (see README).
+        raise ManifestError(f"channel '{channel}' has no manifest key yet: {rel} is missing")
+    try:
+        key = serialization.load_pem_public_key(path.read_bytes())
+    except ValueError:
+        raise ManifestError(f"{rel} is not a PEM public key")
     if not isinstance(key, Ed25519PublicKey):
         raise ManifestError(f"{rel} is not an Ed25519 key")
     return key
