@@ -243,3 +243,17 @@ test("a signing key Cumulus://ID withdraws stops being trusted once the cached k
   assert.match(res.body, /ID token rejected: unknown signing key/);
   noSession(res);
 });
+
+test("a callback with a wrong state (sent by another site) leaves the real sign-in in progress", async () => {
+  const auth = cidClient({ issuer, clientId: "app", clientSecret: "s", redirectUri: "https://app.example.test/cb",
+                           secret: "test-secret", fetchImpl: async () => { throw new Error("no token request expected"); } });
+  const start = fakeRes();
+  auth.login({}, start, { query: new URLSearchParams() });
+  const cookies = parseCookies(setCookies(start).map(c => c.split(";")[0]).join("; "));
+  const res = fakeRes();
+  await auth.callback({}, res, { query: new URLSearchParams({ code: "evil", state: "made-up" }), cookies });
+  assert.equal(res.status, 400);
+  assert.match(res.body, /expired or was not started here/);
+  assert.ok(!setCookies(res).some(c => /^cid_tx=/.test(c)), "the pending sign-in cookie is not cleared");
+  noSession(res);
+});

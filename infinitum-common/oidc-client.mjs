@@ -66,7 +66,11 @@ export function cidClient({ issuer, clientId, clientSecret, redirectUri, secret,
       && typeof signed.verifier === "string" && typeof signed.exp === "number" ? signed : null;
     const clear = cookie(TX_COOKIE, "", { maxAge: 0, secure });
     const fail = msg => html(res, 400, page("Sign-in failed", `<p>${escapeHtml(msg)}</p><p><a href="/">Back</a></p>`), { "Set-Cookie": clear });
-    if (!tx || ctx.query.get("state") !== tx.state) return fail("This sign-in has expired or was not started here. Please try again.");
+    // A wrong state is not this sign-in coming back (another site can send
+    // anyone here with made-up values): leave the real one in progress.
+    if (!tx || ctx.query.get("state") !== tx.state) {
+      return html(res, 400, page("Sign-in failed", "<p>This sign-in has expired or was not started here. Please try again.</p><p><a href=\"/\">Back</a></p>"));
+    }
     if (ctx.query.get("error")) return fail(`Cumulus://ID said: ${ctx.query.get("error")}`);
     const code = ctx.query.get("code");
     if (!code) return fail("Cumulus://ID returned no code.");
