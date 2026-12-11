@@ -34,7 +34,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  .../veil/AboutVeilHomeParent.sys.mjs          |  85 +++++
  browser/components/veil/VeilAppPanel.sys.mjs  | 120 +++++++
  browser/components/veil/VeilBrowser.sys.mjs   | 161 +++++++
- browser/components/veil/VeilCumulusID.sys.mjs | 279 ++++++++++++
+ browser/components/veil/VeilCumulusID.sys.mjs | 284 ++++++++++++
  browser/components/veil/VeilSidePanel.sys.mjs |  62 ++++
  browser/components/veil/VeilSignIn.sys.mjs    | 111 ++++++
  .../veil/content/generated/.gitignore         |   3 +
@@ -50,7 +50,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/jar.mn                |  16 +
  browser/components/veil/moz.build             |  18 +
  .../modules/RemotePageAccessManager.sys.mjs   |  16 +
- 29 files changed, 1827 insertions(+), 2 deletions(-)
+ 29 files changed, 1832 insertions(+), 2 deletions(-)
  create mode 100644 browser/components/veil/AboutVeilHomeChild.sys.mjs
  create mode 100644 browser/components/veil/AboutVeilHomeParent.sys.mjs
  create mode 100644 browser/components/veil/VeilAppPanel.sys.mjs
@@ -620,10 +620,10 @@ index 0000000000000000000000000000000000000000..3836668d7686a872152b59dc516a6cfb
 +};
 diff --git a/browser/components/veil/VeilCumulusID.sys.mjs b/browser/components/veil/VeilCumulusID.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..accdbac6bf22be8e4b0ed38596965302f442f7f9
+index 0000000000000000000000000000000000000000..904fdd14e7913d0dede28dff0e0a763ea61d6692
 --- /dev/null
 +++ b/browser/components/veil/VeilCumulusID.sys.mjs
-@@ -0,0 +1,279 @@
+@@ -0,0 +1,284 @@
 +/* VEIL sign-in with Cumulus://ID.
 + *
 + * "Sign In" on the start page runs a standard OpenID Connect sign-in
@@ -674,7 +674,12 @@ index 0000000000000000000000000000000000000000..accdbac6bf22be8e4b0ed38596965302
 +    if (typeof cid[f] !== "string" || !cid[f]) throw new CumulusIDError(`cid.${f} is missing`);
 +  }
 +  for (const f of ["issuer", "authorize_url", "token_url", "redirect_uri"]) {
-+    const u = new URL(cid[f]);
++    let u;
++    try {
++      u = new URL(cid[f]);
++    } catch {
++      throw new CumulusIDError(`cid.${f} is not an address`);
++    }
 +    const loopbackOk = allowLoopbackHttp && u.protocol === "http:" && LOOPBACK.has(u.hostname);
 +    if ((u.protocol !== "https:" && !loopbackOk) || u.username || u.password) {
 +      throw new CumulusIDError(`cid.${f} must be a plain https:// address`);

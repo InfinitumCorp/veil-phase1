@@ -185,6 +185,7 @@ test("Sign In uses Cumulus://ID when configured, else opens the CID page", async
 test("unsafe Cumulus://ID settings are refused", () => {
   assert.throws(() => readConfig({ signin: { cid: { ...CID, token_url: "http://id.cumulus.example/token" } } }), CumulusIDError);
   assert.throws(() => readConfig({ signin: { cid: { ...CID, client_id: "" } } }), CumulusIDError);
+  assert.throws(() => readConfig({ signin: { cid: { ...CID, issuer: "not a url" } } }), CumulusIDError);
   assert.equal(readConfig({ signin: {} }), null);
 });
 

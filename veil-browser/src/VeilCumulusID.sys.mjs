@@ -48,7 +48,12 @@ export function readConfig(registry, { allowLoopbackHttp = false } = {}) {
     if (typeof cid[f] !== "string" || !cid[f]) throw new CumulusIDError(`cid.${f} is missing`);
   }
   for (const f of ["issuer", "authorize_url", "token_url", "redirect_uri"]) {
-    const u = new URL(cid[f]);
+    let u;
+    try {
+      u = new URL(cid[f]);
+    } catch {
+      throw new CumulusIDError(`cid.${f} is not an address`);
+    }
     const loopbackOk = allowLoopbackHttp && u.protocol === "http:" && LOOPBACK.has(u.hostname);
     if ((u.protocol !== "https:" && !loopbackOk) || u.username || u.password) {
       throw new CumulusIDError(`cid.${f} must be a plain https:// address`);
