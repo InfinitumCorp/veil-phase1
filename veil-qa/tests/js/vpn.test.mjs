@@ -356,6 +356,12 @@ test("leak rules refuse WebRTC, direct fallback, and DNS prefetch before any dia
   assert.ok(leakProblems(name => ({ ...LEAK_SAFE, "network.proxy.socks_remote_dns": false }[name])).length);
   assert.ok(leakProblems(name => ({ ...LEAK_SAFE, "network.proxy.socks5_remote_dns": false }[name])).length);
   assert.deepEqual(leakProblems(name => ({ ...LEAK_SAFE, "network.proxy.socks5_remote_dns": true }[name])), []);
+  // WebRTC may be on only with ICE kept on the proxy.
+  const rtc = extra => leakProblems(name => ({ ...LEAK_SAFE, "media.peerconnection.enabled": true, ...extra }[name])).map(p => p.pref);
+  assert.deepEqual(rtc({}), ["media.peerconnection.enabled"]);
+  assert.deepEqual(rtc({ "media.peerconnection.ice.proxy_only_if_behind_proxy": false }), ["media.peerconnection.enabled"]);
+  assert.deepEqual(rtc({ "media.peerconnection.ice.proxy_only_if_behind_proxy": true }), []);
+  assert.deepEqual(rtc({ "media.peerconnection.ice.proxy_only": true }), []);
   // A TCP SOCKS host needs a port: with the default 0 Firefox skips the proxy.
   const tcp = { ...LEAK_SAFE, "network.proxy.socks": "127.0.0.1" };
   assert.deepEqual(leakProblems(name => tcp[name]).map(p => p.pref), ["network.proxy.socks_port"]);

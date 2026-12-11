@@ -96,7 +96,11 @@ export const LEAK_RULES = Object.freeze([
   ["network.proxy.ssl", v => v === undefined || v === "", "no HTTPS proxy may bypass Tor"],
   ["network.trr.mode", v => v === undefined || v === 0 || v === 5, "DNS over HTTPS must stay off"],
   ["network.dns.disablePrefetch", v => v === true, "DNS prefetch must stay off"],
-  ["media.peerconnection.enabled", v => v === false, "WebRTC must stay off"],
+  // WebRTC off, or ICE kept on the proxy as Tor Browser ships it (the same
+  // rule as VeilAnonymityGuard): direct ICE would reveal the real address.
+  ["media.peerconnection.enabled", (v, read) => v === false
+    || read("media.peerconnection.ice.proxy_only_if_behind_proxy") === true
+    || read("media.peerconnection.ice.proxy_only") === true, "WebRTC must stay off or on the proxy"],
   ["media.navigator.enabled", v => v === false, "media devices must stay off"],
 ]);
 

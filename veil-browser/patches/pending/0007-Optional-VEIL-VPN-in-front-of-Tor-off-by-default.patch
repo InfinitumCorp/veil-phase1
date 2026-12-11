@@ -16,11 +16,11 @@ VEIL-Reason: VEIL VPN must be optional, Tor must stay in front of every site, an
 ---
  browser/app/profile/000-tor-browser.js        |   4 +
  browser/components/veil/VeilBrowser.sys.mjs   |   4 +
- browser/components/veil/VeilVpn.sys.mjs       | 830 ++++++++++++++++++
+ browser/components/veil/VeilVpn.sys.mjs       | 834 ++++++++++++++++++
  browser/components/veil/VeilVpnBlake3.sys.mjs | 153 ++++
  browser/components/veil/VeilVpnTunnel.sys.mjs | 497 ++++++++++++
  browser/components/veil/moz.build             |   3 +
- 6 files changed, 1491 insertions(+)
+ 6 files changed, 1495 insertions(+)
  create mode 100644 browser/components/veil/VeilVpn.sys.mjs
  create mode 100644 browser/components/veil/VeilVpnBlake3.sys.mjs
  create mode 100644 browser/components/veil/VeilVpnTunnel.sys.mjs
@@ -76,10 +76,10 @@ index 854b57d4972b8f0b0d5f914c7feb163568c710ed..9b3d6b8cbe887b2b81a9ca371afc67d0
  };
 diff --git a/browser/components/veil/VeilVpn.sys.mjs b/browser/components/veil/VeilVpn.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..dc921d1fd17a48f541b5080e272b814a0ef4154c
+index 0000000000000000000000000000000000000000..134b282da5f89405812525662ff9f699519997db
 --- /dev/null
 +++ b/browser/components/veil/VeilVpn.sys.mjs
-@@ -0,0 +1,830 @@
+@@ -0,0 +1,834 @@
 +/* Optional VEIL VPN in front of Tor. Off unless veil.vpn.enabled is exactly
 + * true. While it is off this module does not open a socket, fetch a directory,
 + * or change Tor. While it is on, Tor's own upstream proxy is the loopback
@@ -178,7 +178,11 @@ index 0000000000000000000000000000000000000000..dc921d1fd17a48f541b5080e272b814a
 +  ["network.proxy.ssl", v => v === undefined || v === "", "no HTTPS proxy may bypass Tor"],
 +  ["network.trr.mode", v => v === undefined || v === 0 || v === 5, "DNS over HTTPS must stay off"],
 +  ["network.dns.disablePrefetch", v => v === true, "DNS prefetch must stay off"],
-+  ["media.peerconnection.enabled", v => v === false, "WebRTC must stay off"],
++  // WebRTC off, or ICE kept on the proxy as Tor Browser ships it (the same
++  // rule as VeilAnonymityGuard): direct ICE would reveal the real address.
++  ["media.peerconnection.enabled", (v, read) => v === false
++    || read("media.peerconnection.ice.proxy_only_if_behind_proxy") === true
++    || read("media.peerconnection.ice.proxy_only") === true, "WebRTC must stay off or on the proxy"],
 +  ["media.navigator.enabled", v => v === false, "media devices must stay off"],
 +]);
 +
