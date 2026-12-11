@@ -230,3 +230,23 @@ test("a cross-origin frame is left alone without an error, and sealing twice is 
   runIn(child);           // the frame's own copy of the script, if WebKit runs it there too
   assert.ok(isBlocked(child));
 });
+
+test("a frame that navigates keeps its window object but its new document is sealed again", async () => {
+  const top = runIn(makeWindow());
+  const child = makeWindow();
+  const watched = [];
+  child.MutationObserver = class { observe(target) { watched.push(target); } };
+  const iframe = new top.HTMLIFrameElement(child);
+  iframe.contentWindow;
+  assert.deepEqual(watched, [child.document], "first document watched for DNS hints");
+  // WebKit keeps the WindowProxy across a srcdoc/src navigation; the new
+  // document arrives with fresh navigator APIs (and a fresh RTCPeerConnection).
+  const next = { defaultView: child, querySelectorAll: () => [] };
+  child.document = next;
+  child.navigator = { mediaDevices: { getUserMedia: () => "real" } };
+  assert.equal(iframe.contentWindow, child);
+  assert.deepEqual(watched.at(-1), next, "the new document is watched too");
+  await assert.rejects(child.navigator.mediaDevices.getUserMedia(), /blocked/, "getUserMedia replaced after navigation");
+  iframe.contentWindow;
+  assert.equal(watched.length, 2, "the same document is not sealed twice");
+});

@@ -83,12 +83,16 @@ public enum LeakBlock {
           });
         } catch (e) {}
       }
+      // Remembered by document, not by window: a frame keeps its window
+      // object when it navigates (a new srcdoc or src), but the new document
+      // comes with a fresh RTCPeerConnection and must be sealed again.
       function seal(win) {
         var doc;
         try {
-          if (!win || (sealed && sealed.has(win))) return;
+          if (!win) return;
           doc = win.document;               // throws for a cross-origin frame
-          if (sealed) sealed.add(win);
+          if (!doc || (sealed && sealed.has(doc))) return;
+          if (sealed) sealed.add(doc);
         } catch (e) {
           return;
         }
