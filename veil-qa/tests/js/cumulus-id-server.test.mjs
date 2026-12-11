@@ -26,7 +26,7 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "cid-"));
 const { server, _internal } = createCumulusID({ issuer, dataDir, clients: [
   { client_id: "veil-browser", name: "VEIL", type: "public", redirect_uris: [VEIL_CB], allowed_origins: ["http://localhost:9999"] },
   { client_id: "scalvs", name: "SCALVS.ai", type: "confidential", secret: "s3cret-for-tests-only", redirect_uris: [APP_CB],
-    post_logout_redirect_uris: ["http://localhost:9998/"] },
+    post_logout_redirect_uris: ["http://localhost:9998/", "http://localhost:9998/выход"] },
 ] });
 await new Promise(r => server.listen(port, "127.0.0.1", r));
 test.after(() => { server.close(); fs.rmSync(dataDir, { recursive: true, force: true }); });
@@ -416,4 +416,29 @@ test("the token endpoint's CORS preflight answers only the clients' allowed orig
     assert.equal(no.status, 204);
     assert.equal(no.headers.get("access-control-allow-origin"), null, origin);
   }
+});
+
+test("max_age asks for the password again once the sign-in is older than the app allows", async () => {
+  const auth = extra => `${issuer}/authorize?${new URLSearchParams({ response_type: "code", client_id: "scalvs",
+    redirect_uri: APP_CB, scope: "openid", state: "st", ...extra })}`;
+  const b = browser();
+  await register(b, { email: "maxage@example.com" });
+  let r = await b.go(auth({ max_age: "3600" }));
+  assert.ok(new URL(r.headers.get("location")).searchParams.get("code"));
+  r = await b.go(auth({ max_age: "0" }));
+  assert.equal(r.status, 200);
+  assert.match(await r.text(), /name="password"/);
+  r = await b.go(auth({ max_age: "0", prompt: "none" }));
+  assert.equal(new URL(r.headers.get("location")).searchParams.get("error"), "login_required");
+  r = await b.go(auth({ max_age: "soon" }));
+  assert.equal(new URL(r.headers.get("location")).searchParams.get("error"), "invalid_request");
+});
+
+test("sign-out returns to a registered address that isn't ASCII", async () => {
+  const b = browser();
+  await register(b, { email: "unicode-out@example.com" });
+  const target = "http://localhost:9998/выход";
+  const out = await b.go(`${issuer}/logout?post_logout_redirect_uri=${encodeURIComponent(target)}&client_id=scalvs`);
+  assert.equal(out.status, 303);
+  assert.equal(out.headers.get("location"), new URL(target).href);
 });
