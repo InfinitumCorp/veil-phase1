@@ -76,6 +76,10 @@ final class EmbeddedTorClient: ObservableObject {
         await terminateProcess()
         #endif
         await daemon.stop()
+        // Forget the endpoint: a progress update the daemon queued before it
+        // stopped ("circuit established, 100%") would otherwise publish the
+        // old port as connected again after shutdown.
+        candidate = nil
         receive(TorDaemonUpdate(progress: readiness.progress, summary: VeilCopy.statusError, circuitEstablished: false, threadAlive: false))
     }
 
@@ -169,6 +173,16 @@ final class EmbeddedTorClient: ObservableObject {
             state = .error
             socksEndpoint = nil
             diagnostics = "This platform cannot spawn a Tor executable, and the in-process Tor client is not linked. There is no direct connection."
+            return
+        }
+        // arti.toml cannot carry bridges yet (see TorLaunchPlan.artiToml).
+        // Connecting without them would reach public Tor relays directly,
+        // which is what a user who turned bridges on is avoiding.
+        if configuration.clientKind == .arti && configuration.useBridges
+            && !TorBridgeList.sanitized(configuration.bridgeLines).isEmpty {
+            state = .error
+            socksEndpoint = nil
+            diagnostics = "Bridges need the Tor daemon, and this build would start Arti without them. Browsing stays paused."
             return
         }
         guard let executable = locator.executable(for: configuration.clientKind) else {
