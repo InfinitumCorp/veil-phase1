@@ -15,4 +15,8 @@ guard relay, during a scripted session, signed in and signed out.
 
 Then, with the capture still running, set `network.proxy.type` to 0 in
 about:config. Pass: the anonymity guard takes VEIL offline at once and no
-direct connection appears. Automating this procedure is part of stage 2.
+direct connection appears. Repeat with `network.proxy.socks_port` set to 0 on a TCP SOCKS
+host (Windows), and with `media.peerconnection.ice.proxy_only_if_behind_proxy` set to false
+while WebRTC is on: each must take VEIL offline. Before any of this, a fresh profile must
+start online: if it starts offline, the stock Tor Browser settings fail a guard rule and the
+rule is wrong. Automating this procedure is part of stage 2.

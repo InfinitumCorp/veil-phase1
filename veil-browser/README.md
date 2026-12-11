@@ -40,7 +40,7 @@ change would, it does not ship; raise it with the security engineer instead.
 
 | Module | Installed by | Does |
 | --- | --- | --- |
-| `VeilAnonymityGuard.sys.mjs` | 0003 | Checks Tor proxy settings at startup and on every change; goes offline if any would let traffic bypass Tor. Also goes offline when `veil.vpn.blocked` is true |
+| `VeilAnonymityGuard.sys.mjs` | 0003 | Checks Tor proxy and WebRTC settings at startup and on every change; goes offline if any would let traffic bypass Tor (including a SOCKS host with no port, which Firefox skips, and WebRTC with direct ICE). Also goes offline when `veil.vpn.blocked` is true |
 | `VeilVpn.sys.mjs` | 0007 | Optional VEIL VPN in front of Tor. Off unless `veil.vpn.enabled` is true. No browser chrome |
 | `VeilVpnTunnel.sys.mjs`, `VeilVpnBlake3.sys.mjs` | 0007 | The VPN's two transports (HTTP CONNECT over TLS, Shadowsocks 2022) and the BLAKE3 key derivation Shadowsocks 2022 needs |
 | `VeilGeoData.sys.mjs` | 0008 | Local geo lists. Extra ad and tracker blocking stays off until the user turns it on. It does not resolve names or choose a route |
