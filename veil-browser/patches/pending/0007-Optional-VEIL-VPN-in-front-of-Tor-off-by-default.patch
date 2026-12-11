@@ -16,11 +16,11 @@ VEIL-Reason: VEIL VPN must be optional, Tor must stay in front of every site, an
 ---
  browser/app/profile/000-tor-browser.js        |   4 +
  browser/components/veil/VeilBrowser.sys.mjs   |   4 +
- browser/components/veil/VeilVpn.sys.mjs       | 815 ++++++++++++++++++
+ browser/components/veil/VeilVpn.sys.mjs       | 830 ++++++++++++++++++
  browser/components/veil/VeilVpnBlake3.sys.mjs | 153 ++++
  browser/components/veil/VeilVpnTunnel.sys.mjs | 497 ++++++++++++
  browser/components/veil/moz.build             |   3 +
- 6 files changed, 1476 insertions(+)
+ 6 files changed, 1491 insertions(+)
  create mode 100644 browser/components/veil/VeilVpn.sys.mjs
  create mode 100644 browser/components/veil/VeilVpnBlake3.sys.mjs
  create mode 100644 browser/components/veil/VeilVpnTunnel.sys.mjs
@@ -76,10 +76,10 @@ index 854b57d4972b8f0b0d5f914c7feb163568c710ed..9b3d6b8cbe887b2b81a9ca371afc67d0
  };
 diff --git a/browser/components/veil/VeilVpn.sys.mjs b/browser/components/veil/VeilVpn.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f436f4574f4899c077f2d0f3e5eb7373776a88af
+index 0000000000000000000000000000000000000000..dc921d1fd17a48f541b5080e272b814a0ef4154c
 --- /dev/null
 +++ b/browser/components/veil/VeilVpn.sys.mjs
-@@ -0,0 +1,815 @@
+@@ -0,0 +1,830 @@
 +/* Optional VEIL VPN in front of Tor. Off unless veil.vpn.enabled is exactly
 + * true. While it is off this module does not open a socket, fetch a directory,
 + * or change Tor. While it is on, Tor's own upstream proxy is the loopback
@@ -160,6 +160,14 @@ index 0000000000000000000000000000000000000000..f436f4574f4899c077f2d0f3e5eb7373
 +export const LEAK_RULES = Object.freeze([
 +  ["network.proxy.type", v => v === 1, "the browser proxy must stay on Tor"],
 +  ["network.proxy.socks", v => typeof v === "string" && v.trim() !== "", "Tor's SOCKS proxy must stay configured"],
++  // Firefox skips a SOCKS host with no port (1-65535) unless it is a local
++  // socket ("file:" on Unix, \\.\pipe\ on Windows) and connects directly.
++  // VeilAnonymityGuard holds the same rule, matched to the platform.
++  ["network.proxy.socks_port", (v, read) => {
++    const host = read("network.proxy.socks");
++    if (typeof host !== "string" || host.trim() === "") return true;   // reported by the rule above
++    return (Number.isInteger(v) && v >= 1 && v <= 65535) || host.startsWith("file:") || host.startsWith("\\\\.\\pipe\\");
++  }, "Tor's SOCKS proxy needs a port (or a local socket path)"],
 +  ["network.proxy.socks_version", v => v === 5, "SOCKS version must stay 5"],
 +  ["network.proxy.socks_remote_dns", v => v === true, "DNS must stay inside Tor"],
 +  // Firefox 128+ keeps SOCKS v5 remote DNS in its own pref; unset only before the split.
@@ -176,6 +184,13 @@ index 0000000000000000000000000000000000000000..f436f4574f4899c077f2d0f3e5eb7373
 +
 +export function leakProblems(readPref) {
 +  const problems = [];
++  const read = name => {
++    try {
++      return readPref(name);
++    } catch {
++      return undefined;
++    }
++  };
 +  for (const [pref, ok, why] of LEAK_RULES) {
 +    let value;
 +    try {
@@ -185,7 +200,7 @@ index 0000000000000000000000000000000000000000..f436f4574f4899c077f2d0f3e5eb7373
 +    }
 +    let good = false;
 +    try {
-+      good = typeof value !== "symbol" && ok(value);
++      good = typeof value !== "symbol" && ok(value, read);
 +    } catch {
 +      good = false;
 +    }

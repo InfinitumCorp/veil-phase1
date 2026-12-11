@@ -78,6 +78,14 @@ const PUBLISHED_PORT = Object.freeze({
 export const LEAK_RULES = Object.freeze([
   ["network.proxy.type", v => v === 1, "the browser proxy must stay on Tor"],
   ["network.proxy.socks", v => typeof v === "string" && v.trim() !== "", "Tor's SOCKS proxy must stay configured"],
+  // Firefox skips a SOCKS host with no port (1-65535) unless it is a local
+  // socket ("file:" on Unix, \\.\pipe\ on Windows) and connects directly.
+  // VeilAnonymityGuard holds the same rule, matched to the platform.
+  ["network.proxy.socks_port", (v, read) => {
+    const host = read("network.proxy.socks");
+    if (typeof host !== "string" || host.trim() === "") return true;   // reported by the rule above
+    return (Number.isInteger(v) && v >= 1 && v <= 65535) || host.startsWith("file:") || host.startsWith("\\\\.\\pipe\\");
+  }, "Tor's SOCKS proxy needs a port (or a local socket path)"],
   ["network.proxy.socks_version", v => v === 5, "SOCKS version must stay 5"],
   ["network.proxy.socks_remote_dns", v => v === true, "DNS must stay inside Tor"],
   // Firefox 128+ keeps SOCKS v5 remote DNS in its own pref; unset only before the split.
@@ -94,6 +102,13 @@ export const LEAK_RULES = Object.freeze([
 
 export function leakProblems(readPref) {
   const problems = [];
+  const read = name => {
+    try {
+      return readPref(name);
+    } catch {
+      return undefined;
+    }
+  };
   for (const [pref, ok, why] of LEAK_RULES) {
     let value;
     try {
@@ -103,7 +118,7 @@ export function leakProblems(readPref) {
     }
     let good = false;
     try {
-      good = typeof value !== "symbol" && ok(value);
+      good = typeof value !== "symbol" && ok(value, read);
     } catch {
       good = false;
     }

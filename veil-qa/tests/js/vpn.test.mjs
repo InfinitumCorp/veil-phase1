@@ -356,6 +356,12 @@ test("leak rules refuse WebRTC, direct fallback, and DNS prefetch before any dia
   assert.ok(leakProblems(name => ({ ...LEAK_SAFE, "network.proxy.socks_remote_dns": false }[name])).length);
   assert.ok(leakProblems(name => ({ ...LEAK_SAFE, "network.proxy.socks5_remote_dns": false }[name])).length);
   assert.deepEqual(leakProblems(name => ({ ...LEAK_SAFE, "network.proxy.socks5_remote_dns": true }[name])), []);
+  // A TCP SOCKS host needs a port: with the default 0 Firefox skips the proxy.
+  const tcp = { ...LEAK_SAFE, "network.proxy.socks": "127.0.0.1" };
+  assert.deepEqual(leakProblems(name => tcp[name]).map(p => p.pref), ["network.proxy.socks_port"]);
+  assert.deepEqual(leakProblems(name => ({ ...tcp, "network.proxy.socks_port": 0 }[name])).map(p => p.pref), ["network.proxy.socks_port"]);
+  assert.deepEqual(leakProblems(name => ({ ...tcp, "network.proxy.socks_port": 9150 }[name])), []);
+  assert.deepEqual(leakProblems(name => ({ ...LEAK_SAFE, "network.proxy.socks": "\\\\.\\pipe\\tor" }[name])), []);
 });
 
 test("HTTP CONNECT routes through the mock node and does not dial or resolve the destination", async () => {
