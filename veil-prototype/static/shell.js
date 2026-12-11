@@ -250,6 +250,8 @@ function looksLikeAddress(text) {
 }
 function toUrl(text) {
   if (/^https?:\/\//i.test(text)) return text;
+  // "example.com:8080/path" is a host and port, not a "example.com:" scheme.
+  if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+:[0-9]{1,5}(?:[/?#]\S*)?$/i.test(text)) return `https://${text}`;
   if (/^[a-z][a-z0-9+.-]*:/i.test(text)) return null;      // only http(s) pages open in tabs
   return `https://${text}`;
 }
