@@ -94,6 +94,15 @@ def parse_patch(path: Path, pending: bool = False) -> PatchInfo:
     distinct = set(emails)
     if len(distinct) != len(emails):
         info.errors.append("the same reviewer is listed more than once")
+    if not pending:
+        # `new` writes placeholder trailers (first@example.invalid, "REPLACE ...").
+        # Left in, they would pass as a review that never happened.
+        placeholders = sorted(e for e in distinct if _reserved_domain(e))
+        if placeholders:
+            info.errors.append(f"placeholder reviewer(s), not a review: {', '.join(placeholders)}")
+            distinct -= set(placeholders)
+        if (info.reason or "").upper().startswith("REPLACE"):
+            info.errors.append("VEIL-Reason is still the template's placeholder")
     needed = 2 if info.tag in TWO_REVIEWER_TAGS else 1
     # Pending patches are awaiting review: everything else is enforced.
     if len(distinct) < needed and not pending:
@@ -102,6 +111,17 @@ def parse_patch(path: Path, pending: bool = False) -> PatchInfo:
     if "\ndiff --git " not in text:
         info.errors.append("contains no diff")
     return info
+
+
+# RFC 2606 / RFC 6761 names that never belong to a real mailbox.
+_RESERVED_DOMAINS = ("example.com", "example.net", "example.org")
+_RESERVED_TLDS = (".invalid", ".test", ".example", ".localhost")
+
+
+def _reserved_domain(email: str) -> bool:
+    domain = email.rsplit("@", 1)[-1].strip().rstrip(".").lower()
+    return (domain in _RESERVED_DOMAINS or any(domain.endswith("." + d) for d in _RESERVED_DOMAINS)
+            or any(domain.endswith(t) or domain == t[1:] for t in _RESERVED_TLDS))
 
 
 def lint(patch_dir: Path, pending: bool = False) -> int:
@@ -160,7 +180,7 @@ def apply(patch_dir: Path, checkout: Path, pending: bool = False) -> int:
     # subject. Author, author date and committer date come from the patch itself, so
     # every builder gets the same commit ids (they are recorded in pin.lock and
     # compared by compare_builds.py).
-    start = subprocess.run(["git", "-C", str(checkout), "rev-parse", "HEAD"],
+    start = subprocess.run([*_git(checkout), "rev-parse", "HEAD"],
                            capture_output=True, text=True).stdout.strip()
     with tempfile.TemporaryDirectory(prefix="veil-patches-") as tmp:
         for path in read_series(patch_dir):
@@ -170,7 +190,7 @@ def apply(patch_dir: Path, checkout: Path, pending: bool = False) -> int:
             # anchored at line 1 carries no leading context and --3way cannot place it, so a
             # "…:1: patch does not apply" falls back to plain --unidiff-zero. A shallow clone
             # also lacks the patch's blobs, which is the same fallback.
-            result = subprocess.run(["git", "-C", str(checkout), "apply", "--unidiff-zero", "--3way", str(attempt)],
+            result = subprocess.run([*_git(checkout), "apply", "--unidiff-zero", "--3way", str(attempt)],
                                     capture_output=True, text=True, encoding="utf-8", errors="replace")
             if result.returncode != 0:
                 # Hunk headers with a drifted line number: merge by content instead.
@@ -180,18 +200,27 @@ def apply(patch_dir: Path, checkout: Path, pending: bool = False) -> int:
                     actual = _matching_line(Path(checkout) / target, _hunk_head(attempt, target))
                     if actual is not None:
                         fixed = _renumber(attempt, target, wanted - actual)
-                        result = subprocess.run(["git", "-C", str(checkout), "apply", "--unidiff-zero", "--3way", str(fixed)],
+                        result = subprocess.run([*_git(checkout), "apply", "--unidiff-zero", "--3way", str(fixed)],
                                                 capture_output=True, text=True, encoding="utf-8", errors="replace")
             if result.returncode != 0:
                 print(f"apply: {path.name} did not apply; rebase it onto the new upstream", file=sys.stderr)
                 sys.stderr.write(result.stderr)
                 # Leave the checkout as it was before the series, not half-applied.
-                subprocess.run(["git", "-C", str(checkout), "reset", "-q", "--hard", start or "HEAD"])
+                subprocess.run([*_git(checkout), "reset", "-q", "--hard", start or "HEAD"])
                 return 1
-            subprocess.run(["git", "-C", str(checkout), "add", "-A"], check=True)
-            subprocess.run(["git", "-C", str(checkout), "-c", "commit.gpgSign=false", "commit", "-q",
+            subprocess.run([*_git(checkout), "add", "-A"], check=True)
+            subprocess.run([*_git(checkout), "-c", "commit.gpgSign=false", "commit", "-q", "--no-verify",
                             "--allow-empty", "-m", _subject(path)], check=True, env=_commit_env(path))
     return 0
+
+
+def _git(checkout) -> list[str]:
+    """git in `checkout`, with the settings that change what gets committed pinned:
+    a builder with core.autocrlf=true (the Git for Windows default) or
+    apply.whitespace=fix would otherwise commit other bytes, and other commit ids,
+    than everyone else."""
+    return ["git", "-C", str(checkout), "-c", "core.autocrlf=false", "-c", "core.safecrlf=false",
+            "-c", "apply.whitespace=nowarn"]
 
 
 def _headers(text: str):
