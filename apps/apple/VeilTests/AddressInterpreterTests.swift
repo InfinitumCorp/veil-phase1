@@ -306,6 +306,20 @@ final class AddressInterpreterTests: XCTestCase {
         model.sessionGeneration += 1
         XCTAssertNil(model.keptWebView(for: third), "a view from an earlier session is not shown again")
     }
+
+    @MainActor
+    func testEachToastRestartsTheDismissTimer() throws {
+        let (registry, json) = try fixtureRegistry()
+        let model = makeModel(registry: registry, json: json)
+        let start = model.toastSerial
+        model.toast = "first"
+        model.toast = "second"
+        XCTAssertEqual(model.toastSerial, start + 2, "a toast replacing another gets its own timer")
+        model.toast = "second"
+        XCTAssertEqual(model.toastSerial, start + 3, "the same text shown again gets a fresh timer")
+        model.toast = nil
+        XCTAssertEqual(model.toastSerial, start + 3, "hiding a toast starts no timer")
+    }
 }
 
 @MainActor

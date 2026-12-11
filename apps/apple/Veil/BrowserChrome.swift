@@ -54,11 +54,13 @@ struct BrowserRoot: View {
                         .background(VeilColor.ink)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                         .padding(.bottom, 18)
-                        .onAppear {
-                            Task {
-                                try? await Task.sleep(nanoseconds: 4_000_000_000)
-                                if model.toast == toast { model.toast = nil }
-                            }
+                        // Keyed on the toast's serial, not onAppear: a second toast
+                        // shown while one is up keeps this view on screen, so
+                        // onAppear never ran for it and it stayed up for good.
+                        .task(id: model.toastSerial) {
+                            let serial = model.toastSerial
+                            do { try await Task.sleep(nanoseconds: 4_000_000_000) } catch { return }
+                            if model.toastSerial == serial { model.toast = nil }
                         }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

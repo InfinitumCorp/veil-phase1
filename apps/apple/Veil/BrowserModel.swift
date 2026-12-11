@@ -112,7 +112,12 @@ final class BrowserModel: ObservableObject {
     @Published var libraryTab: LibraryTab = .bookmarks
     @Published var panel: PanelState?
     @Published var panelWidth: CGFloat = 420
-    @Published var toast: String?
+    @Published var toast: String? {
+        didSet { if toast != nil { toastSerial &+= 1 } }
+    }
+    /// Counts the toasts shown, the same text twice included, so each one
+    /// gets its own few seconds on screen (BrowserRoot's toast timer).
+    private(set) var toastSerial = 0
     @Published var torState: TorConnectionState = .unknown
     @Published var statusText: String = VeilCopy.statusChecking
     @Published var bookmarks: [Bookmark] = []
