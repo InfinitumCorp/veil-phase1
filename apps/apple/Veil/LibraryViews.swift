@@ -62,7 +62,7 @@ struct SettingsView: View {
                     .overlay(RoundedRectangle(cornerRadius: 2).stroke(VeilColor.rule, lineWidth: 1))
                     .padding(.horizontal, 14)
                 Button("Save bridges") {
-                    let lines = bridges.split(whereSeparator: \.isNewline).map(String.init)
+                    let lines = TorBridgeList.lines(fromInput: bridges)
                     model.updateSettings { settings in
                         settings.tor.bridgeLines = lines
                         settings.tor.useBridges = !lines.isEmpty

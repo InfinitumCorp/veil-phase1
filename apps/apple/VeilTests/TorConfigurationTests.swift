@@ -69,6 +69,23 @@ final class TorConfigurationTests: XCTestCase {
         XCTAssertTrue(TorBridgeList.isBridgeLine("obfs4 192.0.2.10:443\tfingerprint"))
     }
 
+    func testBridgeBoxInputAndIPv6Bridges() {
+        // A pasted block with a spaces-only line and CRLF endings: the blank
+        // line is dropped instead of failing the guard and holding VEIL offline.
+        let lines = TorBridgeList.lines(fromInput: "  198.51.100.4:9001 ABCD  \r\n   \r\n\n[2001:db8::1]:443 ABCD\n")
+        XCTAssertEqual(lines, ["198.51.100.4:9001 ABCD", "[2001:db8::1]:443 ABCD"])
+        XCTAssertEqual(TorBridgeList.lines(fromInput: " \n\t\n"), [])
+        XCTAssertTrue(TorBridgeList.isBridgeLine("[2001:db8::1]:443 ABCD"))
+        XCTAssertTrue(TorBridgeList.isBridgeLine("Bridge [2001:DB8::1]:9001"))
+        XCTAssertFalse(TorBridgeList.isBridgeLine("[2001:db8::1] SocksPort 9050"))
+        XCTAssertFalse(TorBridgeList.isBridgeLine("[evil.example]:443"))
+
+        var settings = VeilSettings.veilDefault
+        settings.tor.useBridges = true
+        settings.tor.bridgeLines = lines
+        XCTAssertFalse(AnonymityGuard.assess(settings).contains { $0.pref == "veil.bridges" })
+    }
+
     func testPlansThatAreNotApplied() {
         let endpoint = TorEndpoint(host: "127.0.0.1", port: 9150)
         let system = SystemProxyPlan.notApplied(host: endpoint.host, port: endpoint.port)

@@ -70,6 +70,15 @@ enum TorBridgeList {
         lines.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter(isBridgeLine)
     }
 
+    /// The lines typed or pasted into the Bridge lines box, trimmed. A line
+    /// that is only spaces is dropped like an empty one; kept, it failed the
+    /// bridge check and held VEIL offline as if it tried to set a proxy.
+    static func lines(fromInput text: String) -> [String] {
+        text.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
     static func isBridgeLine(_ line: String) -> Bool {
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.count <= 500 else { return false }
@@ -84,6 +93,11 @@ enum TorBridgeList {
         var body = lower
         if body.hasPrefix("bridge ") { body = String(body.dropFirst("bridge ".count)) }
         if body.range(of: #"^(\d{1,3}\.){3}\d{1,3}:\d{1,5}(\s|$)"#, options: .regularExpression) != nil {
+            return true
+        }
+        // A plain bridge on IPv6, as bridges.torproject.org hands them out:
+        // [2001:db8::1]:443 FINGERPRINT.
+        if body.range(of: #"^\[[0-9a-f:.]{2,45}\]:\d{1,5}(\s|$)"#, options: .regularExpression) != nil {
             return true
         }
         let transports = ["obfs4 ", "webtunnel ", "snowflake ", "meek_lite "]
