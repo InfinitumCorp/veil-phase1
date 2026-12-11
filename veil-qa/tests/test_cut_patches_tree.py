@@ -103,3 +103,15 @@ def test_cutting_outside_a_git_checkout_is_a_message_not_a_traceback(tmp_path):
         assert r.returncode == 1
         assert "Traceback" not in r.stderr
         assert "git status --porcelain failed" in r.stderr
+
+
+def test_a_branding_failure_is_make_brandings_message_not_a_git_error(tmp_path):
+    pytest.importorskip("PIL")
+    import cut_patches
+    # No browser/branding/tb-release: make_branding stops with its own reason.
+    with pytest.raises(SystemExit) as info:
+        cut_patches.p0001_branding(Tree(tmp_path))
+    message = str(info.value)
+    assert message.startswith("cut_patches: branding failed")
+    assert "is this a tor-browser tree?" in message
+    assert "git" not in message.split("\n")[0]

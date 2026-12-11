@@ -178,8 +178,13 @@ def copy_home(t: Tree) -> None:
 # ---------------------------------------------------------------- patches
 
 def p0001_branding(t: Tree) -> None:
-    subprocess.run([sys.executable, "-I", str(ROOT / "veil-browser/branding/make_branding.py"), str(t.path)],
-                   check=True, capture_output=True)
+    done = subprocess.run([sys.executable, "-I", str(ROOT / "veil-browser/branding/make_branding.py"), str(t.path)],
+                          capture_output=True)
+    if done.returncode:
+        # make_branding's own one-line reason (rsvg-convert missing, upstream
+        # colour moved), not "git ... failed".
+        err = done.stderr.decode("utf-8", "replace").strip()
+        raise SystemExit(f"cut_patches: branding failed (exit {done.returncode})" + (f":\n{err}" if err else ""))
     t.commit("branding", "VEIL branding for the release channel", """
 Rebrand browser/branding/tb-release in place: tor-browser-build selects
 browser/branding/tb-<channel>, so no build-system change is needed.

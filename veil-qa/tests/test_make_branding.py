@@ -56,3 +56,36 @@ def test_stops_when_manifest_colour_changed(mb, tmp_path):
     upstream_tree(tmp_path, manifest_color="#2a1540")
     with pytest.raises(SystemExit, match="VisualElementsManifest"):
         mb.brand(tmp_path, "release")
+
+
+def _module(root):
+    spec = importlib.util.spec_from_file_location("make_branding_raw", root / "veil-browser/branding/make_branding.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_missing_or_failing_rsvg_convert_is_one_message(root, monkeypatch):
+    import subprocess
+    mod = _module(root)
+
+    def missing(*a, **k):
+        raise FileNotFoundError("rsvg-convert")
+    monkeypatch.setattr(mod.subprocess, "run", missing)
+    with pytest.raises(SystemExit, match="rsvg-convert not found"):
+        mod.render(mod.SRC / "veil-icon.svg", 16)
+
+    def fails(cmd, **k):
+        raise subprocess.CalledProcessError(1, cmd, output=b"", stderr=b"Error reading SVG")
+    monkeypatch.setattr(mod.subprocess, "run", fails)
+    with pytest.raises(SystemExit, match="could not render veil-icon.svg: Error reading SVG"):
+        mod.render(mod.SRC / "veil-icon.svg", 16)
+
+
+def test_missing_upstream_file_is_one_message(mb, tmp_path, monkeypatch):
+    d = upstream_tree(tmp_path)
+    (d / "content/aboutDialog.css").unlink()
+    monkeypatch.setattr("sys.argv", ["make_branding.py", str(tmp_path)])
+    with pytest.raises(SystemExit, match="make_branding: .*aboutDialog.css"):
+        mb.main()
+    assert not (d / "configure.sh").exists()
