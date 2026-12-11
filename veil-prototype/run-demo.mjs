@@ -19,12 +19,37 @@ import { createPrototype } from "./server.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SITE = "https://infinitum-corporation.vercel.app/products";   // products without a local demo
 
+const DEMO_KEYS = ["cid", "scalvs", "cndctr", "veil"];
+
+/** Check publicUrls before anything starts: a missing or mistyped key was a
+ * TypeError deep inside start-up, and a value with a path or query would be
+ * glued into every redirect and CSP source. Returns origins without a slash. */
+export function checkPublicUrls(publicUrls) {
+  if (!publicUrls || typeof publicUrls !== "object" || Array.isArray(publicUrls)) {
+    throw new Error(`DEMO_PUBLIC_URLS must be an object with ${DEMO_KEYS.join(", ")}`);
+  }
+  const extra = Object.keys(publicUrls).filter(k => !DEMO_KEYS.includes(k));
+  if (extra.length) throw new Error(`DEMO_PUBLIC_URLS has unknown keys: ${extra.join(", ")}`);
+  const out = {};
+  for (const k of DEMO_KEYS) {
+    let u = null;
+    try { u = new URL(publicUrls[k]); } catch { /* reported below */ }
+    if (typeof publicUrls[k] !== "string" || !u || !/^https?:$/.test(u.protocol) || u.username || u.password
+        || u.pathname !== "/" || u.search || u.hash) {
+      throw new Error(`DEMO_PUBLIC_URLS.${k} must be an http(s) origin such as https://example.com, got ${JSON.stringify(publicUrls[k])}`);
+    }
+    out[k] = u.origin;
+  }
+  return out;
+}
+
 // publicUrls: { cid, scalvs, cndctr, veil } when the demo is served from public
 // https addresses (for example a Vercel Sandbox); otherwise http://localhost.
 export async function startDemo({ dataDir = path.join(HERE, ".demo-data"), ports = {}, host = "localhost", quiet = false,
                                   publicUrls = null } = {}) {
   const p = { cid: 8400, scalvs: 8401, cndctr: 8402, veil: 8410, ...ports };
-  const url = k => (publicUrls ? publicUrls[k].replace(/\/$/, "") : `http://${host}:${p[k]}`);
+  const origins = publicUrls ? checkPublicUrls(publicUrls) : null;
+  const url = k => (origins ? origins[k] : `http://${host}:${p[k]}`);
   const secret = name => persistentSecret(path.join(dataDir, "secrets"), name);
   const scalvsSecret = secret("scalvs-client"), cndctrSecret = secret("cndctr-client"), serviceToken = secret("scalvs-service");
 
@@ -88,6 +113,17 @@ export async function startDemo({ dataDir = path.join(HERE, ".demo-data"), ports
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   // DEMO_PUBLIC_URLS='{"cid":"https://…","scalvs":"https://…","cndctr":"https://…","veil":"https://…"}'
-  startDemo({ publicUrls: process.env.DEMO_PUBLIC_URLS ? JSON.parse(process.env.DEMO_PUBLIC_URLS) : null,
-              dataDir: process.env.DEMO_DATA || undefined });
+  // A bad setting or a port in use is a one-line message, not a stack trace.
+  try {
+    let publicUrls = null;
+    if (process.env.DEMO_PUBLIC_URLS) {
+      try { publicUrls = JSON.parse(process.env.DEMO_PUBLIC_URLS); } catch {
+        throw new Error("DEMO_PUBLIC_URLS is not valid JSON");
+      }
+    }
+    await startDemo({ publicUrls, dataDir: process.env.DEMO_DATA || undefined });
+  } catch (err) {
+    console.error(`run-demo: ${err.code === "EADDRINUSE" ? `port ${err.port} is already in use` : err.message}`);
+    process.exitCode = 1;
+  }
 }
