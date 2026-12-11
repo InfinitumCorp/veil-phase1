@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { json, readBody, jsonStore, randomToken, listen } from "../../infinitum-common/http.mjs";
 import { createInfinitumApp } from "../../infinitum-common/app-server.mjs";
 import { parseCommand, nextRun, describeSchedule, describeAction, validTimeZone, HELP } from "./commands.mjs";
+import { createAtRest } from "../../infinitum-common/store.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MAX_TASKS = 50;
@@ -32,8 +33,16 @@ const RATE_RETRIES = 3;
 export function createConductor({ publicUrl, issuer, clientSecret, dataDir, frameAncestors,
                                   scalvsUrl = process.env.SCALVS_INTERNAL_URL || "", scalvsToken = process.env.SCALVS_SERVICE_TOKEN || "",
                                   tickMs = 10_000, now = () => Date.now(), fetchImpl = fetch,
-                                  scalvsTimeoutMs = SCALVS_TIMEOUT_MS, rateRetryMs = RATE_RETRY_MS }) {
+                                  scalvsTimeoutMs = SCALVS_TIMEOUT_MS, rateRetryMs = RATE_RETRY_MS,
+                                  env = k => process.env[k], inf512Log = console }) {
   const store = jsonStore(path.join(dataDir, "accounts.json"), { accounts: {} });
+  // Notes, task text and activity-feed lines are the user's own words, so they
+  // are sealed at rest under the /CNDCTR/ environment's master key; each
+  // envelope binds the task or entry id it belongs to. Schedules/timestamps
+  // stay plaintext so due-task scans don't decrypt every account.
+  const atRest = createAtRest({ env, product: "cndctr", log: inf512Log });
+  let entrySeq = 0;
+  const entryId = () => `${Date.now()}-${entrySeq++}`;
   // A hand-edited store without an accounts table gets an empty one; one that
   // isn't an object stops start-up (as a damaged file does), rather than every
   // request and every scheduler pass failing.
@@ -65,7 +74,7 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     const readable = task => {
       try {
         return !!task && typeof task === "object" && typeof task.action?.type === "string" &&
-               typeof describeAction(task.action) === "string" && typeof describeSchedule(task.schedule, acct.tz) === "string";
+               typeof describeAction(openTask(task).action) === "string" && typeof describeSchedule(task.schedule, acct.tz) === "string";
       } catch { return false; }
     };
     const kept = acct.tasks.filter(readable);
@@ -80,8 +89,22 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     return acct;
   };
 
+  // Sealed-in-store, plaintext-in-memory. Everything here writes sealed text
+  // into the account record; every read path opens it again. Values written by
+  // older builds were stored as plaintext and pass through both ways.
+  const openText = (purpose, id, stored) => atRest.open(purpose, id, stored);
+  const openTask = t => t && ({ ...t, action: t.action && { ...t.action, text: openText("task-text", t.id, t.action.text) } });
+  const openNoteEntry = e => e && ({ ...e, text: openText("note-text", e.id, e.text) });
+  const openActivityEntry = e => e && ({ ...e, text: openText("activity-text", e.id, e.text) });
+
+  const sealTaskAction = task => ({
+    ...task,
+    action: { ...task.action, text: atRest.seal("task-text", task.id, task.action.text) },
+  });
+
   const log = (acct, text, kind = "info") => {
-    acct.activity.unshift({ at: now(), kind, text });
+    const id = entryId();
+    acct.activity.unshift({ id, at: now(), kind, text: atRest.seal("activity-text", id, text) });
     acct.activity.length = Math.min(acct.activity.length, MAX_ACTIVITY);
     return text;
   };
@@ -111,10 +134,11 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     // Returns the activity line it logged: a scheduled task may log meanwhile,
     // so acct.activity[0] is not necessarily this task's line. With `mayRetry`,
     // a rate-limited question logs nothing and returns null: ask it again.
-    const a = task.action;
+    const a = openTask(task).action;
     if (a.type === "remind") return log(acct, `Reminder: ${a.text}`, "remind");
     if (a.type === "note") {
-      acct.notes.unshift({ at: now(), text: a.text });
+      const id = entryId();
+      acct.notes.unshift({ id, at: now(), text: atRest.seal("note-text", id, a.text) });
       acct.notes.length = Math.min(acct.notes.length, MAX_NOTES);
       return log(acct, `Saved note: ${a.text}`, "note");
     }
@@ -198,6 +222,7 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
       asks = refused.filter(({ acct, task }) => task.next === null || acct.tasks.includes(task));
     }
   }
+
   const timer = tickMs ? setInterval(() => tick().catch(err => console.error("[cndctr]", err)), tickMs) : null;
   timer?.unref();
 
@@ -210,9 +235,9 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
 
   const view = acct => (remember(acct), {
     tz: acct.tz,
-    tasks: acct.tasks.map((t, i) => ({ n: i + 1, text: `${describeAction(t.action)} ${describeSchedule(t.schedule, acct.tz)}`,
+    tasks: acct.tasks.map((t, i) => ({ n: i + 1, text: `${describeAction(openTask(t).action)} ${describeSchedule(t.schedule, acct.tz)}`,
                                        next: t.next })),
-    activity: acct.activity.slice(0, 20),
+    activity: acct.activity.slice(0, 20).map(openActivityEntry),
   });
 
   // A person whose browser is now in another zone: "every day at 9" means 9
@@ -235,9 +260,9 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     if (c.kind === "list") {
       remember(acct);
       if (!acct.tasks.length) return "No scheduled tasks.";
-      return acct.tasks.map((t, i) => `${i + 1}. ${describeAction(t.action)}, ${describeSchedule(t.schedule, acct.tz)}`).join("\n");
+      return acct.tasks.map((t, i) => `${i + 1}. ${describeAction(openTask(t).action)}, ${describeSchedule(t.schedule, acct.tz)}`).join("\n");
     }
-    if (c.kind === "notes") return acct.notes.length ? acct.notes.slice(0, 20).map(n => `• ${n.text}`).join("\n") : "No notes yet.";
+    if (c.kind === "notes") return acct.notes.length ? acct.notes.slice(0, 20).map(n => `• ${openNoteEntry(n).text}`).join("\n") : "No notes yet.";
     if (c.kind === "cancel") {
       const ids = shown.get(acct);
       const id = ids && ids[c.n - 1];
@@ -246,11 +271,11 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
       if (!task) return `There's no task ${c.n}. Type "list" to see them.`;
       acct.tasks.splice(acct.tasks.indexOf(task), 1);
       remember(acct);
-      return `Cancelled: ${describeAction(task.action)}.`;
+      return `Cancelled: ${describeAction(openTask(task).action)}.`;
     }
     // A task: run it now, or schedule it.
-    const task = { id: randomToken(9), schedule: c.schedule, action: c.action, created: now(),
-                   next: c.schedule.type === "once" ? c.schedule.at : nextRun(c.schedule, now(), acct.tz) };
+    const task = sealTaskAction({ id: randomToken(9), schedule: c.schedule, action: c.action, created: now(),
+                                  next: c.schedule.type === "once" ? c.schedule.at : nextRun(c.schedule, now(), acct.tz) });
     if (c.schedule.type === "once" && c.schedule.at <= now()) {
       return perform(acct, task);
     }

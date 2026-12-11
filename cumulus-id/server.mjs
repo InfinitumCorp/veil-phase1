@@ -26,6 +26,7 @@ import {
   signer, persistentSecret, jsonStore, randomToken, listen,
 } from "../infinitum-common/http.mjs";
 import { loadSigningKey, signJwt } from "../infinitum-common/jwt.mjs";
+import { createAtRest } from "../infinitum-common/store.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CODE_TTL_MS = 60 * 1000;
@@ -140,11 +141,15 @@ export function checkClients(clients) {
  *             redirect_uris: [...], post_logout_redirect_uris?: [...],
  *             allowed_origins?: [...] }]   // CORS for the token endpoint
  */
-export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'none'", secure = issuer.startsWith("https:"), demoBanner = false }) {
+export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'none'", secure = issuer.startsWith("https:"), demoBanner = false, env = k => process.env[k], log = console }) {
   checkClients(clients);                       // before anything is written to dataDir
   const key = loadSigningKey(dataDir);
   const box = signer(persistentSecret(dataDir, "cookie-secret"));
   const store = jsonStore(path.join(dataDir, "users.json"), { users: {} });
+  // Account fields (name, email) are sealed at rest under the Cumulus://ID
+  // environment's master key; each envelope binds its user id. Passwords stay
+  // scrypt-hashed as before (a hash is not a secret to protect with GCM).
+  const atRest = createAtRest({ env, product: "cumulus-id", log });
   // A hand-edited store without a users table gets an empty one; a users
   // table that isn't an object stops start-up (as a damaged file does), rather
   // than every sign-in failing with a 500.
@@ -176,15 +181,25 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
   }
 
   const users = () => store.get().users;
+  // Sealed fields are opened on the way out; legacy plaintext passes through.
+  const viewUser = u => u && ({ ...u,
+    name: atRest.open("account-name", u.id, u.name),
+    email: atRest.open("account-email", u.id, u.email),
+  });
   // A damaged entry (null, a number) is skipped, not a TypeError for everyone.
-  const findByEmail = email => Object.values(users()).find(u => u && typeof u === "object" && u.email === email) || null;
+  const findByEmail = email => {
+    for (const u of Object.values(users())) {
+      if (u && typeof u === "object" && atRest.open("account-email", u.id, u.email) === email) return u;
+    }
+    return null;
+  };
 
   // ---- helpers ----
   function currentUser(ctx) {
     const s = sessions.get(ctx.cookies.cid_sid);
     if (!s || s.exp < Date.now()) return null;
     const u = Object.hasOwn(users(), s.sub) ? users()[s.sub] : null;
-    return u && typeof u === "object" ? { ...u, authTime: s.authTime } : null;
+    return u && typeof u === "object" ? { ...viewUser(u), authTime: s.authTime } : null;
   }
 
   // A new session replaces the one this browser had: the old id stops working
@@ -375,8 +390,9 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
         return signInPage(res, ctx, { req: body.req, email, appName, status: 429,
           error: "Too many attempts for this account. Wait 15 minutes and try again." });
       }
-      const user = findByEmail(email);
-      const ok = checkPassword(String(body.password || ""), user ? user.password : DUMMY_HASH) && user;
+      const found = findByEmail(email);
+      const user = viewUser(found);
+      const ok = checkPassword(String(body.password || ""), found ? found.password : DUMMY_HASH) && found;
       if (!ok) {
         failures.get(email).push(Date.now());
         return signInPage(res, ctx, { req: body.req, email, appName, status: 401, error: "That email and password don't match." });
@@ -394,7 +410,11 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       if (!v.errors.length && findByEmail(v.email)) v.errors.push("There's already a Cumulus://ID for that email. Sign in instead.");
       if (v.errors.length) return registerPage(res, ctx, { req: body.req, values: { name: v.name, email: v.email }, errors: v.errors, status: 400 });
       const user = { id: randomToken(16), email: v.email, name: v.name, password: hashPassword(v.password), created: new Date().toISOString() };
-      users()[user.id] = user;
+      // Seal before persisting; the in-memory copy keeps plaintext for the response.
+      users()[user.id] = { ...user,
+        name: atRest.seal("account-name", user.id, user.name),
+        email: atRest.seal("account-email", user.id, user.email),
+      };
       try {
         store.save();
       } catch (err) {
@@ -453,7 +473,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
         const challenge = crypto.createHash("sha256").update(v).digest("base64url");
         if (challenge !== entry.code_challenge) return err(400, "invalid_grant");
       }
-      const user = users()[entry.sub];
+      const user = viewUser(users()[entry.sub]);
       if (!user) return err(400, "invalid_grant");
       const now = Math.floor(Date.now() / 1000);
       const scopes = entry.scope.split(" ");
@@ -474,7 +494,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       const t = h.startsWith("Bearer ") ? accessTokens.get(h.slice(7)) : null;
       if (!t || t.exp < Date.now()) return json(res, 401, { error: "invalid_token" }, { "WWW-Authenticate": "Bearer" });
       cors(req, res, clientById.get(t.clientId));
-      const u = users()[t.sub];
+      const u = viewUser(users()[t.sub]);
       if (!u) return json(res, 401, { error: "invalid_token" }, { "WWW-Authenticate": "Bearer" });
       const scopes = t.scope.split(" ");
       json(res, 200, { sub: u.id, ...(scopes.includes("profile") ? { name: u.name } : {}), ...(scopes.includes("email") ? { email: u.email } : {}) });
