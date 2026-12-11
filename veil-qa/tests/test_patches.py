@@ -220,8 +220,15 @@ def test_pending_patches_carry_the_current_sources(root, tmp_path):
             continue                                    # written at build time / by cut_patches.py itself
         expected[f] = glue / rel if rel == "veil-browser.css" else chrome / rel
     assert len(expected) > 15
+    import cut_patches
+
+    def shipped_text(source):
+        text = source.read_text(encoding="utf-8")
+        # The start page's addresses are rewritten for about:veil-home.
+        return cut_patches.browser_home_html(text) if source.name == "home.html" else text
+
     stale = [f.relative_to(component).as_posix() for f, source in expected.items()
-             if f.read_text(encoding="utf-8") != source.read_text(encoding="utf-8")]
+             if f.read_text(encoding="utf-8") != shipped_text(source)]
     assert stale == [], f"recut the pending patches (make patches): {stale}"
     shipped = {f.name for f in expected}
     modules = {p.name for d in (src, glue) for p in d.glob("*.sys.mjs")}

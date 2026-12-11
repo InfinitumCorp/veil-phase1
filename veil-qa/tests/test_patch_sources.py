@@ -12,6 +12,8 @@ import subprocess
 
 import pytest
 
+import cut_patches
+
 PREFIX = "browser/components/veil/"
 
 
@@ -55,6 +57,19 @@ def test_series_installs_the_sources(root, tmp_path):
     stale = []
     for target, src in sorted(owned.items()):
         built = (tmp_path / target).read_bytes()
-        if built != src.read_bytes().replace(b"\r\n", b"\n"):
+        expected = src.read_bytes().replace(b"\r\n", b"\n")
+        if target.endswith("/home/home.html"):              # rewritten for about:veil-home
+            expected = cut_patches.browser_home_html(expected.decode("utf-8")).encode("utf-8")
+        if built != expected:
             stale.append(f"{target} differs from {src.relative_to(root).as_posix()}")
     assert not stale, "recut these patches from their sources:\n" + "\n".join(stale)
+
+
+def test_start_page_loads_nothing_relative_in_the_browser(root):
+    """about:veil-home has no base address a relative URL could resolve against."""
+    html = cut_patches.browser_home_html((root / "veil-chrome" / "src" / "home" / "home.html").read_text(encoding="utf-8"))
+    loads = re.findall(r'<(?:script|link)\b[^>]*?\b(?:src|href)="([^"]*)"', html)
+    assert len(loads) == 6
+    for url in loads:
+        assert url.startswith(cut_patches.CONTENT_URL), url
+        assert (url[len(cut_patches.CONTENT_URL):] in cut_patches.HOME_CONTENT), url

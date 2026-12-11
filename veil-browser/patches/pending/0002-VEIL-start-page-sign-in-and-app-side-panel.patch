@@ -1110,7 +1110,7 @@ index 0000000000000000000000000000000000000000..04b2a2519340537aaa35e9248c30ac0a
 +!.gitignore
 diff --git a/browser/components/veil/content/home/home.html b/browser/components/veil/content/home/home.html
 new file mode 100644
-index 0000000000000000000000000000000000000000..1b8df9147466a6f30984240c567af5a13a541ae3
+index 0000000000000000000000000000000000000000..05f0a1961e0ff5dc030517448d5a35adf16bf3df
 --- /dev/null
 +++ b/browser/components/veil/content/home/home.html
 @@ -0,0 +1,60 @@
@@ -1124,11 +1124,11 @@ index 0000000000000000000000000000000000000000..1b8df9147466a6f30984240c567af5a1
 +       list ships inside the browser and changes only through signed updates.
 +       The only external action is a search the user submits themselves. -->
 +  <meta http-equiv="Content-Security-Policy"
-+        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; form-action https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion; base-uri 'none'">
++        content="default-src 'none'; script-src chrome:; style-src chrome:; img-src chrome: data:; form-action https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion; base-uri 'none'">
 +  <meta name="referrer" content="no-referrer">
 +  <title>New tab</title>
-+  <link rel="stylesheet" href="../shared/veil.css">
-+  <link rel="stylesheet" href="../i18n/i18n.css">
++  <link rel="stylesheet" href="chrome://browser/content/veil/shared/veil.css">
++  <link rel="stylesheet" href="chrome://browser/content/veil/i18n/i18n.css">
 +</head>
 +<body>
 +  <header class="topbar">
@@ -1168,10 +1168,10 @@ index 0000000000000000000000000000000000000000..1b8df9147466a6f30984240c567af5a1
 +
 +  <nav class="apps" id="launcher" translate="no" aria-label="Infinitum apps"></nav>
 +  <footer><span>AI-powered. Blockchain-governed&#8482;.</span><span class="footer-right"><span class="footer-links" id="footer-links"></span><span class="quiet">&#169; 2026 Infinitum Corporation</span></span></footer>
-+  <script src="../shared/bridge.js"></script>
-+  <script src="../generated/registry.js"></script>
-+  <script src="home.js"></script>
-+  <script type="module" src="../i18n/start.js"></script>
++  <script src="chrome://browser/content/veil/shared/bridge.js"></script>
++  <script src="chrome://browser/content/veil/generated/registry.js"></script>
++  <script src="chrome://browser/content/veil/home/home.js"></script>
++  <script type="module" src="chrome://browser/content/veil/i18n/start.js"></script>
 +</body>
 +</html>
 diff --git a/browser/components/veil/content/home/home.js b/browser/components/veil/content/home/home.js

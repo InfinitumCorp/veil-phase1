@@ -139,8 +139,34 @@ APP_ICON = {
 }
 
 
+CONTENT_URL = "chrome://browser/content/veil/"
+
+
+def browser_home_html(html: str) -> str:
+    """home.html as the browser ships it. It is served as about:veil-home, so
+    its relative addresses have nothing to resolve against (no style, no
+    scripts), and 'self' in its CSP doesn't cover chrome:// files."""
+    def swap(old: str, new: str) -> None:
+        nonlocal html
+        if html.count(old) != 1:
+            raise SystemExit(f"home.html: expected exactly one {old!r}")
+        html = html.replace(old, new)
+
+    swap('href="../shared/veil.css"', f'href="{CONTENT_URL}shared/veil.css"')
+    swap('href="../i18n/i18n.css"', f'href="{CONTENT_URL}i18n/i18n.css"')
+    swap('src="../shared/bridge.js"', f'src="{CONTENT_URL}shared/bridge.js"')
+    swap('src="../generated/registry.js"', f'src="{CONTENT_URL}generated/registry.js"')
+    swap('src="home.js"', f'src="{CONTENT_URL}home/home.js"')
+    swap('src="../i18n/start.js"', f'src="{CONTENT_URL}i18n/start.js"')
+    swap("script-src 'self'; style-src 'self'; img-src 'self' data:",
+         "script-src chrome:; style-src chrome:; img-src chrome: data:")
+    return html
+
+
 def copy_home(t: Tree) -> None:
-    for f in ("home/home.html", "home/home.js", "shared/bridge.js", "shared/veil.css",
+    html = (CHROME / "home/home.html").read_text(encoding="utf-8")
+    t.write(f"{COMPONENT}/content/home/home.html", browser_home_html(html))
+    for f in ("home/home.js", "shared/bridge.js", "shared/veil.css",
               # Interface language: runtime and build-time catalogs (infinitum-nexus packages/i18n).
               "i18n/i18n.js", "i18n/i18n.css", "i18n/start.js", "i18n/catalogs.js"):
         t.write(f"{COMPONENT}/content/{f}", (CHROME / f).read_text(encoding="utf-8"))
