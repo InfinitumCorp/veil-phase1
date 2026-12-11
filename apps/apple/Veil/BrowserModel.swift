@@ -88,6 +88,12 @@ enum WebNavigation: Equatable {
     case redirect(URL)
 }
 
+struct KeptWebView {
+    let view: WKWebView
+    let coordinator: WebCoordinator
+    let session: Int
+}
+
 private final class GateSource {
     var current: @MainActor () -> TrafficGate = { .paused(VeilCopy.statusError) }
 }
@@ -133,6 +139,10 @@ final class BrowserModel: ObservableObject {
     private var sawAllowedTraffic = false
     private var started = false
     private var downloadCancellers: [UUID: @MainActor () -> Void] = [:]
+    /// Each open tab's web view and its coordinator (the view's delegate,
+    /// which the view holds only weakly), kept while another tab is shown.
+    /// Only for the current session: a new session needs new web views.
+    private var keptWebViews: [UUID: KeptWebView] = [:]
     /// Bumped by New Identity.
     private(set) var identityGeneration = 0
 
@@ -263,8 +273,39 @@ final class BrowserModel: ObservableObject {
         if allowed != sawAllowedTraffic {
             sawAllowedTraffic = allowed
             dataStore = nil
-            sessionGeneration += 1
+            startNewSession()
         }
+    }
+
+    func keptWebView(for tabID: UUID) -> KeptWebView? {
+        guard let kept = keptWebViews[tabID] else { return nil }
+        guard kept.session == sessionGeneration, tabs.contains(where: { $0.id == tabID }) else {
+            keptWebViews[tabID] = nil
+            kept.view.stopLoading()
+            return nil
+        }
+        // Still on screen in another window (the windows share this model):
+        // moving it would leave that window blank, so that window keeps it.
+        guard kept.view.window == nil else { return nil }
+        return kept
+    }
+
+    func keep(_ view: WKWebView, coordinator: WebCoordinator, for tabID: UUID) {
+        guard tabs.contains(where: { $0.id == tabID }) else { return }
+        keptWebViews[tabID] = KeptWebView(view: view, coordinator: coordinator, session: sessionGeneration)
+    }
+
+    /// Web views made for the old session keep its data store and proxy, so
+    /// none of them may be shown again.
+    private func startNewSession() {
+        dropKeptWebViews()
+        sessionGeneration += 1
+    }
+
+    private func dropKeptWebViews() {
+        let kept = keptWebViews
+        keptWebViews = [:]
+        for entry in kept.values { entry.view.stopLoading() }
     }
 
     func submitAddress() {
@@ -401,6 +442,9 @@ final class BrowserModel: ObservableObject {
     func closeTab(_ id: UUID) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         tabs.remove(at: index)
+        // A closed tab's page must stop, as it did when only the shown tab
+        // had a web view.
+        if let kept = keptWebViews.removeValue(forKey: id) { kept.view.stopLoading() }
         if tabs.isEmpty {
             let tab = BrowserTab.start()
             tabs = [tab]
@@ -493,7 +537,7 @@ final class BrowserModel: ObservableObject {
         menuOpen = false
         appsMenuOpen = false
         dataStore = nil
-        sessionGeneration += 1
+        startNewSession()
         toast = "New identity: tabs closed, panel closed, signed out."
         Task { await tor.newIdentity() }
     }
@@ -576,6 +620,9 @@ final class BrowserModel: ObservableObject {
         history = []
         discardDownloads()
         dataStore = nil
+        // A window opened again must not get back pages (and the cookies of
+        // the data store) from before the wipe.
+        dropKeptWebViews()
     }
 
     func discardDiskIfWiping() {

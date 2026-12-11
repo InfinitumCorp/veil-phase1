@@ -43,7 +43,10 @@ struct WebRepresentable: VeilRepresentable {
     var generation: Int
 
     func makeCoordinator() -> WebCoordinator {
-        WebCoordinator(model: model, tabID: tabID)
+        // A tab shown again gets back its own web view and the coordinator
+        // that is that view's delegate.
+        if let tabID, let kept = model.keptWebView(for: tabID) { return kept.coordinator }
+        return WebCoordinator(model: model, tabID: tabID)
     }
 
     #if os(macOS)
@@ -55,6 +58,11 @@ struct WebRepresentable: VeilRepresentable {
     #endif
 
     private func makeView(_ context: Context) -> WKWebView {
+        // Switching tabs used to build a new web view, which fetched the
+        // page again and lost the tab's back and forward history.
+        if let tabID, let kept = model.keptWebView(for: tabID), kept.coordinator === context.coordinator {
+            return kept.view
+        }
         let webView = WKWebView(frame: .zero, configuration: model.webConfiguration())
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
@@ -66,6 +74,7 @@ struct WebRepresentable: VeilRepresentable {
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         #endif
         context.coordinator.attach(webView, url: url, generation: generation)
+        if let tabID { model.keep(webView, coordinator: context.coordinator, for: tabID) }
         return webView
     }
 
@@ -84,8 +93,9 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDown
     private var loadedGeneration = -1
     private var appliedOrder = 0
     private var downloads: [ObjectIdentifier: UUID] = [:]
-    /// WKDownload holds its delegate weakly, and switching tabs drops this
-    /// coordinator. It keeps itself until its downloads have ended.
+    /// WKDownload holds its delegate weakly, and closing a tab (or a new
+    /// session) drops this coordinator. It keeps itself until its downloads
+    /// have ended.
     private var retainedForDownloads: WebCoordinator?
     /// The identity this web view belongs to. A download that is still being
     /// set up when New Identity is chosen must not start.

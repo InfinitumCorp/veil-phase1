@@ -1,3 +1,4 @@
+import WebKit
 import XCTest
 @testable import Veil
 
@@ -268,6 +269,34 @@ final class AddressInterpreterTests: XCTestCase {
         XCTAssertFalse(model.gate.allowsLoads)
         model.openURL(URL(string: "http://127.0.0.1/")!, newTab: false)
         XCTAssertEqual(model.selected.url?.host, "example.com")
+    }
+
+    @MainActor
+    func testATabKeepsItsWebViewUntilItIsClosedOrTheSessionEnds() throws {
+        let (registry, json) = try fixtureRegistry()
+        let model = makeModel(registry: registry, json: json)
+        let first = model.selected.id
+        let view = WKWebView(frame: .zero)
+        let coordinator = WebCoordinator(model: model, tabID: first)
+        model.keep(view, coordinator: coordinator, for: first)
+        model.newTab()
+        XCTAssertTrue(model.keptWebView(for: first)?.view === view, "switching tabs must not drop the web view")
+        model.selectTab(first)
+        XCTAssertTrue(model.keptWebView(for: first)?.coordinator === coordinator)
+
+        model.closeTab(first)
+        XCTAssertNil(model.keptWebView(for: first))
+        model.keep(view, coordinator: coordinator, for: first)
+        XCTAssertNil(model.keptWebView(for: first), "a closed tab gets no web view")
+
+        let second = model.selected.id
+        model.keep(view, coordinator: coordinator, for: second)
+        model.newIdentity()
+        XCTAssertNil(model.keptWebView(for: second))
+        let third = model.selected.id
+        model.keep(view, coordinator: coordinator, for: third)
+        model.sessionGeneration += 1
+        XCTAssertNil(model.keptWebView(for: third), "a view from an earlier session is not shown again")
     }
 }
 
