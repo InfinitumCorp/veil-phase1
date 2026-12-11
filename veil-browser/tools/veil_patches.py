@@ -177,6 +177,14 @@ def apply(patch_dir: Path, checkout: Path, pending: bool = False) -> int:
     start = subprocess.run(["git", "-C", str(checkout), "rev-parse", "HEAD"],
                            capture_output=True, text=True).stdout.strip()
     with tempfile.TemporaryDirectory(prefix="veil-patches-") as tmp:
+        # The builder's own hooks (core.hooksPath, init.templateDir) don't run: a
+        # commit-msg or prepare-commit-msg hook that adds a line (Gerrit's Change-Id)
+        # would change every VEIL commit id. A commit encoding from the builder's
+        # config would add an "encoding" header to non-ASCII subjects, likewise.
+        no_hooks = Path(tmp) / "no-hooks"
+        no_hooks.mkdir()
+        commit_config = ["-c", "commit.gpgSign=false", "-c", f"core.hooksPath={no_hooks}",
+                         "-c", "i18n.commitEncoding=UTF-8"]
         for path in read_series(patch_dir):
             print(f"==> git apply {path.name}")
             attempt = _lf(path, Path(tmp))
@@ -193,7 +201,7 @@ def apply(patch_dir: Path, checkout: Path, pending: bool = False) -> int:
                 subprocess.run(["git", "-C", str(checkout), "reset", "-q", "--hard", start or "HEAD"])
                 return 1
             subprocess.run(["git", "-C", str(checkout), "add", "-A"], check=True)
-            subprocess.run(["git", "-C", str(checkout), "-c", "commit.gpgSign=false", "commit", "-q",
+            subprocess.run(["git", "-C", str(checkout), *commit_config, "commit", "-q", "--no-verify",
                             "--allow-empty", "-m", _subject(path)], check=True, env=_commit_env(path))
     return 0
 

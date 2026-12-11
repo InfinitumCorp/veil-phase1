@@ -49,3 +49,21 @@ def test_commit_messages_are_utf8_on_any_locale(tmp_path):
                          capture_output=True, check=True).stdout
     assert "Add SCALVS.ai™\n\nÆTHER™ body\n".encode("utf-8") in raw
     assert b"\r" not in raw
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_commit_keeps_files_and_message_whatever_the_builders_git_config(tmp_path, hostile_git):
+    # A new VEIL file under a path the builder's global ignore file lists was left out
+    # of its patch, and a commit-msg hook added a Change-Id line to the patch.
+    from conftest import CHANGE_ID
+    work = tmp_path / "tree"
+    subprocess.run(["git", "init", "-q", str(work)], check=True)
+    t = Tree(work)
+    t.write("build/veil/new.mjs", "export {};\n")
+    t.write("browser/veil/logo.svg", "<svg/>\n")
+    t.commit("test", "add files", "body", "test")
+    listed = subprocess.run(["git", "-C", str(work), "ls-files"], capture_output=True, text=True, check=True).stdout
+    assert sorted(listed.split()) == ["browser/veil/logo.svg", "build/veil/new.mjs"]
+    message = subprocess.run(["git", "-C", str(work), "log", "-1", "--format=%B"],
+                             capture_output=True, text=True, check=True).stdout
+    assert CHANGE_ID not in message and "VEIL-Tag: test" in message

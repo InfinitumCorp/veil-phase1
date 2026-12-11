@@ -79,7 +79,13 @@ class Tree:
         # core.autocrlf=true): commits hold exactly the bytes written here.
         return subprocess.run(["git", "-C", str(self.path), "-c", "commit.gpgSign=false",
                                "-c", "core.autocrlf=false", "-c", "core.safecrlf=false",
-                               "-c", "i18n.commitEncoding=UTF-8", "-c", "i18n.logOutputEncoding=UTF-8", *args],
+                               "-c", "i18n.commitEncoding=UTF-8", "-c", "i18n.logOutputEncoding=UTF-8",
+                               # Only the tree's own .gitignore files count: the builder's global
+                               # ignore file would leave a new VEIL file out of its patch (an empty
+                               # value, not a null device: Git for Windows refuses "nul"), and
+                               # their hooks (a commit-msg hook adding Change-Id) would change it.
+                               "-c", "core.excludesFile=", "-c", f"core.hooksPath={os.devnull}",
+                               *args],
                               # UTF-8 bytes both ways, never the locale code page (cp1251 here
                               # can't encode "Æ", the stdin writer died and git waited forever)
                               # and no "\n" -> "\r\n" translation of the message on Windows.

@@ -262,3 +262,37 @@ def test_refresh_new_files_changes_nothing_in_an_up_to_date_series(root, tmp_pat
     pending = tmp_path / "pending"
     shutil.copytree(root / "veil-browser" / "patches" / "pending", pending)
     assert refresh_new_files.refresh(pending) == []
+
+
+def _plain_checkout(path):
+    """_checkout without any hook or encoding of the builder's own."""
+    import os
+    import subprocess
+    env = {**os.environ, "GIT_AUTHOR_NAME": "Up", "GIT_AUTHOR_EMAIL": "up@x.org", "GIT_COMMITTER_NAME": "Up",
+           "GIT_COMMITTER_EMAIL": "up@x.org", "GIT_AUTHOR_DATE": "1700000000 +0000", "GIT_COMMITTER_DATE": "1700000000 +0000"}
+    plain = ["-c", f"core.hooksPath={os.devnull}", "-c", "i18n.commitEncoding=UTF-8", "-c", "core.autocrlf=false"]
+    subprocess.run(["git", "init", "-q", str(path)], check=True)
+    (path / "f").write_bytes(b"a\n")
+    subprocess.run(["git", "-C", str(path), *plain, "add", "f"], check=True)
+    subprocess.run(["git", "-C", str(path), *plain, "-c", "commit.gpgSign=false", "commit", "-qm", "base"],
+                   check=True, env=env)
+    return path
+
+
+def test_apply_ignores_the_builders_own_hooks_and_commit_encoding(tmp_path, monkeypatch, hostile_git):
+    # A global commit-msg hook (Gerrit's Change-Id) or i18n.commitEncoding changed
+    # every VEIL commit id, so two builders' pin.lock files no longer matched.
+    import subprocess
+    from conftest import CHANGE_ID
+    d = series(tmp_path, {"0001-a.patch": patch(subject="Make b \u00c6")})
+    hostile = _plain_checkout(tmp_path / "hostile")
+    assert veil_patches.apply(d, hostile) == 0
+    empty = tmp_path / "empty-gitconfig"
+    empty.write_text("", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty))
+    clean = _plain_checkout(tmp_path / "clean")
+    assert veil_patches.apply(d, clean) == 0
+    assert _log(hostile) == _log(clean)
+    raw = subprocess.run(["git", "-C", str(hostile), "cat-file", "commit", "HEAD"],
+                         capture_output=True, check=True).stdout
+    assert CHANGE_ID.encode() not in raw and b"\nencoding " not in raw

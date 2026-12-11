@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -115,20 +116,25 @@ def import_subset(tar_path: Path, work: Path) -> str:
     # Commit the bytes exactly as fetched: no CRLF conversion (core.autocrlf
     # is true by default in Git for Windows) and modes from the manifest, not
     # the file system (core.fileMode is false on Windows).
+    # No hooks of the builder's own (core.hooksPath, or ones init.templateDir copied in)
+    # run on these commands: a hook could rewrite the files or the message.
     git = ["git", "-C", str(work), "-c", "user.name=Upstream subset", "-c", "user.email=upstream@invalid",
-           "-c", "commit.gpgSign=false", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false"]
+           "-c", "commit.gpgSign=false", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false",
+           "-c", f"core.hooksPath={os.devnull}"]
     subprocess.run(["git", "init", "-q", "-b", "upstream", str(work)], check=True)
     # A .gitattributes inside the subset must not convert or filter anything on add.
     info = work / ".git" / "info"
     info.mkdir(parents=True, exist_ok=True)
     (info / "attributes").write_text("* -text -filter -ident -working-tree-encoding\n", encoding="utf-8", newline="\n")
-    subprocess.run(git + ["add", "-A"], check=True)
+    # -f: every file here is upstream's, so none may be left out because the builder's
+    # global ignore file (core.excludesFile) lists it, e.g. "build/" or "*.svg".
+    subprocess.run(git + ["add", "-A", "-f"], check=True)
     executables = [e["path"] for e in manifest["files"] if e.get("mode") == "100755"]
     if executables:
         subprocess.run(git + ["update-index", "--chmod=+x", "--", *executables], check=True)
     msg = (f"upstream subset of {manifest['tag']} ({manifest['commit']})\n\n"
            f"{len(manifest['files'])} files from {manifest['repo']}, each checked against its git blob id.")
-    subprocess.run(git + ["commit", "-q", "-m", msg], check=True)
+    subprocess.run(git + ["commit", "-q", "--no-verify", "-m", msg], check=True)
     # Prove the tree matches upstream file by file: git's own blob ids must equal the manifest's.
     listed = subprocess.run(git + ["ls-tree", "-r", "-z", "HEAD"], capture_output=True, check=True).stdout
     tree = {}

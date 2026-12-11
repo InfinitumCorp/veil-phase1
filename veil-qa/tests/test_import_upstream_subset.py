@@ -118,3 +118,18 @@ def test_command_line_reports_errors_without_a_traceback(tmp_path, root):
                         str(tmp_path / "s.tar"), str(tmp_path / "work")], capture_output=True, text=True)
     assert r.returncode == 1
     assert "hash mismatch" in r.stderr and "Traceback" not in r.stderr
+
+
+def test_imports_files_the_builders_global_ignore_lists(tmp_path, hostile_git):
+    # The builder's core.excludesFile ("build/", "*.svg") made git add skip upstream
+    # files, so the import failed its own tree check; their hooks could edit the commit.
+    from conftest import CHANGE_ID
+    files = {"build/moz.configure/init.configure": b"x\n", "browser/branding/logo.svg": b"<svg/>\n"}
+    make_tar(tmp_path / "s.tar", files)
+    work = tmp_path / "work"
+    assert ius.import_subset(tmp_path / "s.tar", work) == "c" * 40
+    listed = subprocess.run(["git", "-C", str(work), "ls-files"], capture_output=True, text=True, check=True).stdout
+    assert sorted(listed.split()) == sorted(files)
+    message = subprocess.run(["git", "-C", str(work), "log", "-1", "--format=%B"],
+                             capture_output=True, text=True, check=True).stdout
+    assert CHANGE_ID not in message

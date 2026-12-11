@@ -314,3 +314,22 @@ def test_bootstrap_dates_the_registry_commit_with_a_real_git_date(root):
                          capture_output=True, text=True, check=True).stdout.strip()
     import re
     assert re.fullmatch(r"\d+ [+-]\d{4}", out), out
+
+
+def test_bootstrap_registry_commit_ignores_the_builders_hooks(root, tmp_path, hostile_git):
+    """The registry commit's id goes into pin.lock; a builder's commit-msg hook
+    (Gerrit's Change-Id) changed it. Runs bootstrap's own GIT_ID and commit line."""
+    from conftest import CHANGE_ID
+    text = (root / "veil-build" / "bootstrap.sh").read_text(encoding="utf-8")
+    lines = text.splitlines()
+    start = next(i for i, l in enumerate(lines) if l.startswith("GIT_ID=("))
+    end = next(i for i in range(start, len(lines)) if lines[i].rstrip().endswith(")"))
+    git_id = "\n".join(lines[start:end + 1])
+    commit = next(l for l in lines if '"${GIT_ID[@]}" commit' in l).strip()
+    script = (f'{git_id}\nWORK_DIR="$1"\nmkdir -p "$WORK_DIR/tor-browser"\n'
+              f'git -C "$WORK_DIR/tor-browser" init -q\n{commit.replace(" commit -q", " commit -q --allow-empty", 1)}\n')
+    r = subprocess.run([BASH, "-c", script, "bash", str(tmp_path).replace("\\", "/")], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    message = subprocess.run(["git", "-C", str(tmp_path / "tor-browser"), "log", "-1", "--format=%B"],
+                             capture_output=True, text=True, check=True).stdout
+    assert message.startswith("VEIL app registry") and CHANGE_ID not in message, message
