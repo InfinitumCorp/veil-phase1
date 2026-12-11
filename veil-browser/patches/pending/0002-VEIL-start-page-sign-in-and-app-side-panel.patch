@@ -39,7 +39,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/VeilSignIn.sys.mjs    | 111 ++++++
  .../veil/content/generated/.gitignore         |   3 +
  .../components/veil/content/home/home.html    |  60 ++++
- browser/components/veil/content/home/home.js  | 193 ++++++++++
+ browser/components/veil/content/home/home.js  | 199 ++++++++++
  .../components/veil/content/i18n/catalogs.js  |  35 ++
  browser/components/veil/content/i18n/i18n.css |  24 ++
  browser/components/veil/content/i18n/i18n.js  | 322 ++++++++++++++++++
@@ -50,7 +50,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/jar.mn                |  16 +
  browser/components/veil/moz.build             |  18 +
  .../modules/RemotePageAccessManager.sys.mjs   |  16 +
- 29 files changed, 1849 insertions(+), 2 deletions(-)
+ 29 files changed, 1855 insertions(+), 2 deletions(-)
  create mode 100644 browser/components/veil/AboutVeilHomeChild.sys.mjs
  create mode 100644 browser/components/veil/AboutVeilHomeParent.sys.mjs
  create mode 100644 browser/components/veil/VeilAppPanel.sys.mjs
@@ -1176,10 +1176,10 @@ index 0000000000000000000000000000000000000000..05f0a1961e0ff5dc030517448d5a35ad
 +</html>
 diff --git a/browser/components/veil/content/home/home.js b/browser/components/veil/content/home/home.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..99c034a7bc21e99614f6be48e6617dfb0a583167
+index 0000000000000000000000000000000000000000..0039ef9c5c473871ca2e24ec1e0f802410520b51
 --- /dev/null
 +++ b/browser/components/veil/content/home/home.js
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,199 @@
 +"use strict";
 +
 +(() => {
@@ -1198,14 +1198,18 @@ index 0000000000000000000000000000000000000000..99c034a7bc21e99614f6be48e6617dfb
 +    preview: "Preview mode",
 +  };
 +
++  // The English text last written. The element itself can't be compared: the
++  // interface language (i18n/start.js) replaces what it shows.
++  let announced = null;
 +  VeilBridge.on("VEIL:TorStatus", ({ state }) => {
 +    const known = Object.prototype.hasOwnProperty.call(STATUS_TEXT, state);
 +    const shown = known ? state : "unknown";
 +    const text = known ? STATUS_TEXT[state] : "Tor status unknown";
 +    // Only on a change: this is a live region, and rewriting the same text
 +    // would have a screen reader announce it every few seconds.
-+    if (statusBox.dataset.state === shown && statusText.textContent === text) return;
++    if (statusBox.dataset.state === shown && announced === text) return;
 +    statusBox.dataset.state = shown;
++    announced = text;
 +    statusText.textContent = text;
 +  });
 +
@@ -1357,6 +1361,8 @@ index 0000000000000000000000000000000000000000..99c034a7bc21e99614f6be48e6617dfb
 +      a.className = "bookmark";
 +      a.href = item.url;
 +      a.rel = "noreferrer";
++      // The user's own words: the interface language must not rewrite them.
++      a.setAttribute("translate", "no");
 +      a.textContent = (typeof item.title === "string" && item.title) || item.url;
 +      box.append(a);
 +    }

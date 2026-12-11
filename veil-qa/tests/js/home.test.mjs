@@ -102,6 +102,22 @@ test("Tor status: the same answer again doesn't rewrite the announced text", () 
   assert.equal(writes, 1);
 });
 
+test("Tor status: a translated page doesn't re-announce the same state at every poll", () => {
+  const { els, deliver } = load();
+  deliver("VEIL:TorStatus", { state: "connected" });
+  const text = els.get("tor-status-text");
+  let writes = 0, value = "\u041f\u043e\u0434\u043a\u043b\u044e\u0447\u0435\u043d\u043e \u043a Tor";   // what the interface language shows
+  Object.defineProperty(text, "textContent", { get: () => value, set: v => { writes++; value = v; } });
+  deliver("VEIL:TorStatus", { state: "connected" });
+  assert.equal(writes, 0);
+});
+
+test("bookmarks: titles are the user's own words and are never translated", () => {
+  const { els, deliver } = load();
+  deliver("VEIL:Bookmarks", { items: [{ title: "Mail", url: "https://example.org/" }] });
+  assert.equal(els.get("bookmarks").children[0].attrs.translate, "no");
+});
+
 test("apps: only https apps from the registry, sorted by letters and digits", () => {
   const { els } = load({ apps: [
     { id: "z", name: "Zeta", url: "https://z.example/", summary: "z", panel: true },

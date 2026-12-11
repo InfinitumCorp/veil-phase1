@@ -16,14 +16,18 @@
     preview: "Preview mode",
   };
 
+  // The English text last written. The element itself can't be compared: the
+  // interface language (i18n/start.js) replaces what it shows.
+  let announced = null;
   VeilBridge.on("VEIL:TorStatus", ({ state }) => {
     const known = Object.prototype.hasOwnProperty.call(STATUS_TEXT, state);
     const shown = known ? state : "unknown";
     const text = known ? STATUS_TEXT[state] : "Tor status unknown";
     // Only on a change: this is a live region, and rewriting the same text
     // would have a screen reader announce it every few seconds.
-    if (statusBox.dataset.state === shown && statusText.textContent === text) return;
+    if (statusBox.dataset.state === shown && announced === text) return;
     statusBox.dataset.state = shown;
+    announced = text;
     statusText.textContent = text;
   });
 
@@ -175,6 +179,8 @@
       a.className = "bookmark";
       a.href = item.url;
       a.rel = "noreferrer";
+      // The user's own words: the interface language must not rewrite them.
+      a.setAttribute("translate", "no");
       a.textContent = (typeof item.title === "string" && item.title) || item.url;
       box.append(a);
     }
