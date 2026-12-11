@@ -118,6 +118,10 @@ public enum TorLogicChecks {
         try expect(script.contains("node.matches(hints)"), "added hint itself checked")
         try expect(script.contains("attributeFilter: [\"rel\"]"), "rel changes watched")
         try expect(!script.contains("DOMContentLoaded"), "armed at document start")
+        // Same-origin child frames (about:blank, srcdoc) are sealed too.
+        for hook in ["contentWindow", "contentDocument", "appendChild", "innerHTML", "seal(window)"] {
+            try expect(script.contains(hook), "frame sealing: " + hook)
+        }
         try expect(WebDataPolicy.persistentByDefault == false, "store policy")
     }
 
