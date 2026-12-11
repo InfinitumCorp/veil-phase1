@@ -250,3 +250,13 @@ test("a token endpoint that never answers fails the sign-in instead of hanging",
   assert.equal(client.signedIn(), false);
   assert.equal(client.pending, null);                  // one use only: the redirect can't be replayed
 });
+
+test("New Identity while Sign In is preparing its request opens nothing and leaves no sign-in pending", async () => {
+  const opened = [];
+  const client = new CumulusID({ registry: REGISTRY, openTab: u => opened.push(u), fetch: async () => {}, now: () => NOW });
+  const starting = client.start();                     // suspended in the PKCE hash
+  client.forget();                                     // New Identity
+  await assert.rejects(starting, err => err instanceof CumulusIDError && /New Identity/.test(err.message));
+  assert.deepEqual(opened, []);
+  assert.equal(client.pending, null);
+});

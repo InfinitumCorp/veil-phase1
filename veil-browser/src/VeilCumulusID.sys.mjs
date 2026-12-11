@@ -168,7 +168,11 @@ export class CumulusID {
     const verifier = randomToken(this.crypto);
     const state = randomToken(this.crypto);
     const nonce = randomToken(this.crypto);
+    const generation = this.generation;
     const challenge = await pkceChallenge(verifier, this.crypto);
+    // New Identity while the challenge was hashed: no sign-in may begin in
+    // the new identity from a click made in the old one.
+    if (this.generation !== generation) throw new CumulusIDError("sign-in was cancelled by New Identity");
     this.pending = { verifier, state, nonce, startedAt: this.now() };
 
     const url = new URL(this.config.authorize_url);

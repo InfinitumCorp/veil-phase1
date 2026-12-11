@@ -34,7 +34,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  .../veil/AboutVeilHomeParent.sys.mjs          |  85 +++++
  browser/components/veil/VeilAppPanel.sys.mjs  | 120 +++++++
  browser/components/veil/VeilBrowser.sys.mjs   | 161 +++++++
- browser/components/veil/VeilCumulusID.sys.mjs | 284 ++++++++++++
+ browser/components/veil/VeilCumulusID.sys.mjs | 288 ++++++++++++
  browser/components/veil/VeilSidePanel.sys.mjs |  62 ++++
  browser/components/veil/VeilSignIn.sys.mjs    | 111 ++++++
  .../veil/content/generated/.gitignore         |   3 +
@@ -50,7 +50,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/jar.mn                |  16 +
  browser/components/veil/moz.build             |  18 +
  .../modules/RemotePageAccessManager.sys.mjs   |  16 +
- 29 files changed, 1832 insertions(+), 2 deletions(-)
+ 29 files changed, 1836 insertions(+), 2 deletions(-)
  create mode 100644 browser/components/veil/AboutVeilHomeChild.sys.mjs
  create mode 100644 browser/components/veil/AboutVeilHomeParent.sys.mjs
  create mode 100644 browser/components/veil/VeilAppPanel.sys.mjs
@@ -620,10 +620,10 @@ index 0000000000000000000000000000000000000000..3836668d7686a872152b59dc516a6cfb
 +};
 diff --git a/browser/components/veil/VeilCumulusID.sys.mjs b/browser/components/veil/VeilCumulusID.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..904fdd14e7913d0dede28dff0e0a763ea61d6692
+index 0000000000000000000000000000000000000000..91c2c165868b6f203fdc0d4a727c02d116383da5
 --- /dev/null
 +++ b/browser/components/veil/VeilCumulusID.sys.mjs
-@@ -0,0 +1,284 @@
+@@ -0,0 +1,288 @@
 +/* VEIL sign-in with Cumulus://ID.
 + *
 + * "Sign In" on the start page runs a standard OpenID Connect sign-in
@@ -794,7 +794,11 @@ index 0000000000000000000000000000000000000000..904fdd14e7913d0dede28dff0e0a763e
 +    const verifier = randomToken(this.crypto);
 +    const state = randomToken(this.crypto);
 +    const nonce = randomToken(this.crypto);
++    const generation = this.generation;
 +    const challenge = await pkceChallenge(verifier, this.crypto);
++    // New Identity while the challenge was hashed: no sign-in may begin in
++    // the new identity from a click made in the old one.
++    if (this.generation !== generation) throw new CumulusIDError("sign-in was cancelled by New Identity");
 +    this.pending = { verifier, state, nonce, startedAt: this.now() };
 +
 +    const url = new URL(this.config.authorize_url);
