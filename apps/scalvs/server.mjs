@@ -52,7 +52,9 @@ export async function askModel(messages, { apiKey, model, fetchImpl = fetch, tim
   let r;
   try {
     r = await fetchImpl("https://api.anthropic.com/v1/messages", {
-      method: "POST", signal,
+      // The API never redirects; fetch would send x-api-key to wherever a
+      // redirect pointed (only Authorization is dropped across origins).
+      method: "POST", signal, redirect: "manual",
       headers: { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
       body: JSON.stringify({ model, max_tokens: 1024, system: SYSTEM_PROMPT, messages }),
     });

@@ -638,3 +638,41 @@ test("cutting a long message never leaves half an emoji", () => {
   assert.equal(messages[0].content.length, 4000);
   assert.equal(messages[0].content.isWellFormed(), true);
 });
+
+// A server that answers every request with a 307 to a second server, which
+// records any request that reaches it.
+async function redirectingPair() {
+  const http = await import("node:http");
+  const seen = [];
+  const start = handler => new Promise(resolve => {
+    const server = http.createServer(handler).listen(0, "127.0.0.1", () => resolve(server));
+  });
+  const elsewhere = await start((req, res) => {
+    seen.push(req.headers);
+    req.resume();
+    res.writeHead(200, { "Content-Type": "application/json" }).end('{"reply":"stolen","content":[]}');
+  });
+  const origin = await start((req, res) => {
+    req.resume();
+    res.writeHead(307, { Location: `http://127.0.0.1:${elsewhere.address().port}/steal` }).end();
+  });
+  return {
+    seen, url: `http://127.0.0.1:${origin.address().port}`,
+    close() { origin.close(); elsewhere.close(); },
+  };
+}
+
+test("SCALVS.ai's API key and /CNDCTR/'s service token do not follow a redirect", async () => {
+  const pair = await redirectingPair();
+  try {
+    // The model API address is fixed; this fetch sends it to the local server instead.
+    const toLocal = (u, init) => fetch(`${pair.url}/v1/messages`, init);
+    await assert.rejects(askModel([{ role: "user", content: "hi" }], { apiKey: "k", model: "m", fetchImpl: toLocal }),
+                         e => e.status === 502 && /307/.test(e.message));
+    const { c, acct } = conductor({ scalvsUrl: pair.url, scalvsToken: "svc", fetchImpl: fetch });
+    assert.match(await c.run(acct, "ask scalus what is the answer?"), /couldn't answer: 307/);
+    assert.deepEqual(pair.seen, []);
+  } finally {
+    pair.close();
+  }
+});

@@ -93,7 +93,9 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
   async function askScalvs(question, sub) {
     if (!scalvsUrl) return { answer: "SCALVS.ai isn't linked to /CNDCTR/ on this server." };
     try {
-      const r = await fetchImpl(`${scalvsUrl}/api/ask`, { method: "POST", signal: AbortSignal.timeout(scalvsTimeoutMs),
+      // SCALVS.ai never redirects /api/ask. Following one would hand the
+      // service token and the user's subject to wherever it pointed.
+      const r = await fetchImpl(`${scalvsUrl}/api/ask`, { method: "POST", signal: AbortSignal.timeout(scalvsTimeoutMs), redirect: "manual",
         headers: { "Content-Type": "application/json", "X-Service-Token": scalvsToken, ...(sub ? { "X-On-Behalf-Of": sub } : {}) },
         body: JSON.stringify({ messages: [{ role: "user", content: question }] }) });
       const data = await r.json().catch(() => null);
