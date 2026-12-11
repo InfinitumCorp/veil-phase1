@@ -75,6 +75,14 @@ final class AddressInterpreterTests: XCTestCase {
         XCTAssertEqual(search.host, "duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion")
         XCTAssertNotEqual(search.host, "duckduckgo.com")
         XCTAssertEqual(URLComponents(url: search, resolvingAgainstBaseURL: false)?.queryItems?.first?.value, "private search")
+        for text in ["c++", "1+1=2 & a#b", "привет мир"] {
+            let url = VeilSearch.query(text)
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQuery ?? ""
+            XCTAssertTrue(query.hasPrefix("q="), query)
+            XCTAssertFalse(query.dropFirst(2).contains { "+&=# ".contains($0) || !$0.isASCII }, query)
+            XCTAssertEqual(String(query.dropFirst(2)).removingPercentEncoding, text)
+        }
+        XCTAssertEqual(AppCommands.encodeURIComponent("é+ x"), "%C3%A9%2B%20x")
         for input in ["javascript:alert(1)", "data:text/html,hi", "file:///etc/passwd", "blob:https://example.com/id"] {
             guard case .search = AddressInterpreter.decide(input, registry: registry, settings: settings) else {
                 return XCTFail("\(input) must not navigate")

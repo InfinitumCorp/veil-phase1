@@ -56,9 +56,11 @@ enum AppCommands {
         return baseWithoutHash + "#prompt=" + encodeURIComponent(prompt)
     }
 
+    /// JavaScript's encodeURIComponent: only ASCII letters, digits and
+    /// -_.!~*'() stay as they are. CharacterSet.alphanumerics also let
+    /// non-ASCII letters through unencoded.
     static func encodeURIComponent(_ value: String) -> String {
-        var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-_.!~*'()")
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()")
         return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
     }
 
@@ -261,8 +263,10 @@ enum VeilSearch {
     }()
 
     static func query(_ text: String) -> URL {
+        // Not queryItems: it leaves "+" as it is, and the search engine reads
+        // a "+" in a query as a space, so "c++" was searched as "c".
         var components = URLComponents(url: duckDuckGoOnion, resolvingAgainstBaseURL: false)
-        components?.queryItems = [URLQueryItem(name: "q", value: text)]
+        components?.percentEncodedQuery = "q=" + AppCommands.encodeURIComponent(text)
         return components?.url ?? duckDuckGoOnion
     }
 }
