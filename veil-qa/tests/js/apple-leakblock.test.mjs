@@ -250,3 +250,20 @@ test("a frame that navigates keeps its window object but its new document is sea
   iframe.contentWindow;
   assert.equal(watched.length, 2, "the same document is not sealed twice");
 });
+
+test("a navigated frame read only as window[0] is sealed when it loads, before the page's own load handler", async () => {
+  const top = makeWindow();
+  const listeners = [];
+  top.document.addEventListener = (type, fn, capture) => listeners.push({ type, fn, capture });
+  runIn(top);
+  const load = listeners.find(l => l.type === "load");
+  assert.ok(load && load.capture === true, "a capturing load listener on the document");
+  const child = makeWindow();
+  top.Node.prototype.appendChild.call(new top.Element(), new top.HTMLIFrameElement(child));
+  // The frame navigates: same window object, new document and navigator.
+  child.document = { defaultView: child, querySelectorAll: () => [] };
+  child.navigator = { mediaDevices: { getUserMedia: () => "real" } };
+  assert.equal(top[0].navigator.mediaDevices.getUserMedia(), "real", "stand-in: not sealed before the load event");
+  load.fn();
+  await assert.rejects(top[0].navigator.mediaDevices.getUserMedia(), /blocked/, "sealed by the load sweep");
+});

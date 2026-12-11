@@ -146,6 +146,12 @@ public enum LeakBlock {
           });
           observer.observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: ["rel"] });
         }
+        // A frame that navigated (new srcdoc or src) and is read only as
+        // window[0] is sealed when it loads: a capturing listener on the
+        // document runs before the page's own load handler on the frame.
+        try {
+          doc.addEventListener("load", function () { sweep(win); }, true);
+        } catch (e) {}
         sweep(win);
       }
       seal(window);
