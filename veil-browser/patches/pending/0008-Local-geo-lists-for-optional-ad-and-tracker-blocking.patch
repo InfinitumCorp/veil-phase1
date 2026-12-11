@@ -16,17 +16,17 @@ and writes a gitignored cache.
 VEIL-Tag: chrome
 VEIL-Reason: Optional local ad blocking must not weaken Tor
 ---
- browser/components/veil/VeilGeoData.sys.mjs | 334 ++++++++++++++++++++
+ browser/components/veil/VeilGeoData.sys.mjs | 344 ++++++++++++++++++++
  browser/components/veil/moz.build           |   1 +
- 2 files changed, 335 insertions(+)
+ 2 files changed, 345 insertions(+)
  create mode 100644 browser/components/veil/VeilGeoData.sys.mjs
 
 diff --git a/browser/components/veil/VeilGeoData.sys.mjs b/browser/components/veil/VeilGeoData.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..1afbec9192c7c21a18d64d294df43c8c64b50d68
+index 0000000000000000000000000000000000000000..00a3e28f3684ea7659644bc65b31a17d0359a077
 --- /dev/null
 +++ b/browser/components/veil/VeilGeoData.sys.mjs
-@@ -0,0 +1,334 @@
+@@ -0,0 +1,344 @@
 +/* Local geo lists for VEIL.
 + *
 + * geoip.dat and geosite.dat are read as bytes the caller already has.
@@ -166,8 +166,21 @@ index 0000000000000000000000000000000000000000..1afbec9192c7c21a18d64d294df43c8c
 +  }
 +  if (type !== 0 && type !== 1 && type !== 2 && type !== 3) return null;
 +  if (!value || value.length > 512) return null;
-+  if (type !== 1) value = value.toLowerCase();
-+  return { type, value };
++  if (type !== 1) return { type, value: value.toLowerCase() };
++  // A regex is compiled once here, not on every check. One that is too long
++  // or that JavaScript can't compile (v2fly writes RE2) never matches, so it
++  // is dropped.
++  const re = compileRegex(value);
++  return re ? { type, value, re } : null;
++}
++
++function compileRegex(pattern) {
++  if (pattern.length > 128) return null;
++  try {
++    return new RegExp(pattern);
++  } catch {
++    return null;
++  }
 +}
 +
 +/**
@@ -289,13 +302,10 @@ index 0000000000000000000000000000000000000000..1afbec9192c7c21a18d64d294df43c8c
 +  return host;
 +}
 +
-+function regexMatches(pattern, host) {
-+  if (pattern.length > 128 || host.length > 253) return false;
-+  try {
-+    return new RegExp(pattern).test(host);
-+  } catch {
-+    return false;
-+  }
++function regexMatches(rule, host) {
++  if (host.length > 253) return false;
++  const re = rule.re instanceof RegExp ? rule.re : compileRegex(rule.value);
++  return re !== null && re.test(host);
 +}
 +
 +function ruleMatches(rule, host) {
@@ -304,7 +314,7 @@ index 0000000000000000000000000000000000000000..1afbec9192c7c21a18d64d294df43c8c
 +  if (rule.type === 0) return host.includes(value);
 +  if (rule.type === 3) return host === value;
 +  if (rule.type === 2) return host === value || host.endsWith(`.${value}`);
-+  if (rule.type === 1) return regexMatches(value, host);
++  if (rule.type === 1) return regexMatches(rule, host);
 +  return false;
 +}
 +

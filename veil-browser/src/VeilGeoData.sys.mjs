@@ -137,8 +137,21 @@ function parseDomain(bytes) {
   }
   if (type !== 0 && type !== 1 && type !== 2 && type !== 3) return null;
   if (!value || value.length > 512) return null;
-  if (type !== 1) value = value.toLowerCase();
-  return { type, value };
+  if (type !== 1) return { type, value: value.toLowerCase() };
+  // A regex is compiled once here, not on every check. One that is too long
+  // or that JavaScript can't compile (v2fly writes RE2) never matches, so it
+  // is dropped.
+  const re = compileRegex(value);
+  return re ? { type, value, re } : null;
+}
+
+function compileRegex(pattern) {
+  if (pattern.length > 128) return null;
+  try {
+    return new RegExp(pattern);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -260,13 +273,10 @@ function normalizeHost(hostname) {
   return host;
 }
 
-function regexMatches(pattern, host) {
-  if (pattern.length > 128 || host.length > 253) return false;
-  try {
-    return new RegExp(pattern).test(host);
-  } catch {
-    return false;
-  }
+function regexMatches(rule, host) {
+  if (host.length > 253) return false;
+  const re = rule.re instanceof RegExp ? rule.re : compileRegex(rule.value);
+  return re !== null && re.test(host);
 }
 
 function ruleMatches(rule, host) {
@@ -275,7 +285,7 @@ function ruleMatches(rule, host) {
   if (rule.type === 0) return host.includes(value);
   if (rule.type === 3) return host === value;
   if (rule.type === 2) return host === value || host.endsWith(`.${value}`);
-  if (rule.type === 1) return regexMatches(value, host);
+  if (rule.type === 1) return regexMatches(rule, host);
   return false;
 }
 

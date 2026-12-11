@@ -139,6 +139,19 @@ test("plain, full, and regex rules stay local matches", () => {
   assert.equal(decide({ hostname: "tracker.test.extra", geosite, extraBlocking: true }).block, false);
 });
 
+test("a regex rule is compiled once; one JavaScript can't compile or that is too long is dropped", () => {
+  const geosite = parseGeoSite(siteList([
+    ["category-ads-all", 1, "^ad(?P<n>\\d)\\.test$"],
+    ["category-ads-all", 1, `^${"a".repeat(130)}$`],
+    ["category-ads-all", 1, "^ok\\.test$"],
+  ]));
+  const rules = geosite.lists.get("category-ads-all");
+  assert.deepEqual(rules.map(rule => rule.value), ["^ok\\.test$"]);
+  assert.ok(rules[0].re instanceof RegExp);
+  assert.equal(decide({ hostname: "ok.test", geosite, extraBlocking: true }).block, true);
+  assert.equal(decide({ hostname: "ad1.test", geosite, extraBlocking: true }).block, false);
+});
+
 test("geoip tags an IP literal and does not tag a name", () => {
   const geoip = parseGeoIp(GEOIP_US);
   const tagged = decide({ ip: "1.2.3.9", geoip, extraBlocking: true });
