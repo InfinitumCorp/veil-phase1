@@ -1,4 +1,5 @@
 """The patch linter enforces tags, reasons and reviewer counts."""
+import re
 import veil_patches
 
 DIFF = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-a\n+b\n"
@@ -95,14 +96,19 @@ def test_pending_series_passes_lint_except_reviews(root):
 def test_pending_series_is_the_planned_order(root):
     names = [l for l in (root / "veil-browser/patches/pending/series").read_text(encoding="utf-8").splitlines()
              if l and not l.startswith("#")]
-    assert [n[:4] for n in names] == ["0001", "0002", "0003", "0004", "0006", "0007"]
+    assert [n[:4] for n in names] == ["0001", "0002", "0003", "0004", "0006", "0007", "0008"]
     tags = [veil_patches.parse_patch(root / "veil-browser/patches/pending" / n, pending=True).tag for n in names]
-    assert tags == ["branding", "chrome", "network", "network", "chrome", "network"]
-    vpn = (root / "veil-browser/patches/pending" / names[-1]).read_text(encoding="utf-8")
+    assert tags == ["branding", "chrome", "network", "network", "chrome", "network", "chrome"]
+    vpn = (root / "veil-browser/patches/pending" / names[5]).read_text(encoding="utf-8")
     assert 'pref("veil.vpn.enabled", false);' in vpn
     assert "VeilVpn.init()" in vpn
     for ui in (".xhtml", ".css", "home.html", "navigator-toolbox"):
         assert ui not in vpn, ui
+    # 0008 only adds the geo-list module: off by default, no chrome, no prefs.
+    geo = (root / "veil-browser/patches/pending" / names[6]).read_text(encoding="utf-8")
+    assert "export const EXTRA_BLOCKING_DEFAULT = false;" in geo
+    files = re.findall(r"^diff --git a/(\S+)", geo, re.M)
+    assert files == ["browser/components/veil/VeilGeoData.sys.mjs", "browser/components/veil/moz.build"]
 
 
 def _checkout(path):
