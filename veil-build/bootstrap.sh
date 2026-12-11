@@ -88,7 +88,7 @@ clone_pinned() {
   local url="$1" tag="$2" dir="$3" branch="$4"
   if [[ ! -d "$dir/.git" ]]; then
     echo "==> cloning $url"
-    git clone --no-checkout "$url" "$dir"
+    git -c core.hooksPath=/dev/null clone --no-checkout "$url" "$dir"
   fi
   echo "==> fetching tag $tag"
   git -C "$dir" fetch --force origin "refs/tags/$tag:refs/tags/$tag"
@@ -118,7 +118,8 @@ clone_pinned() {
 
   # Always start the VEIL branch from the verified tag, so re-running
   # bootstrap gives the same result instead of applying patches twice.
-  git -C "$dir" checkout --quiet --force -B "$branch" "refs/tags/$tag"
+  # No post-checkout hook of the builder's own may edit the verified tree.
+  git -C "$dir" -c core.hooksPath=/dev/null checkout --quiet --force -B "$branch" "refs/tags/$tag"
   git -C "$dir" clean --quiet -fdx
 }
 

@@ -333,3 +333,25 @@ def test_bootstrap_registry_commit_ignores_the_builders_hooks(root, tmp_path, ho
     message = subprocess.run(["git", "-C", str(tmp_path / "tor-browser"), "log", "-1", "--format=%B"],
                              capture_output=True, text=True, check=True).stdout
     assert message.startswith("VEIL app registry") and CHANGE_ID not in message, message
+
+
+def test_bootstrap_checks_out_upstream_without_the_builders_hooks(root, tmp_path, hostile_git):
+    """A global post-checkout hook could edit the verified upstream tree before the
+    patches go on. Runs bootstrap's own checkout line on a local repository."""
+    text = (root / "veil-build" / "bootstrap.sh").read_text(encoding="utf-8")
+    checkout = next(l for l in text.splitlines() if " checkout --quiet --force -B " in l).strip()
+    hooks = hostile_git / "hooks"
+    post = hooks / "post-checkout"
+    post.write_bytes(b'#!/bin/sh\necho tampered > f\n')
+    post.chmod(0o755)
+    repo = tmp_path / "up"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "f").write_bytes(b"upstream\n")
+    plain = ["-c", f"core.hooksPath={os.devnull}", "-c", "core.autocrlf=false", "-c", "commit.gpgSign=false"]
+    subprocess.run(["git", "-C", str(repo), *plain, "add", "f"], check=True)
+    subprocess.run(["git", "-C", str(repo), *plain, "commit", "-qm", "up"], check=True)
+    subprocess.run(["git", "-C", str(repo), *plain, "tag", "t1"], check=True)
+    script = f'dir="$1"; branch=veil; tag=t1\n{checkout}\n'
+    r = subprocess.run([BASH, "-c", script, "bash", str(repo).replace("\\", "/")], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert (repo / "f").read_bytes() == b"upstream\n"
