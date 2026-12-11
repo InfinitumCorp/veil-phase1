@@ -81,16 +81,30 @@ def parse_patch(path: Path, pending: bool = False) -> PatchInfo:
 
     if len(reasons) != 1 or not reasons[0]:
         info.errors.append("needs exactly one non-empty VEIL-Reason trailer")
+    elif reasons[0].startswith("REPLACE "):
+        info.errors.append("VEIL-Reason is still the template's placeholder")
     else:
         info.reason = reasons[0]
+
+    # The author's own address, from the mail header above the first blank line.
+    author = re.search(r"^From:[ \t]*(.*(?:\n[ \t].*)*)", header.split("\n\n", 1)[0], re.MULTILINE)
+    author = EMAIL_RE.search(author.group(1)) if author else None
+    author = author.group(1).lower() if author else None
 
     emails = []
     for r in info.reviewers:
         em = EMAIL_RE.search(r)
         if not em:
             info.errors.append(f"Reviewed-by without an email: '{r}'")
+            continue
+        address = em.group(1).lower()
+        # Neither `new`'s placeholders nor the author count as a review.
+        if address.endswith(".invalid"):
+            info.errors.append(f"Reviewed-by is still a placeholder: '{r}'")
+        elif address == author:
+            info.errors.append(f"the author cannot review their own patch: '{r}'")
         else:
-            emails.append(em.group(1).lower())
+            emails.append(address)
     distinct = set(emails)
     if len(distinct) != len(emails):
         info.errors.append("the same reviewer is listed more than once")
