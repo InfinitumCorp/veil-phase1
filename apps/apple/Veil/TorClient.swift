@@ -230,6 +230,21 @@ final class EmbeddedTorClient: ObservableObject {
             process.executableURL = executable
             process.arguments = plan.arguments
             process.currentDirectoryURL = directory
+            // Tor exiting later (a crash, killed from outside) must pause
+            // browsing at once: left "connected", pages would go to a SOCKS
+            // port that nothing, or some other local program, now holds.
+            // A process this client stopped itself is no longer `process`.
+            let launched = ObjectIdentifier(process)
+            process.terminationHandler = { [weak self] _ in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self, let current = self.process, ObjectIdentifier(current) == launched else { return }
+                        self.process = nil
+                        self.candidate = nil
+                        self.receive(TorDaemonUpdate(progress: self.readiness.progress, summary: "The bundled Tor client stopped. Browsing stays paused.", circuitEstablished: false, threadAlive: false))
+                    }
+                }
+            }
             try process.run()
             self.process = process
             // Tor needs a moment to bind its SOCKS port: probe until it
@@ -359,13 +374,15 @@ final class ProxiedFormPoster: FormPosting, @unchecked Sendable {
         configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         configuration.timeoutIntervalForRequest = 30
         let session = URLSession(configuration: configuration)
+        // Invalidated on every path: a failed request (Tor down, timeout)
+        // otherwise kept the session and its connection pool alive.
+        defer { session.finishTasksAndInvalidate() }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.httpBody = Data(body.utf8)
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, response) = try await session.data(for: request)
-        session.finishTasksAndInvalidate()
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         return HTTPResult(status: status, body: data)
     }
