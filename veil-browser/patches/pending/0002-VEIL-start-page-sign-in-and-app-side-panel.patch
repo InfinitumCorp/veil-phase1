@@ -36,7 +36,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/VeilBrowser.sys.mjs   | 165 +++++++
  browser/components/veil/VeilCumulusID.sys.mjs | 279 ++++++++++++
  browser/components/veil/VeilSidePanel.sys.mjs |  62 ++++
- browser/components/veil/VeilSignIn.sys.mjs    | 118 ++++++
+ browser/components/veil/VeilSignIn.sys.mjs    | 150 ++++++
  .../veil/content/generated/.gitignore         |   3 +
  .../components/veil/content/home/home.html    |  60 ++++
  browser/components/veil/content/home/home.js  | 199 ++++++++++
@@ -50,7 +50,7 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  browser/components/veil/jar.mn                |  16 +
  browser/components/veil/moz.build             |  18 +
  .../modules/RemotePageAccessManager.sys.mjs   |  16 +
- 29 files changed, 1866 insertions(+), 2 deletions(-)
+ 29 files changed, 1898 insertions(+), 2 deletions(-)
  create mode 100644 browser/components/veil/AboutVeilHomeChild.sys.mjs
  create mode 100644 browser/components/veil/AboutVeilHomeParent.sys.mjs
  create mode 100644 browser/components/veil/VeilAppPanel.sys.mjs
@@ -988,10 +988,10 @@ index 0000000000000000000000000000000000000000..6d7b6e6db6afb5e8b23ce05362d1e318
 +}
 diff --git a/browser/components/veil/VeilSignIn.sys.mjs b/browser/components/veil/VeilSignIn.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..37f37e6571442c879e89277d6bfe492e3efd8d69
+index 0000000000000000000000000000000000000000..5d0da26c0c1b8f251f4ca2c7ebe87c5c18c37d18
 --- /dev/null
 +++ b/browser/components/veil/VeilSignIn.sys.mjs
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,150 @@
 +/* VEIL Sign In: the browser side of the "Sign In" link on the start page.
 + *
 + * VEIL stays anonymous at the network level whether or not the user signs
@@ -1046,6 +1046,40 @@ index 0000000000000000000000000000000000000000..37f37e6571442c879e89277d6bfe492e
 +const state = { signedIn: false, name: "", expiresAt: Infinity };
 +const listeners = new Set();
 +
++/** setTimeout in Node and in browser system modules alike. */
++function timers() {
++  if (typeof globalThis.setTimeout === "function") return globalThis;
++  return globalThis.ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
++}
++// Longest delay setTimeout takes; a later expiry is reached in steps.
++const MAX_DELAY_MS = 2 ** 31 - 1;
++let expiryTimer = null;
++
++function notify() {
++  // One broken start page must not keep the others showing a stale account.
++  for (const fn of listeners) {
++    try { fn(VeilSignIn.account()); } catch (err) { console.error("VeilSignIn listener failed", err); }
++  }
++}
++
++/** When the session runs out, tell open start pages, so they offer Sign In
++ * again without being reloaded. */
++function scheduleExpiry() {
++  const { setTimeout, clearTimeout } = timers();
++  if (expiryTimer !== null) clearTimeout(expiryTimer);
++  expiryTimer = null;
++  if (!state.signedIn || !Number.isFinite(state.expiresAt)) return;
++  const delay = state.expiresAt - Date.now();
++  if (delay <= 0) return;                               // already shown as signed out
++  expiryTimer = setTimeout(() => {
++    expiryTimer = null;
++    if (Date.now() < state.expiresAt) scheduleExpiry(); // a long wait, or an early timer
++    else notify();
++  }, Math.min(delay, MAX_DELAY_MS));
++  // Node: a pending expiry must not keep the process alive. (Gecko returns a number.)
++  expiryTimer?.unref?.();
++}
++
 +export const VeilSignIn = {
 +  /**
 +   * Sign In: start Cumulus://ID sign-in when it is configured, otherwise
@@ -1089,10 +1123,8 @@ index 0000000000000000000000000000000000000000..37f37e6571442c879e89277d6bfe492e
 +    // Anything but a real time (NaN, a string) is read as already expired.
 +    state.expiresAt = !state.signedIn ? Infinity
 +      : expiresAt === Infinity || Number.isFinite(expiresAt) ? expiresAt : -Infinity;
-+    // One broken start page must not keep the others showing a stale account.
-+    for (const fn of listeners) {
-+      try { fn(this.account()); } catch (err) { console.error("VeilSignIn listener failed", err); }
-+    }
++    scheduleExpiry();
++    notify();
 +  },
 +
 +  /** New Identity forgets the account along with every other session. */

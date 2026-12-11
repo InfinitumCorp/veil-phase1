@@ -78,3 +78,46 @@ test("New Identity signs out even if forgetting the session throws or a listener
     VeilSignIn.onNewIdentity();
   }
 });
+
+test("open start pages hear when the session expires, without a reload", t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  const seen = [];
+  const stop = VeilSignIn.subscribe(a => seen.push(a));
+  try {
+    VeilSignIn.setAccount({ signedIn: true, name: "Ada", expiresAt: 1_000_000 + 60_000 });
+    assert.deepEqual(seen, [{ signedIn: true, name: "Ada" }]);
+    t.mock.timers.tick(59_999);
+    assert.equal(seen.length, 1, "nothing before the session ends");
+    t.mock.timers.tick(1);
+    assert.deepEqual(seen.at(-1), { signedIn: false, name: "" });
+    assert.equal(seen.length, 2);
+
+    // A new sign-in replaces the old timer: the earlier expiry must not fire.
+    VeilSignIn.setAccount({ signedIn: true, name: "Ada", expiresAt: Date.now() + 10_000 });
+    VeilSignIn.setAccount({ signedIn: true, name: "Ada", expiresAt: Date.now() + 30_000 });
+    seen.length = 0;
+    t.mock.timers.tick(10_000);
+    assert.deepEqual(seen, [], "the replaced session's expiry is not announced");
+    t.mock.timers.tick(20_000);
+    assert.deepEqual(seen, [{ signedIn: false, name: "" }]);
+
+    // Signing out cancels the expiry; no second "signed out" later.
+    VeilSignIn.setAccount({ signedIn: true, name: "Ada", expiresAt: Date.now() + 5_000 });
+    VeilSignIn.onNewIdentity();
+    seen.length = 0;
+    t.mock.timers.tick(5_000);
+    assert.deepEqual(seen, []);
+
+    // Beyond setTimeout's longest delay (~24.8 days) the wait is taken in steps.
+    const far = 40 * 24 * 3600 * 1000;
+    VeilSignIn.setAccount({ signedIn: true, name: "Ada", expiresAt: Date.now() + far });
+    seen.length = 0;
+    t.mock.timers.tick(2 ** 31 - 1);
+    assert.deepEqual(seen, [], "not signed out early when the first step ends");
+    t.mock.timers.tick(far - (2 ** 31 - 1));
+    assert.deepEqual(seen, [{ signedIn: false, name: "" }]);
+  } finally {
+    stop();
+    VeilSignIn.onNewIdentity();
+  }
+});

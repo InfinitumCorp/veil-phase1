@@ -52,6 +52,40 @@ export function signInUrl(registry) {
 const state = { signedIn: false, name: "", expiresAt: Infinity };
 const listeners = new Set();
 
+/** setTimeout in Node and in browser system modules alike. */
+function timers() {
+  if (typeof globalThis.setTimeout === "function") return globalThis;
+  return globalThis.ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
+}
+// Longest delay setTimeout takes; a later expiry is reached in steps.
+const MAX_DELAY_MS = 2 ** 31 - 1;
+let expiryTimer = null;
+
+function notify() {
+  // One broken start page must not keep the others showing a stale account.
+  for (const fn of listeners) {
+    try { fn(VeilSignIn.account()); } catch (err) { console.error("VeilSignIn listener failed", err); }
+  }
+}
+
+/** When the session runs out, tell open start pages, so they offer Sign In
+ * again without being reloaded. */
+function scheduleExpiry() {
+  const { setTimeout, clearTimeout } = timers();
+  if (expiryTimer !== null) clearTimeout(expiryTimer);
+  expiryTimer = null;
+  if (!state.signedIn || !Number.isFinite(state.expiresAt)) return;
+  const delay = state.expiresAt - Date.now();
+  if (delay <= 0) return;                               // already shown as signed out
+  expiryTimer = setTimeout(() => {
+    expiryTimer = null;
+    if (Date.now() < state.expiresAt) scheduleExpiry(); // a long wait, or an early timer
+    else notify();
+  }, Math.min(delay, MAX_DELAY_MS));
+  // Node: a pending expiry must not keep the process alive. (Gecko returns a number.)
+  expiryTimer?.unref?.();
+}
+
 export const VeilSignIn = {
   /**
    * Sign In: start Cumulus://ID sign-in when it is configured, otherwise
@@ -95,10 +129,8 @@ export const VeilSignIn = {
     // Anything but a real time (NaN, a string) is read as already expired.
     state.expiresAt = !state.signedIn ? Infinity
       : expiresAt === Infinity || Number.isFinite(expiresAt) ? expiresAt : -Infinity;
-    // One broken start page must not keep the others showing a stale account.
-    for (const fn of listeners) {
-      try { fn(this.account()); } catch (err) { console.error("VeilSignIn listener failed", err); }
-    }
+    scheduleExpiry();
+    notify();
   },
 
   /** New Identity forgets the account along with every other session. */
