@@ -318,6 +318,10 @@ final class CumulusSession {
         return account
     }
 
+    /// When the signed-in session ends (the ID token's expiry); nil when no
+    /// one is signed in.
+    var sessionEnd: Date? { account == nil ? nil : expiresAt }
+
     func signedIn(at date: Date? = nil) -> Bool {
         guard account != nil, let expiresAt else { return false }
         return expiresAt > (date ?? now())

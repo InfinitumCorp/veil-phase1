@@ -144,6 +144,8 @@ final class BrowserModel: ObservableObject {
     private var sawAllowedTraffic = false
     private var started = false
     private var downloadCancellers: [UUID: @MainActor () -> Void] = [:]
+    /// Clears the "Signed in" chip when the Cumulus://ID session runs out.
+    private var sessionExpiryWatch: Task<Void, Never>?
     /// Each open tab's web view and its coordinator (the view's delegate,
     /// which the view holds only weakly), kept while another tab is shown.
     /// Only for the current session: a new session needs new web views.
@@ -529,6 +531,8 @@ final class BrowserModel: ObservableObject {
         identityGeneration += 1
         cancelDownloads()
         cumulus.forget()
+        sessionExpiryWatch?.cancel()
+        sessionExpiryWatch = nil
         accountName = nil
         panel = nil
         sessions.clearHistory()
@@ -658,6 +662,7 @@ final class BrowserModel: ObservableObject {
             let account = try await cumulus.handleRedirect(url, gate: gate)
             accountName = account.name.isEmpty ? VeilCopy.chipSignedIn : account.name
             toast = accountName
+            watchSessionExpiry()
         } catch let error as CumulusSignInError {
             if case .message(let text) = error { toast = text }
             keepAccountAfterFailedRedirect()
@@ -672,6 +677,24 @@ final class BrowserModel: ObservableObject {
     /// chip shows what is really held.
     private func keepAccountAfterFailedRedirect() {
         if !cumulus.signedIn() { accountName = nil }
+    }
+
+    /// The chip and the start page offer Sign In again once the session
+    /// has expired, instead of showing "Signed in" until New Identity.
+    private func watchSessionExpiry() {
+        sessionExpiryWatch?.cancel()
+        guard let end = cumulus.sessionEnd else { return }
+        sessionExpiryWatch = Task { [weak self] in
+            // Short steps: time a Mac spends asleep may not count toward
+            // Task.sleep, so one long wait could overrun the expiry by hours.
+            while end.timeIntervalSinceNow > 0 {
+                let step = max(min(end.timeIntervalSinceNow, 60), 0) + 0.5
+                try? await Task.sleep(nanoseconds: UInt64(step * 1_000_000_000))
+                if Task.isCancelled { return }
+            }
+            guard let self = self, !Task.isCancelled, !self.cumulus.signedIn() else { return }
+            self.accountName = nil
+        }
     }
 
     private func shouldRemember(_ url: URL) -> Bool {

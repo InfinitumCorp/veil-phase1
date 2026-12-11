@@ -270,9 +270,13 @@ final class TorConfigurationTests: XCTestCase {
         let account = try await session.handleRedirect(redirect, gate: .allowed(TorEndpoint(host: "127.0.0.1", port: 9150)))
         XCTAssertEqual(account.name, "Ada Lovelace")
         XCTAssertTrue(session.signedIn())
+        XCTAssertEqual(session.sessionEnd, Date(timeIntervalSince1970: now.timeIntervalSince1970 + 3600),
+                       "the chip is cleared when the ID token expires")
+        XCTAssertFalse(session.signedIn(at: now.addingTimeInterval(3600)))
         XCTAssertEqual(poster.lastURL?.host, "id.cumulus.example")
         session.forget()
         XCTAssertFalse(session.signedIn())
+        XCTAssertNil(session.sessionEnd, "no expiry to watch once signed out")
         let wrong = claims.merging(["iss": "https://evil.example"]) { $1 }
         XCTAssertThrowsError(try IDTokenClaims.check(wrong, issuer: config.issuerString, clientID: config.clientID, nonce: nonce, nowS: now.timeIntervalSince1970))
     }
