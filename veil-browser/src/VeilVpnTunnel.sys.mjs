@@ -153,7 +153,8 @@ const METHODS = {
 };
 
 export function ssKeyLength(method) {
-  const n = METHODS[method];
+  // Own keys only: "constructor" or "toString" is not a method.
+  const n = typeof method === "string" && Object.hasOwn(METHODS, method) ? METHODS[method] : 0;
   if (!n) throw new VpnError("bad-method");
   return n;
 }

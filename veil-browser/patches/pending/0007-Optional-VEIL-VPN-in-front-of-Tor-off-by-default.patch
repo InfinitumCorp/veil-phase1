@@ -18,9 +18,9 @@ VEIL-Reason: VEIL VPN must be optional, Tor must stay in front of every site, an
  browser/components/veil/VeilBrowser.sys.mjs   |   4 +
  browser/components/veil/VeilVpn.sys.mjs       | 840 ++++++++++++++++++
  browser/components/veil/VeilVpnBlake3.sys.mjs | 153 ++++
- browser/components/veil/VeilVpnTunnel.sys.mjs | 497 ++++++++++++
+ browser/components/veil/VeilVpnTunnel.sys.mjs | 498 ++++++++++++
  browser/components/veil/moz.build             |   3 +
- 6 files changed, 1501 insertions(+)
+ 6 files changed, 1502 insertions(+)
  create mode 100644 browser/components/veil/VeilVpn.sys.mjs
  create mode 100644 browser/components/veil/VeilVpnBlake3.sys.mjs
  create mode 100644 browser/components/veil/VeilVpnTunnel.sys.mjs
@@ -1081,10 +1081,10 @@ index 0000000000000000000000000000000000000000..fb1d1d54636592dcf7c74465ce4495cf
 +}
 diff --git a/browser/components/veil/VeilVpnTunnel.sys.mjs b/browser/components/veil/VeilVpnTunnel.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..311d9986cf8c14d802ba39bd15c119262dc70a98
+index 0000000000000000000000000000000000000000..dc817bf5463e3bfc0c31b8750d546396a70fe075
 --- /dev/null
 +++ b/browser/components/veil/VeilVpnTunnel.sys.mjs
-@@ -0,0 +1,497 @@
+@@ -0,0 +1,498 @@
 +/* Local VEIL tunnel. The browser (and Tor in front of it) speaks SOCKS5 to a
 + * loopback listener. Each CONNECT is carried to one VEIL node and nowhere
 + * else: Shadowsocks 2022 (Xray-core 26.11.9, single pre-shared key) or HTTP
@@ -1240,7 +1240,8 @@ index 0000000000000000000000000000000000000000..311d9986cf8c14d802ba39bd15c11926
 +};
 +
 +export function ssKeyLength(method) {
-+  const n = METHODS[method];
++  // Own keys only: "constructor" or "toString" is not a method.
++  const n = typeof method === "string" && Object.hasOwn(METHODS, method) ? METHODS[method] : 0;
 +  if (!n) throw new VpnError("bad-method");
 +  return n;
 +}

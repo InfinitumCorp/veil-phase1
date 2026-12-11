@@ -287,6 +287,13 @@ test("directory modes named after Object members and out-of-range ports are not 
   assert.equal(odd[0].port, 443);
   const kept = parseServerList({ servers: [{ host: "vpn-use2.infinitumveilvpn.app", modes: [{ protocol: "proxy", port: "8443" }] }] });
   assert.equal(kept[0].port, 8443);
+
+  // The same for the Shadowsocks method name.
+  for (const name of ["constructor", "toString", "__proto__", "hasOwnProperty", undefined]) {
+    assert.throws(() => tunnel.ssKeyLength(name), e => e.code === "bad-method", String(name));
+  }
+  assert.equal(tunnel.ssKeyLength("2022-blake3-aes-256-gcm"), 32);
+  assert.equal(tunnel.ssKeyLength("2022-blake3-aes-128-gcm"), 16);
 });
 
 test("a directory entry can select Shadowsocks 2022 without dialing VLESS", () => {
