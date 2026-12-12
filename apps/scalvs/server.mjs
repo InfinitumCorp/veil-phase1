@@ -8,9 +8,10 @@
 // (SCALVS_MODEL picks the model). Without a key, SCALVS.ai says so plainly
 // instead of making answers up.
 import crypto from "node:crypto";
+import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { json, readBody, listen } from "../../infinitum-common/http.mjs";
+import { json, readBody, listen, runMain } from "../../infinitum-common/http.mjs";
 import { createInfinitumApp } from "../../infinitum-common/app-server.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -129,7 +130,24 @@ export function clientKey(req, { user, fromService, trustProxy = false }) {
     const forwarded = String(req.headers?.["x-forwarded-for"] || "").split(",").map(s => s.trim()).filter(Boolean);
     if (forwarded.length) addr = forwarded.at(-1);
   }
-  return `addr:${addr || "unknown"}`;
+  return `addr:${addressBucket(addr) || "unknown"}`;
+}
+
+/**
+ * One bucket per IPv4 address, and per /64 for IPv6: a single IPv6 host is
+ * usually handed a whole /64, so per-address buckets would let it rotate
+ * through fresh ones and ask without limit. "::ffff:1.2.3.4" is 1.2.3.4.
+ */
+export function addressBucket(addr) {
+  const text = String(addr || "").split("%")[0];
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(text);
+  if (mapped) return mapped[1];
+  if (!net.isIPv6(text) || text.includes(".")) return String(addr || "");
+  const halves = text.split("::");
+  const head = halves[0] ? halves[0].split(":") : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  const groups = halves.length === 2 ? [...head, ...Array(8 - head.length - tail.length).fill("0"), ...tail] : head;
+  return groups.slice(0, 4).map(g => parseInt(g, 16).toString(16)).join(":") + "::/64";
 }
 
 export function createScalvs({ publicUrl, issuer, clientSecret, dataDir, frameAncestors,
@@ -170,11 +188,13 @@ export function createScalvs({ publicUrl, issuer, clientSecret, dataDir, frameAn
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const port = Number(process.env.SCALVS_PORT || 8401);
-  const { server } = createScalvs({
-    publicUrl: process.env.SCALVS_URL || `http://localhost:${port}`, issuer: process.env.CID_ISSUER || "http://localhost:8400",
-    clientSecret: process.env.SCALVS_CLIENT_SECRET, dataDir: process.env.SCALVS_DATA || path.join(HERE, "data"),
-    frameAncestors: process.env.FRAME_ANCESTORS || "'none'",
+  runMain("scalvs", async () => {
+    const port = Number(process.env.SCALVS_PORT || 8401);
+    const { server } = createScalvs({
+      publicUrl: process.env.SCALVS_URL || `http://localhost:${port}`, issuer: process.env.CID_ISSUER || "http://localhost:8400",
+      clientSecret: process.env.SCALVS_CLIENT_SECRET, dataDir: process.env.SCALVS_DATA || path.join(HERE, "data"),
+      frameAncestors: process.env.FRAME_ANCESTORS || "'none'",
+    });
+    console.log(`SCALVS.ai on port ${await listen(server, port)}`);
   });
-  listen(server, port).then(p => console.log(`SCALVS.ai on port ${p}`));
 }

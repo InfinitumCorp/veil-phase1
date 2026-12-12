@@ -12,8 +12,8 @@ Separate keys per channel mean an alpha key can never sign a release.
                                 [--artifacts DIR] [--installed VERSION]
 
 verify fails on: bad signature, a key from another channel, an artifact whose
-hash or size differs, a missing artifact, or a version not newer than the
-installed one (downgrade or replay). The manifest names its own channel, and
+hash or size differs, a missing artifact, a key named twice in the
+manifest, or a version not newer than the installed one (downgrade or replay). The manifest names its own channel, and
 its signature is checked with that channel's key, so a client must also say
 which channel it follows (--channel): otherwise a manifest signed with the
 alpha key, saying "alpha", would be accepted by a release client. --target
@@ -76,6 +76,27 @@ def check_target(target) -> None:
     so an empty or non-string target could never be matched (or printed)."""
     if not isinstance(target, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", target, re.ASCII):
         raise ManifestError(f"bad target {target!r} (want a platform name such as linux-x86_64)")
+
+
+def _unique_keys(pairs: list) -> dict:
+    keys = [k for k, _ in pairs]
+    dupes = sorted({k for k in keys if keys.count(k) > 1})
+    if dupes:
+        raise ManifestError(f"manifest names {', '.join(dupes)} more than once")
+    return dict(pairs)
+
+
+def _no_constant(name: str):
+    raise ManifestError(f"manifest holds {name}, which is not JSON")
+
+
+def load_manifest(text: str):
+    """Parse a manifest. The signature covers the canonical form of what
+    json.loads keeps, and json.loads keeps the last of two equal keys: a
+    signed manifest with an extra "version" placed before the signed one
+    would still verify here, while a client that keeps the first would read
+    the extra one. Repeated keys (and NaN/Infinity) are refused instead."""
+    return json.loads(text, object_pairs_hook=_unique_keys, parse_constant=_no_constant)
 
 
 def canonical(obj) -> bytes:
@@ -214,7 +235,14 @@ def load_channel_key(channels_path: Path, channel: str) -> Ed25519PublicKey:
         raise ManifestError(f"channel '{channel}' not defined in {channels_path.name}")
     if not isinstance(rel, str):
         raise ManifestError(f"channel '{channel}' manifest_key is not a file name")
-    key = serialization.load_pem_public_key((channels_path.parent / rel).read_bytes())
+    path = channels_path.parent / rel
+    if not path.is_file():
+        # No channel key is committed until the HSM generates it (see README).
+        raise ManifestError(f"channel '{channel}' has no manifest key yet: {rel} is missing")
+    try:
+        key = serialization.load_pem_public_key(path.read_bytes())
+    except ValueError:
+        raise ManifestError(f"{rel} is not a PEM public key")
     if not isinstance(key, Ed25519PublicKey):
         raise ManifestError(f"{rel} is not an Ed25519 key")
     return key
@@ -304,11 +332,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"wrote {args.out} ({len(m['artifacts'])} artifacts, unsigned)")
         elif args.cmd == "sign":
             key = load_private_key(args.key.read_bytes())
-            m = sign(json.loads(args.manifest.read_text(encoding="utf-8")), key)
+            m = sign(load_manifest(args.manifest.read_text(encoding="utf-8")), key)
             args.manifest.write_text(json.dumps(m, indent=2) + "\n", encoding="utf-8", newline="\n")
             print(f"signed {args.manifest}")
         else:
-            m = json.loads(args.manifest.read_text(encoding="utf-8"))
+            m = load_manifest(args.manifest.read_text(encoding="utf-8"))
             verify(m, args.channels, args.artifacts, args.installed,
                    expected_channel=args.channel, expected_target=args.target)
             print(f"ok: {m['channel']} {m['version']} for {m['target']}, signature valid")

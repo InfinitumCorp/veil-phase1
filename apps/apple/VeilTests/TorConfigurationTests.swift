@@ -125,6 +125,40 @@ final class TorConfigurationTests: XCTestCase {
     }
 
     @MainActor
+    func testUpdateQueuedBeforeStopDoesNotReconnect() async {
+        let client = EmbeddedTorClient(
+            configuration: .veilDefault,
+            locator: TorBinaryLocator(artiExecutable: nil, torExecutable: nil, canSpawnProcess: false),
+            daemon: LoopbackDaemon()
+        )
+        await client.start()
+        XCTAssertEqual(client.state, .connected)
+        await client.stop()
+        XCTAssertFalse(client.acceptsWebTraffic)
+        // A progress report the daemon sent just before it stopped.
+        client.receive(TorDaemonUpdate(progress: 100, summary: "Done", circuitEstablished: true, threadAlive: true))
+        XCTAssertNotEqual(client.state, .connected)
+        XCTAssertNil(client.socksEndpoint)
+        XCTAssertFalse(client.acceptsWebTraffic)
+    }
+
+    @MainActor
+    func testArtiFallbackRefusesToDropBridges() async {
+        var configuration = TorLaunchConfiguration.veilDefault
+        configuration.useBridges = true
+        configuration.bridgeLines = ["1.2.3.4:443 0123456789ABCDEF0123456789ABCDEF01234567"]
+        let client = EmbeddedTorClient(
+            configuration: configuration,
+            locator: TorBinaryLocator(artiExecutable: URL(fileURLWithPath: "/usr/bin/true"), torExecutable: nil, canSpawnProcess: true)
+        )
+        await client.start()
+        XCTAssertEqual(client.state, .error)
+        XCTAssertNil(client.socksEndpoint)
+        XCTAssertFalse(client.acceptsWebTraffic)
+        XCTAssertTrue(client.diagnostics.contains("Bridges"))
+    }
+
+    @MainActor
     func testNetworkExtensionAndInProcessDaemon() async {
         var configuration = TorLaunchConfiguration.veilDefault
         configuration.clientKind = .networkExtension

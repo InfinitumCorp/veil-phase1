@@ -48,7 +48,12 @@ export function readConfig(registry, { allowLoopbackHttp = false } = {}) {
     if (typeof cid[f] !== "string" || !cid[f]) throw new CumulusIDError(`cid.${f} is missing`);
   }
   for (const f of ["issuer", "authorize_url", "token_url", "redirect_uri"]) {
-    const u = new URL(cid[f]);
+    let u;
+    try {
+      u = new URL(cid[f]);
+    } catch {
+      throw new CumulusIDError(`cid.${f} is not an address`);
+    }
     const loopbackOk = allowLoopbackHttp && u.protocol === "http:" && LOOPBACK.has(u.hostname);
     if ((u.protocol !== "https:" && !loopbackOk) || u.username || u.password) {
       throw new CumulusIDError(`cid.${f} must be a plain https:// address`);
@@ -163,7 +168,11 @@ export class CumulusID {
     const verifier = randomToken(this.crypto);
     const state = randomToken(this.crypto);
     const nonce = randomToken(this.crypto);
+    const generation = this.generation;
     const challenge = await pkceChallenge(verifier, this.crypto);
+    // New Identity while the challenge was hashed: no sign-in may begin in
+    // the new identity from a click made in the old one.
+    if (this.generation !== generation) throw new CumulusIDError("sign-in was cancelled by New Identity");
     this.pending = { verifier, state, nonce, startedAt: this.now() };
 
     const url = new URL(this.config.authorize_url);

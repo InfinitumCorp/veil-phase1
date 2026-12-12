@@ -60,9 +60,11 @@ bash apps/apple/scripts/test_logic.sh
 - The start-page words and colors against `veil-chrome` and the prototype shell.
 - The bundled app list against `veil-chrome/registry/registry.json`.
 - Content-rule JSON, tracker matches, and the referrer script.
-- Settings defaults, the wipe-on-close store, download filenames, and the refusal to delete a directory that is not VEIL's.
+- Settings defaults, the wipe-on-close store (it removes bookmarks and history and leaves Tor's runtime folder), download filenames, and the refusal to delete a directory that is not VEIL's.
 - Tor configuration: SOCKS5 on 127.0.0.1, no direct fallback, `torrc` and Arti config, bridge lines that cannot rewrite the proxy, and the WebKit proxy plan. A stand-in daemon proves a loopback port is accepted only after bootstrap, a public address is refused, and a dropped circuit pauses browsing again. `VeilLogic` checks the same gate without starting Tor.
-- The WebRTC and DNS-prefetch script stays inside the page and does not open its own connection.
+- The WebRTC and DNS-prefetch script stays inside the page and does not open its own connection. `veil-qa/tests/js/apple-leakblock.test.mjs` runs the script in Node against a stand-in DOM: it also seals same-origin child frames (about:blank, srcdoc) the page reaches through `contentWindow`, `contentDocument` or `window[0]` after an insertion, and seals a frame again after it navigates (the window object stays, the document is new) when the page reads it or when the frame loads.
+
+Not yet checked on a device: whether WebKit runs user scripts in an about:blank iframe by itself. To check on a Mac, open a page that does `var f = document.createElement('iframe'); document.body.appendChild(f); new frames[0].RTCPeerConnection()`; it must throw `blocked`.
 
 `VeilUITests` launches the app and checks the start page (`VEIL</>`, search, Anonymous, Sign In, the footer), that the Tor status line is present, that no web view exists yet, and that Settings shows Wipe on close and HTTPS-only. It does not wait for a live circuit.
 

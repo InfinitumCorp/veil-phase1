@@ -163,9 +163,32 @@ def install(lock: dict, dest: Path, read_url) -> list[Path]:
         staged.append((ds["filename"], bytes(blob)))
 
     dest.mkdir(parents=True, exist_ok=True)
+    targets = []
+    for name, _ in staged:
+        if name not in ALLOWED_FILES or "/" in name or "\\" in name:
+            raise VerifyError(f"refusing to write unexpected name {name}")
+        target = (dest / name).resolve()
+        if target.parent != dest.resolve():
+            raise VerifyError(f"refusing to write outside the cache: {target}")
+        targets.append(target)
+    # Every file is written in full before any is published: a failed write
+    # (disk full, a stray directory in the way) must not leave a new geoip
+    # next to an old geosite.
+    partials = [dest / f".{name}.partial" for name, _ in staged]
     written = []
-    partials = []
     try:
+<<<<<<< HEAD
+        for partial, (_, blob) in zip(partials, staged):
+            partial.write_bytes(blob)
+        for partial, target in zip(partials, targets):
+            partial.replace(target)
+            written.append(target)
+    except Exception:
+        for partial in partials:
+            if partial.is_file():
+                partial.unlink(missing_ok=True)
+        raise
+=======
         for name, blob in staged:
             if name not in ALLOWED_FILES or "/" in name or "\\" in name:
                 raise VerifyError(f"refusing to write unexpected name {name}")
@@ -186,6 +209,7 @@ def install(lock: dict, dest: Path, read_url) -> list[Path]:
     finally:
         for partial, _ in partials:
             partial.unlink(missing_ok=True)
+>>>>>>> origin/main
     return written
 
 

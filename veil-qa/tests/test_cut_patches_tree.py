@@ -49,3 +49,69 @@ def test_commit_messages_are_utf8_on_any_locale(tmp_path):
                          capture_output=True, check=True).stdout
     assert "Add SCALVS.ai™\n\nÆTHER™ body\n".encode("utf-8") in raw
     assert b"\r" not in raw
+
+
+def _clean_repo(path):
+    subprocess.run(["git", "init", "-q", str(path)], check=True)
+    (path / "up.txt").write_bytes(b"upstream\n")
+    t = Tree(path)
+    t.commit("test", "upstream", "base", "test")
+    return t, t.git("rev-parse", "HEAD").strip()
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_a_failed_series_leaves_the_tree_as_it_was(tmp_path):
+    from cut_patches import AnchorError
+
+    t, base = _clean_repo(tmp_path)
+
+    def first(tree):
+        tree.write("veil/new.txt", "new\n")
+        tree.replace("up.txt", "upstream", "veil")
+        tree.commit("chrome", "first", "body", "test")
+
+    def second(tree):
+        tree.write("veil/half.txt", "half\n")
+        tree.replace("up.txt", "moved anchor", "x")
+
+    with pytest.raises(AnchorError):
+        t.apply_series([("0001", first), ("0002", second)])
+    assert t.git("rev-parse", "HEAD").strip() == base
+    assert t.git("status", "--porcelain", "--ignored").strip() == ""
+    assert (tmp_path / "up.txt").read_bytes() == b"upstream\n"
+    # ... so the same series can be cut again once the anchor is fixed.
+    assert t.apply_series([("0001", first)]) == base
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_a_dirty_tree_is_refused_and_left_alone(tmp_path):
+    t, base = _clean_repo(tmp_path)
+    (tmp_path / "mine.txt").write_text("work in progress", encoding="utf-8")
+    with pytest.raises(SystemExit, match="uncommitted changes"):
+        t.apply_series([])
+    assert (tmp_path / "mine.txt").read_text(encoding="utf-8") == "work in progress"
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_cutting_outside_a_git_checkout_is_a_message_not_a_traceback(tmp_path):
+    import sys
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    for tool in ("veil-browser/tools/cut_patches.py", "veil-build/tools/cut_build_patches.py"):
+        r = subprocess.run([sys.executable, "-I", str(root / tool), str(tmp_path), str(tmp_path / "out")],
+                           capture_output=True, text=True)
+        assert r.returncode == 1
+        assert "Traceback" not in r.stderr
+        assert "git status --porcelain failed" in r.stderr
+
+
+def test_a_branding_failure_is_make_brandings_message_not_a_git_error(tmp_path):
+    pytest.importorskip("PIL")
+    import cut_patches
+    # No browser/branding/tb-release: make_branding stops with its own reason.
+    with pytest.raises(SystemExit) as info:
+        cut_patches.p0001_branding(Tree(tmp_path))
+    message = str(info.value)
+    assert message.startswith("cut_patches: branding failed")
+    assert "is this a tor-browser tree?" in message
+    assert "git" not in message.split("\n")[0]

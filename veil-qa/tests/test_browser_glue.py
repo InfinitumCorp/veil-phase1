@@ -79,3 +79,23 @@ def test_sign_in_redirect_is_cancelled_before_it_is_sent(root):
     doc_only = p.index("externalContentPolicyType !== Ci.nsIContentPolicy.TYPE_DOCUMENT) return;")
     assert cancel < doc_only < p.index("VeilSignIn.finish(")
     assert "VeilAnonymityGuard.init()" in p
+
+
+def test_every_browser_module_is_documented_and_in_a_pending_patch(root):
+    """veil-browser/README lists each module in src/ with the patch that
+    installs it, and that patch really carries the file."""
+    import re
+    readme = (root / "veil-browser/README.md").read_text(encoding="utf-8")
+    rows = {}
+    for line in readme.splitlines():
+        m = re.match(r"\|\s*(`[^|]+`)\s*\|\s*(\d{4})\s*\|", line)
+        if m:
+            for name in re.findall(r"`([^`]+\.sys\.mjs)`", m.group(1)):
+                rows[name] = m.group(2)
+    pending = root / "veil-browser/patches/pending"
+    for module in sorted(p.name for p in (root / "veil-browser/src").glob("*.sys.mjs")):
+        assert module in rows, f"{module} is missing from the module table in veil-browser/README.md"
+        patch = next(pending.glob(rows[module] + "-*.patch"), None)
+        assert patch is not None, f"{module}: README names patch {rows[module]}, which is not in patches/pending"
+        assert f"diff --git a/browser/components/veil/{module} " in patch.read_text(encoding="utf-8"), \
+            f"{module}: patch {patch.name} does not add it"

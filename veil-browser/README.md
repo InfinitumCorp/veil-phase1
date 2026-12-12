@@ -40,8 +40,12 @@ change would, it does not ship; raise it with the security engineer instead.
 
 | Module | Installed by | Does |
 | --- | --- | --- |
-| `VeilAnonymityGuard.sys.mjs` | 0003 | Checks Tor proxy settings at startup and on every change; goes offline if any would let traffic bypass Tor. Also goes offline when `veil.vpn.blocked` is true |
+| `VeilAnonymityGuard.sys.mjs` | 0003 | Checks Tor proxy and WebRTC settings at startup and on every change; goes offline if any would let traffic bypass Tor (including a SOCKS host with no port, which Firefox skips, and WebRTC with direct ICE). Also goes offline when `veil.vpn.blocked` is true |
 | `VeilVpn.sys.mjs` | 0007 | Optional VEIL VPN in front of Tor. Off unless `veil.vpn.enabled` is true. No browser chrome |
+<<<<<<< HEAD
+| `VeilVpnTunnel.sys.mjs`, `VeilVpnBlake3.sys.mjs` | 0007 | The VPN's two transports (HTTP CONNECT over TLS, Shadowsocks 2022) and the BLAKE3 key derivation Shadowsocks 2022 needs |
+=======
+>>>>>>> origin/main
 | `VeilGeoData.sys.mjs` | 0008 | Local geo lists. Extra ad and tracker blocking stays off until the user turns it on. It does not resolve names or choose a route |
 | `VeilSignIn.sys.mjs` | 0002 | Sign In: runs Cumulus://ID sign-in when configured, otherwise opens the Cumulus://ID page; tracks signed-in state for the start page |
 | `VeilCumulusID.sys.mjs` | 0002 | Sign-in with Cumulus://ID: OpenID Connect code flow with PKCE, over Tor; checks state, nonce, issuer, audience and expiry; tokens kept in memory only |
@@ -73,8 +77,8 @@ The directory published today lists cities and modes (`proxy`, `wireguard`,
 `ikev2`, `openvpn`) and does not include a host or address, so it cannot
 dial a node by itself. `wireguard`, `ikev2`, `openvpn`, and VLESS are not
 used. With the tunnel on, Tor's upstream proxy is a loopback listener and
-the browser proxy stays on Tor. WebRTC and DNS prefetch must stay at their
-Tor Browser values. If the node is down, `veil.vpn.blocked` is set and the
+the browser proxy stays on Tor. WebRTC must stay off or keep ICE on the proxy, and
+DNS prefetch must stay off, as in Tor Browser. If the node is down, `veil.vpn.blocked` is set and the
 anonymity guard takes the browser offline instead of connecting directly.
 
 Set `veil.vpn.enabled` back to `false` to restore the previous Tor upstream

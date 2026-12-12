@@ -260,9 +260,8 @@ function looksLikeAddress(text) {
 }
 function toUrl(text) {
   if (/^https?:\/\//i.test(text)) return text;
-  // "example.com:8080/x" is a host and port, not a scheme. Treated as one, the
-  // only suggestion left sent the whole address to the search engine.
-  if (/^[^\s\/:@]+\.[^\s\/:@]+:\d+([\/?#]|$)/.test(text)) return `https://${text}`;
+  // "example.com:8080/path" is a host and port, not a "example.com:" scheme.
+  if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+:[0-9]{1,5}(?:[/?#]\S*)?$/i.test(text)) return `https://${text}`;
   if (/^[a-z][a-z0-9+.-]*:/i.test(text)) return null;      // only http(s) pages open in tabs
   return `https://${text}`;
 }

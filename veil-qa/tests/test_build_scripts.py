@@ -213,6 +213,50 @@ def test_build_refuses_an_artifact_named_like_its_own_files(root, tmp_path):
     assert r.returncode == 1 and "sha256sums.txt" in r.stderr, r.stdout + r.stderr
 
 
+<<<<<<< HEAD
+def test_registry_commit_date_does_not_depend_on_the_builders_time_zone(root, tmp_path):
+    """bootstrap.sh dates the registry commit like the commit below it, so every
+    builder records the same VEIL commit id. The date must carry that commit's
+    zone: a bad format ("%cz" is not a placeholder) let git take the builder's TZ."""
+    import re
+    script = (root / "veil-build" / "bootstrap.sh").read_text(encoding="utf-8")
+    m = re.search(r'REGISTRY_DATE="\$\(git -C "\$WORK_DIR/tor-browser" log -1 (.+?) HEAD\)"', script)
+    assert m, "REGISTRY_DATE line not found"
+    import shlex
+    log_args = shlex.split(m.group(1))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    ident = ["-c", "user.name=t", "-c", "user.email=t@t.invalid", "-c", "commit.gpgSign=false"]
+    base = {**os.environ, "GIT_AUTHOR_DATE": "1797030410 +0530", "GIT_COMMITTER_DATE": "1797030410 +0530"}
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(["git", "-C", str(repo), *ident, "commit", "-q", "--allow-empty", "-m", "upstream"], check=True, env=base)
+    date = subprocess.run(["git", "-C", str(repo), "log", "-1", *log_args, "HEAD"], capture_output=True, text=True,
+                          check=True).stdout.strip()
+    assert date == "1797030410 +0530"
+    ids = set()
+    for tz in ("UTC", "Asia/Tokyo", "America/New_York"):
+        env = {**os.environ, "TZ": tz, "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date}
+        subprocess.run(["git", "-C", str(repo), *ident, "commit", "-q", "--allow-empty", "-m", "registry"], check=True, env=env)
+        ids.add(subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True,
+                               check=True).stdout.strip())
+        subprocess.run(["git", "-C", str(repo), "reset", "-q", "--hard", "HEAD~1"], check=True)
+    assert len(ids) == 1, "the registry commit id changed with the builder's time zone"
+
+
+def test_build_target_must_match_a_whole_make_target(root, tmp_path):
+    """"linux" is not "release-linux-x86_64": grep -w broke words at "-"."""
+    work, env = _fake_tbb(tmp_path)
+    for target in ("linux", "x86_64", "linux-x86"):
+        r = run(root / "veil-build" / "build.sh", env, target)
+        assert r.returncode == 1 and "has no target" in r.stderr, (target, r.stderr)
+    # A long help listing (make writing more than a pipe holds) still finds it.
+    (tmp_path / "bin" / "make").write_text(
+        '#!/usr/bin/env bash\n'
+        'if [[ "$3" == help ]]; then echo "release-linux-x86_64"; for i in $(seq 1 20000); do echo "other-target-$i  some help text"; done; exit 0; fi\n'
+        'echo "built $3 $RANDOM" > "$2/release/veil-$3.tar.xz"\n', encoding="utf-8", newline="\n")
+    r = run(root / "veil-build" / "build.sh", env, "linux-x86_64")
+    assert r.returncode == 0, r.stderr
+=======
 def _stub_upstreams(root, tmp_path):
     """A copy of VEIL whose upstreams are two tiny local repositories."""
     conf_values = {}
@@ -271,3 +315,4 @@ def test_a_failed_bootstrap_leaves_no_old_pin(root, tmp_path):
     r = run(copy / "veil-build" / "bootstrap.sh", {"WORK_DIR": str(work)}, "--skip-verify")
     assert r.returncode != 0
     assert not (work / "pin.lock").exists()
+>>>>>>> origin/main

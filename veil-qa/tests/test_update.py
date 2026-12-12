@@ -383,6 +383,43 @@ def test_cli_sign_refuses_a_passphrase_for_a_plain_key(env, capsys, monkeypatch)
     assert "not encrypted" in capsys.readouterr().err
 
 
+<<<<<<< HEAD
+def test_a_missing_or_unreadable_channel_key_is_a_clear_error(env):
+    # No channel key is committed until the HSM makes it: verify must say so,
+    # not print a bare file-not-found or a PEM parser error.
+    tmp, keys, art = env
+    m = rm.sign(rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock"), keys["release"])
+    pub = tmp / "keys" / "release.pub"
+    pub.unlink()
+    with pytest.raises(rm.ManifestError, match="has no manifest key yet"):
+        rm.verify(m, tmp / "channels.json")
+    pub.write_text("not a key", encoding="utf-8")
+    with pytest.raises(rm.ManifestError, match="not a PEM public key"):
+        rm.verify(m, tmp / "channels.json")
+
+
+@pytest.mark.parametrize("extra", ['"version": "9.9.9", ', '"artifacts": [], ', '"channel": "alpha", '])
+def test_cli_refuses_a_signed_manifest_with_a_repeated_key(env, capsys, extra):
+    # json.loads keeps the last of two equal keys, so a key slipped in before
+    # the signed one would verify here while a first-key client read it.
+    tmp, _, art = env
+    path = tmp / "m.json"
+    signed = json.dumps(make(env))
+    path.write_text(signed, encoding="utf-8")
+    args = ["verify", str(path), "--channels", str(tmp / "channels.json"), "--artifacts", str(art)]
+    assert rm.main(args) == 0
+    path.write_text("{" + extra + signed[1:], encoding="utf-8")
+    assert rm.main(args) == 1
+    assert "more than once" in capsys.readouterr().err
+
+
+def test_cli_refuses_nan_in_a_manifest(env, capsys):
+    tmp, _, _ = env
+    path = tmp / "m.json"
+    path.write_text('{"schema": NaN}', encoding="utf-8")
+    assert rm.main(["verify", str(path), "--channels", str(tmp / "channels.json")]) == 1
+    assert "not JSON" in capsys.readouterr().err
+=======
 def test_the_pin_must_be_the_one_beside_the_artifacts(env):
     tmp, _, art = env
     # A later, clean bootstrap's pin must not vouch for an unreviewed build.
@@ -408,3 +445,4 @@ def test_a_build_for_another_channel_or_platform_is_not_signed(env, built_channe
         stamp(art / "pin.lock", built_channel, built_target)
     with pytest.raises(rm.ManifestError, match="these artifacts were built for"):
         rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
+>>>>>>> origin/main

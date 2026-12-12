@@ -16,6 +16,8 @@
 //  - Codes are single-use and expire after 60 seconds.
 //  - Forms carry a CSRF token (double-submit cookie); failed sign-ins are
 //    rate-limited per email address.
+//  - At most MAX_PASSWORD_WORK password checks and hashes queue at once;
+//    past that, sign-in and sign-up answer 503 (busy) instead of waiting.
 //  - Pages cannot be framed, except by origins listed in frameAncestors
 //    (used only by the local prototype).
 import crypto from "node:crypto";
@@ -23,7 +25,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   createApp, html, json, redirect, send, cookie, readBody, escapeHtml, DEFAULT_CSP,
-  signer, persistentSecret, jsonStore, randomToken, listen,
+  signer, persistentSecret, jsonStore, randomToken, listen, runMain,
 } from "../infinitum-common/http.mjs";
 import { loadSigningKey, signJwt } from "../infinitum-common/jwt.mjs";
 import { createAtRest } from "../infinitum-common/store.mjs";
@@ -34,30 +36,68 @@ const TOKEN_TTL_S = 60 * 60;
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const REQUEST_TTL_MS = 10 * 60 * 1000;
 const MAX_FAILURES = 5;
+const MAX_EMAIL = 254;          // registration refuses longer addresses
+// Password checks and hashes waiting for or running on the thread pool. Each
+// scrypt takes tens of milliseconds and libuv runs four at once, so a flood of
+// made-up sign-ins or sign-ups queued without limit and every real sign-in
+// waited behind it. Past this many, new ones are told to try again (503).
+const MAX_PASSWORD_WORK = 64;
 const FAILURE_WINDOW_MS = 15 * 60 * 1000;
 const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 32 };
 const SWEEP_INTERVAL_MS = 60 * 1000;
 
 // ---- passwords -----------------------------------------------------------
 
-export function hashPassword(password) {
-  const salt = crypto.randomBytes(16);
-  const hash = crypto.scryptSync(password, salt, SCRYPT.keylen, { N: SCRYPT.N, r: SCRYPT.r, p: SCRYPT.p });
+// The async forms run scrypt on libuv's thread pool. scryptSync (N=16384,
+// r=8: 16 MB and tens of milliseconds) held the event loop for every sign-in
+// and sign-up, so a burst of POST /login with made-up addresses stalled every
+// other request, /token and /userinfo included. The server uses the async
+// forms; the sync ones stay for scripts and tests.
+const scryptAsync = (password, salt, keylen, opts) => new Promise((resolve, reject) =>
+  crypto.scrypt(password, salt, keylen, opts, (err, key) => err ? reject(err) : resolve(key)));
+
+function formatHash(salt, hash) {
   return `scrypt$${SCRYPT.N}$${SCRYPT.r}$${SCRYPT.p}$${salt.toString("base64url")}$${hash.toString("base64url")}`;
 }
 
-export function checkPassword(password, stored) {
+// A stored record split into scrypt inputs, or null when it is damaged.
+function parseHash(stored) {
   const parts = String(stored).split("$");
-  if (parts.length !== 6 || parts[0] !== "scrypt") return false;
+  if (parts.length !== 6 || parts[0] !== "scrypt") return null;
   const [, N, r, p, salt, hash] = parts;
   const expected = Buffer.from(hash, "base64url");
   const saltBytes = Buffer.from(salt, "base64url");
   // A damaged record must never verify: an empty hash would make any
   // password "match" (two empty buffers compare equal).
-  if (expected.length < 16 || saltBytes.length < 8) return false;
+  if (expected.length < 16 || saltBytes.length < 8) return null;
+  return { expected, saltBytes, opts: { N: +N, r: +r, p: +p, maxmem: 256 * 1024 * 1024 } };
+}
+
+export function hashPassword(password) {
+  const salt = crypto.randomBytes(16);
+  return formatHash(salt, crypto.scryptSync(password, salt, SCRYPT.keylen, { N: SCRYPT.N, r: SCRYPT.r, p: SCRYPT.p }));
+}
+
+export async function hashPasswordAsync(password) {
+  const salt = crypto.randomBytes(16);
+  return formatHash(salt, await scryptAsync(password, salt, SCRYPT.keylen, { N: SCRYPT.N, r: SCRYPT.r, p: SCRYPT.p }));
+}
+
+export function checkPassword(password, stored) {
+  const h = parseHash(stored);
+  if (!h) return false;
   try {
-    const got = crypto.scryptSync(password, saltBytes, expected.length, { N: +N, r: +r, p: +p, maxmem: 256 * 1024 * 1024 });
-    return crypto.timingSafeEqual(expected, got);
+    return crypto.timingSafeEqual(h.expected, crypto.scryptSync(password, h.saltBytes, h.expected.length, h.opts));
+  } catch {
+    return false;                                   // bad cost parameters in the record
+  }
+}
+
+export async function checkPasswordAsync(password, stored) {
+  const h = parseHash(stored);
+  if (!h) return false;
+  try {
+    return crypto.timingSafeEqual(h.expected, await scryptAsync(password, h.saltBytes, h.expected.length, h.opts));
   } catch {
     return false;                                   // bad cost parameters in the record
   }
@@ -77,8 +117,6 @@ export function textFields(body) {
   for (const [k, v] of Object.entries(body || {})) out[k] = typeof v === "string" ? v : "";
   return out;
 }
-
-const MAX_EMAIL = 254;
 
 export function validateRegistration({ name, email, password, confirm }) {
   const errors = [];
@@ -141,7 +179,8 @@ export function checkClients(clients) {
  *             redirect_uris: [...], post_logout_redirect_uris?: [...],
  *             allowed_origins?: [...] }]   // CORS for the token endpoint
  */
-export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'none'", secure = issuer.startsWith("https:"), demoBanner = false, env = k => process.env[k], log = console }) {
+export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'none'", secure = issuer.startsWith("https:"), demoBanner = false,
+                                  maxPasswordWork = MAX_PASSWORD_WORK, env = k => process.env[k], log = console }) {
   checkClients(clients);                       // before anything is written to dataDir
   const key = loadSigningKey(dataDir);
   const box = signer(persistentSecret(dataDir, "cookie-secret"));
@@ -164,6 +203,14 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
   const codes = new Map();        // code -> { ... }
   const accessTokens = new Map(); // token -> { sub, clientId, scope, exp }
   const failures = new Map();     // email -> [timestamps]
+  let passwordWork = 0;           // scrypt calls queued or running
+
+  const BUSY = "Cumulus://ID is busy right now. Wait a moment and try again.";
+  const passwordBusy = () => passwordWork >= maxPasswordWork;
+  async function passwordJob(work) {
+    passwordWork++;
+    try { return await work(); } finally { passwordWork--; }
+  }
 
   // Drop expired sessions, codes, tokens and old failure records, so the
   // maps do not grow without bound on a long-running server. Runs at most
@@ -381,8 +428,9 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       checkCsrf(ctx, body);
       const email = String(body.email || "").trim().toLowerCase();
       const appName = (() => { const p = box.verify(body.req); return p ? clientById.get(p.params.client_id)?.name : ""; })();
-      // No account has a longer address, and each one tried would be kept in
-      // memory for the length of the failure window.
+      // No account has an address this long. Refused before it becomes a key
+      // in the failure record, which a stream of made-up 60 KB addresses
+      // would otherwise grow by gigabytes for the 15-minute window.
       if (email.length > MAX_EMAIL) {
         return signInPage(res, ctx, { req: body.req, appName, status: 401, error: "That email and password don't match." });
       }
@@ -390,11 +438,17 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
         return signInPage(res, ctx, { req: body.req, email, appName, status: 429,
           error: "Too many attempts for this account. Wait 15 minutes and try again." });
       }
+      // Not counted as a failed attempt: the password was never checked.
+      if (passwordBusy()) return signInPage(res, ctx, { req: body.req, email, appName, status: 503, error: BUSY });
+      // The attempt is counted before the password check, which waits on the
+      // thread pool: counted after, any number of guesses sent together would
+      // all pass the limit above before the first one was recorded. A correct
+      // password clears the record.
+      failures.get(email).push(Date.now());
       const found = findByEmail(email);
       const user = viewUser(found);
-      const ok = checkPassword(String(body.password || ""), found ? found.password : DUMMY_HASH) && found;
+      const ok = await passwordJob(() => checkPasswordAsync(String(body.password || ""), found ? found.password : DUMMY_HASH)) && found;
       if (!ok) {
-        failures.get(email).push(Date.now());
         return signInPage(res, ctx, { req: body.req, email, appName, status: 401, error: "That email and password don't match." });
       }
       failures.delete(email);
@@ -409,7 +463,17 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       const v = validateRegistration(body);
       if (!v.errors.length && findByEmail(v.email)) v.errors.push("There's already a Cumulus://ID for that email. Sign in instead.");
       if (v.errors.length) return registerPage(res, ctx, { req: body.req, values: { name: v.name, email: v.email }, errors: v.errors, status: 400 });
-      const user = { id: randomToken(16), email: v.email, name: v.name, password: hashPassword(v.password), created: new Date().toISOString() };
+      if (passwordBusy()) {
+        return registerPage(res, ctx, { req: body.req, values: { name: v.name, email: v.email }, errors: [BUSY], status: 503 });
+      }
+      const password = await passwordJob(() => hashPasswordAsync(v.password));
+      // Checked again after the hash: two sign-ups for one email in flight
+      // together both passed the check above while scrypt ran.
+      if (findByEmail(v.email)) {
+        return registerPage(res, ctx, { req: body.req, values: { name: v.name, email: v.email },
+          errors: ["There's already a Cumulus://ID for that email. Sign in instead."], status: 400 });
+      }
+      const user = { id: randomToken(16), email: v.email, name: v.name, password, created: new Date().toISOString() };
       // Seal before persisting; the in-memory copy keeps plaintext for the response.
       users()[user.id] = { ...user,
         name: atRest.seal("account-name", user.id, user.name),
@@ -532,10 +596,15 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
 
 // Run directly: node cumulus-id/server.mjs  (configure with CID_* environment variables)
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const port = Number(process.env.CID_PORT || 8400);
-  const issuer = process.env.CID_ISSUER || `http://localhost:${port}`;
-  const clients = JSON.parse(process.env.CID_CLIENTS || "[]");
-  const { server } = createCumulusID({ issuer, dataDir: process.env.CID_DATA || path.join(HERE, "data"), clients,
-    frameAncestors: process.env.CID_FRAME_ANCESTORS || "'none'" });
-  listen(server, port).then(p => console.log(`Cumulus://ID on ${issuer} (port ${p})`));
+  runMain("cumulus-id", async () => {
+    const port = Number(process.env.CID_PORT || 8400);
+    const issuer = process.env.CID_ISSUER || `http://localhost:${port}`;
+    let clients;
+    try { clients = JSON.parse(process.env.CID_CLIENTS || "[]"); } catch {
+      throw new Error("CID_CLIENTS is not valid JSON");
+    }
+    const { server } = createCumulusID({ issuer, dataDir: process.env.CID_DATA || path.join(HERE, "data"), clients,
+      frameAncestors: process.env.CID_FRAME_ANCESTORS || "'none'" });
+    console.log(`Cumulus://ID on ${issuer} (port ${await listen(server, port)})`);
+  });
 }

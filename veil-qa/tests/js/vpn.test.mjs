@@ -20,7 +20,7 @@ const guard = await import(url.pathToFileURL(path.join(root, "veil-browser/src/V
 
 const {
   VeilVpnController, planEndpoint, parseServerList, leakProblems, hostAllowed,
-  assertDirectoryUrl, PUBLIC_DIRECTORY, VpnError,
+  assertDirectoryUrl, PUBLIC_DIRECTORY, VpnError, chooseTransport,
 } = vpn;
 const { startBridge, buffered, encodeClientHandshake, readClientHandshake, encodeServerHandshake, readServerHandshake, encodeChunk, readChunk } = tunnel;
 
@@ -273,6 +273,29 @@ test("the public server list yields a dialable node host from its id", () => {
   assert.deepEqual(onlyWireGuard, []);
 });
 
+test("directory modes named after Object members and out-of-range ports are not taken", () => {
+  // JSON.parse makes "__proto__" an own key, as the directory's JSON would.
+  const rows = JSON.parse(`{"servers":[{"host":"vpn-use2.infinitumveilvpn.app",
+    "modes":["__proto__","constructor","toString","hasOwnProperty"],"transports":["valueOf",{"protocol":"__proto__"}]}]}`);
+  assert.deepEqual(parseServerList(rows), []);
+  assert.equal(chooseTransport(parseServerList(rows), "constructor"), null);
+
+  const big = parseServerList({ servers: [{ host: "vpn-use2.infinitumveilvpn.app",
+    modes: [{ protocol: "proxy", port: 65536 }, { protocol: "ss2022", port: 70000 }] }] });
+  assert.deepEqual(big.map(e => e.port), [443, 16080]);
+  const odd = parseServerList({ servers: [{ host: "vpn-use2.infinitumveilvpn.app", proxy: { port: { toString: null } } }] });
+  assert.equal(odd[0].port, 443);
+  const kept = parseServerList({ servers: [{ host: "vpn-use2.infinitumveilvpn.app", modes: [{ protocol: "proxy", port: "8443" }] }] });
+  assert.equal(kept[0].port, 8443);
+
+  // The same for the Shadowsocks method name.
+  for (const name of ["constructor", "toString", "__proto__", "hasOwnProperty", undefined]) {
+    assert.throws(() => tunnel.ssKeyLength(name), e => e.code === "bad-method", String(name));
+  }
+  assert.equal(tunnel.ssKeyLength("2022-blake3-aes-256-gcm"), 32);
+  assert.equal(tunnel.ssKeyLength("2022-blake3-aes-128-gcm"), 16);
+});
+
 test("a directory entry can select Shadowsocks 2022 without dialing VLESS", () => {
   const parsed = parseServerList({
     servers: [{
@@ -356,6 +379,18 @@ test("leak rules refuse WebRTC, direct fallback, and DNS prefetch before any dia
   assert.ok(leakProblems(name => ({ ...LEAK_SAFE, "network.proxy.socks_remote_dns": false }[name])).length);
   assert.ok(leakProblems(name => ({ ...LEAK_SAFE, "network.proxy.socks5_remote_dns": false }[name])).length);
   assert.deepEqual(leakProblems(name => ({ ...LEAK_SAFE, "network.proxy.socks5_remote_dns": true }[name])), []);
+  // WebRTC may be on only with ICE kept on the proxy.
+  const rtc = extra => leakProblems(name => ({ ...LEAK_SAFE, "media.peerconnection.enabled": true, ...extra }[name])).map(p => p.pref);
+  assert.deepEqual(rtc({}), ["media.peerconnection.enabled"]);
+  assert.deepEqual(rtc({ "media.peerconnection.ice.proxy_only_if_behind_proxy": false }), ["media.peerconnection.enabled"]);
+  assert.deepEqual(rtc({ "media.peerconnection.ice.proxy_only_if_behind_proxy": true }), []);
+  assert.deepEqual(rtc({ "media.peerconnection.ice.proxy_only": true }), []);
+  // A TCP SOCKS host needs a port: with the default 0 Firefox skips the proxy.
+  const tcp = { ...LEAK_SAFE, "network.proxy.socks": "127.0.0.1" };
+  assert.deepEqual(leakProblems(name => tcp[name]).map(p => p.pref), ["network.proxy.socks_port"]);
+  assert.deepEqual(leakProblems(name => ({ ...tcp, "network.proxy.socks_port": 0 }[name])).map(p => p.pref), ["network.proxy.socks_port"]);
+  assert.deepEqual(leakProblems(name => ({ ...tcp, "network.proxy.socks_port": 9150 }[name])), []);
+  assert.deepEqual(leakProblems(name => ({ ...LEAK_SAFE, "network.proxy.socks": "\\\\.\\pipe\\tor" }[name])), []);
 });
 
 test("HTTP CONNECT routes through the mock node and does not dial or resolve the destination", async () => {
@@ -1155,6 +1190,140 @@ test("the directory row the tunnel can dial wins over one listed first without a
   assert.throws(() => planEndpoint({ read, directory: none }), err => err.code === "need-address");
 });
 
+<<<<<<< HEAD
+test("a Shadowsocks 2022 reply that echoes another salt, is out of time, or was altered is refused", async () => {
+  const key = new Uint8Array(32);
+  crypto.getRandomValues(key);
+  const salt = new Uint8Array(32);
+  crypto.getRandomValues(salt);
+  const serverSalt = new Uint8Array(32);
+  crypto.getRandomValues(serverSalt);
+  const now = () => 1_700_000_000_000;
+  const readerOf = bytes => {
+    let buf = bytes;
+    return {
+      async exact(n) {
+        if (buf.length < n) throw new VpnError("eof");
+        const out = buf.slice(0, n);
+        buf = buf.slice(n);
+        return out;
+      },
+    };
+  };
+  const reply = async (opts = {}) => (await encodeServerHandshake({
+    key, clientSalt: salt, serverSalt, payload: text.encode("ok"), now, ...opts,
+  })).bytes;
+
+  // Another session's salt echoed back: a replayed or misrouted reply.
+  const otherSalt = salt.slice();
+  otherSalt[0] ^= 1;
+  await assert.rejects(readServerHandshake(readerOf(await reply({ clientSalt: otherSalt })), key, salt, now),
+    err => err.code === "bad-header");
+  // A reply stamped more than 30 seconds away from the local clock.
+  await assert.rejects(readServerHandshake(readerOf(await reply({ now: () => now() - 31_000 })), key, salt, now),
+    err => err.code === "bad-timestamp");
+  await assert.rejects(readServerHandshake(readerOf(await reply({ now: () => now() + 31_000 })), key, salt, now),
+    err => err.code === "bad-timestamp");
+  // One flipped bit anywhere after the salt fails authentication.
+  const altered = await reply();
+  altered[40] ^= 1;
+  await assert.rejects(readServerHandshake(readerOf(altered), key, salt, now), err => err.code === "auth");
+  // The wrong key cannot open it either.
+  const wrongKey = key.slice();
+  wrongKey[0] ^= 1;
+  await assert.rejects(readServerHandshake(readerOf(await reply()), wrongKey, salt, now), err => err.code === "auth");
+  // Within the window it opens.
+  const opened = await readServerHandshake(readerOf(await reply({ now: () => now() - 29_000 })), key, salt, now);
+  assert.equal(new TextDecoder().decode(opened.initial), "ok");
+});
+
+test("a Shadowsocks 2022 request out of time, or with neither padding nor payload, is refused by the reader", async () => {
+  const key = new Uint8Array(16);
+  crypto.getRandomValues(key);
+  const salt = new Uint8Array(16);
+  crypto.getRandomValues(salt);
+  const now = () => 1_700_000_000_000;
+  const readerOf = bytes => {
+    let buf = bytes;
+    return {
+      async exact(n) {
+        if (buf.length < n) throw new VpnError("eof");
+        const out = buf.slice(0, n);
+        buf = buf.slice(n);
+        return out;
+      },
+    };
+  };
+  const stale = await encodeClientHandshake({ key, salt, host: "guard.example", port: 443, now: () => now() - 60_000 });
+  await assert.rejects(readClientHandshake(readerOf(stale.bytes), key, now), err => err.code === "bad-timestamp");
+  const bare = await encodeClientHandshake({ key, salt, host: "guard.example", port: 443, padding: 0, now });
+  await assert.rejects(readClientHandshake(readerOf(bare.bytes), key, now), err => err.code === "bad-padding");
+  await assert.rejects(encodeClientHandshake({ key, salt, host: "guard.example", port: 443, padding: 901, now }),
+    err => err.code === "bad-padding");
+  // The default padding is never zero when there is no payload.
+  for (let i = 0; i < 50; i++) {
+    const ok = await encodeClientHandshake({ key, salt, host: "guard.example", port: 443, now });
+    const req = await readClientHandshake(readerOf(ok.bytes), key, now);
+    assert.equal(req.host, "guard.example");
+  }
+});
+
+test("an HTTP CONNECT reply with a megabyte behind it is read quickly, and the bytes after it are kept", async () => {
+  // The reply is read a byte at a time; each read used to copy everything
+  // buffered behind it (8 KB of header x 1 MB = gigabytes copied, ~10 s).
+  const body = new Uint8Array(1 << 20).map((_, i) => i & 0xff);
+  const head = new TextEncoder().encode("HTTP/1.1 200 Connection established\r\nX: " + "a".repeat(8000) + "\r\n\r\n");
+  const all = tunnel.concat(head, body);
+  let sent = false;
+  const reader = buffered({ async readSome() { if (sent) return null; sent = true; return all; } });
+  const started = Date.now();
+  await tunnel.readHttpConnect(reader);
+  assert.ok(Date.now() - started < 3000, `took ${Date.now() - started} ms`);
+  assert.deepEqual(reader.take(), body);
+});
+
+test("Tor's own proxy setting survives a session that ended with the VPN's proxy still in place", async () => {
+  // Session 1: the tunnel comes up over the user's own upstream proxy setting.
+  const original = { host: "198.51.100.20", port: 3128, type: 2, username: "", password: "" };
+  const prefs = memPrefs({ ...LEAK_SAFE, "veil.vpn.enabled": true, "veil.vpn.server": "127.0.0.1", "veil.vpn.port": 9 });
+  const tor = torDouble();
+  tor.current = original;
+  const binder = listenLoopback([]);
+  const first = new VeilVpnController({ prefs, tor, allowLoopback: true, listen: spec => binder.listen(spec),
+                                        connect: async () => { throw new VpnError("tunnel-down"); } });
+  try {
+    first.start();
+    await first.noteCredential({ username: "veil", password: "from-login" });
+    assert.equal(first.activated, true);
+    assert.equal(tor.current.host, "127.0.0.1");
+    assert.deepEqual(vpn.decodeSavedTor(prefs.values["veil.vpn.saved_tor_proxy"]), original);
+  } finally {
+    closeAll(binder.servers);
+  }
+  // The browser is killed here: TorSettings still holds the VPN's dead port.
+  // Session 2, VPN turned off: Tor gets the user's setting back, not that port.
+  prefs.values["veil.vpn.enabled"] = false;
+  const second = new VeilVpnController({ prefs, tor, listen: async () => { throw new Error("no"); },
+                                         connect: async () => { throw new Error("no"); } });
+  await second.start();
+  assert.deepEqual(tor.current, original);
+  assert.equal(prefs.values["veil.vpn.saved_tor_proxy"], "");
+  // Session 3: nothing left to restore, nothing written.
+  const writes = prefs.writes.length;
+  const third = new VeilVpnController({ prefs, tor, listen: async () => { throw new Error("no"); },
+                                        connect: async () => { throw new Error("no"); } });
+  await third.start();
+  assert.equal(prefs.writes.length, writes);
+  assert.deepEqual(tor.current, original);
+});
+
+test("a saved Tor proxy pref that is damaged is ignored", () => {
+  for (const bad of [undefined, "", "{", "[]", "1", '{"host":"","port":1}', '{"host":"a","port":0}', '{"host":"a","port":"80"}']) {
+    assert.equal(vpn.decodeSavedTor(bad), undefined, String(bad));
+  }
+  assert.equal(vpn.decodeSavedTor("null"), null);
+  assert.deepEqual(vpn.decodeSavedTor('{"host":"h","port":80}'), { host: "h", port: 80, type: 1, username: "", password: "" });
+=======
 // A controller whose node is never dialed: bringing the bridge up only listens.
 function idleController(prefs, tor, extra = {}) {
   let port = 40000;
@@ -1361,4 +1530,5 @@ test("dropping a bridge's sessions closes them and leaves it listening", async (
     bridge.close();
     closeAll(binder.servers);
   }
+>>>>>>> origin/main
 });

@@ -84,8 +84,11 @@ function parseFields(buf) {
   while (offset < buf.length) {
     let key;
     [key, offset] = readVarint(buf, offset);
-    const field = key >> 3;
-    const wire = key & 7;
+    // Keys go up to 35 bits: >> and & would cut them to 32, and a key such
+    // as 2^32 + 10 would then read as field 1 (an entry) instead of field
+    // 536870913.
+    const field = Math.floor(key / 8);
+    const wire = key % 8;
     if (field <= 0) throw new GeoDataError("invalid field");
     if (wire === 0) {
       let value;
@@ -137,8 +140,111 @@ function parseDomain(bytes) {
   }
   if (type !== 0 && type !== 1 && type !== 2 && type !== 3) return null;
   if (!value || value.length > 512) return null;
-  if (type !== 1) value = value.toLowerCase();
-  return { type, value };
+  if (type !== 1) return { type, value: value.toLowerCase() };
+  // A regex is compiled once here, not on every check. One that is too long
+  // or that JavaScript can't compile (v2fly writes RE2) never matches, so it
+  // is dropped.
+  const re = compileRegex(value);
+  return re ? { type, value, re } : null;
+}
+
+// v2fly writes its regexes for RE2, which runs in linear time. JavaScript
+// backtracks, so a pattern that is harmless in RE2 can take seconds or
+// longer on a hostname a page chose ("^(a+)+$" against 28 a's and a "b").
+// Such a pattern is dropped, like one that does not compile:
+//  - a group repeated by *, + or {n,} / {n,m} (m > 1) whose body holds a
+//    quantifier or an alternation (exponential backtracking);
+//  - a pattern whose quantifiers together allow too many ways to split a
+//    hostname (polynomial): each quantifier counts as the number of lengths
+//    it may take (a hostname is at most 253 characters, so *, + and {n,}
+//    count 254 and ? counts 2), the counts are multiplied, and a pattern
+//    not anchored with ^ is also tried at every start (another 254);
+//  - a backreference or a lookaround, which RE2 does not have.
+// The bound lets an anchored pattern hold two unbounded quantifiers and two
+// ?s (^(.+\.)?ad[sx]?\d*\.example\.com$) and stays near 50 ms at worst.
+const HOST_LENGTHS = 254;
+const MAX_REGEX_COST = HOST_LENGTHS * HOST_LENGTHS * 4;
+
+function quantifierAt(pattern, i) {
+  const c = pattern[i];
+  if (c === "*" || c === "+") return { end: i + 1, repeats: true, ways: HOST_LENGTHS };
+  if (c === "?") return { end: i + 1, repeats: false, ways: 2 };
+  if (c === "{") {
+    const m = /^\{(\d+)(,(\d*))?\}/.exec(pattern.slice(i));
+    if (!m) return null;
+    const min = Number(m[1]);
+    const max = m[2] === undefined ? min : (m[3] === "" ? Infinity : Number(m[3]));
+    const ways = Math.min(HOST_LENGTHS, Math.max(1, max - min + 1));
+    return { end: i + m[0].length, repeats: max > 1, ways };
+  }
+  return null;
+}
+
+function backtracksBadly(pattern) {
+  if (/\\[1-9]|\\k<|\(\?<?[=!]/.test(pattern)) return true;
+  const stack = [{ inner: false }];
+  let cost = pattern.startsWith("^") ? 1 : HOST_LENGTHS;
+  let i = 0;
+  const afterAtom = (from, innerOfAtom) => {
+    // from: index just after an atom; innerOfAtom: the atom holds a quantifier.
+    let q = quantifierAt(pattern, from);
+    if (!q) return { next: from, bad: false };
+    cost *= q.ways;
+    const bad = q.repeats && innerOfAtom;
+    stack[stack.length - 1].inner = true;
+    let next = q.end;
+    if (pattern[next] === "?") next++; // lazy modifier
+    return { next, bad };
+  };
+  while (i < pattern.length) {
+    const c = pattern[i];
+    if (c === "\\") {
+      const r = afterAtom(i + 2, false);
+      if (r.bad) return true;
+      i = r.next;
+    } else if (c === "[") {
+      let j = i + 1;
+      if (pattern[j] === "^") j++;
+      if (pattern[j] === "]") j++;
+      while (j < pattern.length && pattern[j] !== "]") j += pattern[j] === "\\" ? 2 : 1;
+      const r = afterAtom(j + 1, false);
+      if (r.bad) return true;
+      i = r.next;
+    } else if (c === "(") {
+      stack.push({ inner: false });
+      i++;
+      if (pattern[i] === "?") {
+        // (?:...) or (?<name>...): skip the group's prefix, not a quantifier.
+        const m = /^\?(:|<[A-Za-z_][A-Za-z0-9_]*>|P<[A-Za-z_][A-Za-z0-9_]*>)/.exec(pattern.slice(i));
+        i += m ? m[0].length : 1;
+      }
+    } else if (c === ")") {
+      const group = stack.length > 1 ? stack.pop() : { inner: false };
+      if (group.inner) stack[stack.length - 1].inner = true;
+      const r = afterAtom(i + 1, group.inner);
+      if (r.bad) return true;
+      i = r.next;
+    } else if (c === "|") {
+      stack[stack.length - 1].inner = true;
+      i++;
+    } else {
+      const r = afterAtom(i + 1, false);
+      if (r.bad) return true;
+      i = r.next;
+    }
+    if (cost > MAX_REGEX_COST) return true;
+  }
+  return false;
+}
+
+function compileRegex(pattern) {
+  if (pattern.length > 128) return null;
+  if (backtracksBadly(pattern)) return null;
+  try {
+    return new RegExp(pattern);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -260,13 +366,10 @@ function normalizeHost(hostname) {
   return host;
 }
 
-function regexMatches(pattern, host) {
-  if (pattern.length > 128 || host.length > 253) return false;
-  try {
-    return new RegExp(pattern).test(host);
-  } catch {
-    return false;
-  }
+function regexMatches(rule, host) {
+  if (host.length > 253) return false;
+  const re = rule.re instanceof RegExp ? rule.re : compileRegex(rule.value);
+  return re !== null && re.test(host);
 }
 
 function ruleMatches(rule, host) {
@@ -275,7 +378,7 @@ function ruleMatches(rule, host) {
   if (rule.type === 0) return host.includes(value);
   if (rule.type === 3) return host === value;
   if (rule.type === 2) return host === value || host.endsWith(`.${value}`);
-  if (rule.type === 1) return regexMatches(value, host);
+  if (rule.type === 1) return regexMatches(rule, host);
   return false;
 }
 

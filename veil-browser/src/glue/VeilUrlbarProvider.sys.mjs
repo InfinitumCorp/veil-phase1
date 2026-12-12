@@ -113,8 +113,15 @@ export class VeilUrlbarProvider extends UrlbarProvider {
       return;
     }
     const win = controller.browserWindow;
-    VeilAppCommands.run(result.payload.input, lazy.VeilBrowser.appPanelFor(win));
-    controller.view.close();
-    controller.input.handleRevert();
+    try {
+      // A window without a panel, or an app address the panel refuses,
+      // throws; the address bar must still close and revert.
+      VeilAppCommands.run(result.payload.input, lazy.VeilBrowser.appPanelFor(win));
+    } catch (e) {
+      console.error("VEIL: the command could not open its panel:", e);
+    } finally {
+      controller.view.close();
+      controller.input.handleRevert();
+    }
   }
 }

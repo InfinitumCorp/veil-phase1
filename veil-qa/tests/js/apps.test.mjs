@@ -91,6 +91,14 @@ test("SCALVS.ai rate-limit buckets: X-Forwarded-For only when a proxy is trusted
   assert.notEqual(clientKey(req("10.0.0.2"), { user: { sub: "service" } }), "service");
   assert.notEqual(clientKey(req("10.0.0.2"), { user: { sub: "addr:10.0.0.2" } }), clientKey(req("10.0.0.2"), {}));
   assert.equal(clientKey(req(undefined), { user: { sub: "" } }), "addr:unknown");
+  // IPv6: one bucket per /64 (a host can rotate through its whole /64).
+  assert.equal(clientKey(req("2001:db8:1:2::1"), {}), "addr:2001:db8:1:2::/64");
+  assert.equal(clientKey(req("2001:db8:1:2:aaaa:bbbb:cccc:dddd"), {}), clientKey(req("2001:db8:1:2::1"), {}));
+  assert.equal(clientKey(req("2001:0db8:0001:0002::ffff"), {}), "addr:2001:db8:1:2::/64");
+  assert.notEqual(clientKey(req("2001:db8:1:3::1"), {}), clientKey(req("2001:db8:1:2::1"), {}));
+  assert.equal(clientKey(req("::1"), {}), "addr:0:0:0:0::/64");
+  assert.equal(clientKey(req("fe80::1%eth0"), {}), "addr:fe80:0:0:0::/64");
+  assert.equal(clientKey(req("::ffff:203.0.113.5"), {}), "addr:203.0.113.5");
 });
 
 // ---- /CNDCTR/ ----
@@ -220,12 +228,15 @@ test("an unreachable or garbled model service is a 502, not a crash", async () =
   assert.equal(noContent.reply, "(No answer.)");
 });
 
-// A fetch stand-in that never answers until its signal aborts it.
+// A fetch stand-in that never answers until its signal aborts it. Like a real
+// socket it keeps the event loop alive while it is open: AbortSignal.timeout()'s
+// timer does not, so without the hold Node 22 ends the run before the deadline.
 const hangingFetch = (seen = {}) => async (url, init) => {
   seen.signal = init.signal;
   return new Promise((_, reject) => {
     if (!init.signal) return;                                  // no deadline: hangs for ever
-    init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+    const open = setInterval(() => {}, 1000);
+    init.signal.addEventListener("abort", () => { clearInterval(open); reject(init.signal.reason); }, { once: true });
   });
 };
 
@@ -385,6 +396,26 @@ test("a damaged task is dropped with a note, and doesn't stop anyone else's task
   assert.equal(acct.activity.filter(a => a.kind === "error").length, 2);
   assert.equal(errors.length, 2);
   await c.tick();                                                // the scheduler keeps going
+});
+
+test("a task whose account's notes can't be written doesn't lose other accounts' due tasks", async () => {
+  const { c, acct, clock } = conductor();
+  const other = c.account("user-2");
+  other.tz = "UTC";
+  await c.run(acct, "in 1 minute note broken");
+  await c.run(other, "in 1 minute remind me to drink water");
+  acct.notes = "not a list";                                    // hand-edited store
+  clock.t += 60_000;
+  const errors = [];
+  const original = console.error;
+  console.error = (...args) => errors.push(args.join(" "));
+  try {
+    await c.tick();
+  } finally {
+    console.error = original;
+  }
+  assert.equal(other.activity[0].text, "Reminder: drink water");
+  assert.equal(errors.length, 1);
 });
 
 test("SCALVS.ai's errors reach the panel and /CNDCTR/ as JSON with the reason, not a bare status", async () => {

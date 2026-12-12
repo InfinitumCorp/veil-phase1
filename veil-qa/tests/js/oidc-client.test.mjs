@@ -104,7 +104,8 @@ test("a Cumulus://ID that never answers the token request fails the sign-in inst
   let signal;
   const res = await callbackWith((u, init) => new Promise((_, reject) => {
     signal = init?.signal;
-    signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+    const open = setInterval(() => {}, 1000);                  // an open request keeps the loop alive, like a socket
+    signal?.addEventListener("abort", () => { clearInterval(open); reject(signal.reason); }, { once: true });
   }), { timeoutMs: 50 });
   assert.ok(signal, "the token request carries a deadline");
   assert.equal(res.status, 400);
@@ -195,6 +196,25 @@ test("two apps on one host keep their own cookies", () => {
   assert.notEqual(names[0], names[1]);
 });
 
+test("sign-out works from the app's own pages and a typed address, not from another site", () => {
+  // GET /auth/logout is a plain link: any other site could send a visitor's
+  // browser there (a link, a redirect, an <img>) and sign them out.
+  const auth = cidClient({ issuer, clientId: "app", clientSecret: "s", redirectUri: "https://app.example.test/cb", secret: "test-secret" });
+  const signOut = headers => { const res = fakeRes(); auth.logout({ headers }, res); return res; };
+  const cleared = res => setCookies(res).some(c => /^app_session=;.*Max-Age=0/.test(c));
+  for (const headers of [{ "sec-fetch-site": "same-origin" }, { "sec-fetch-site": "none" }, {}]) {
+    const res = signOut(headers);
+    assert.equal(res.status, 303);
+    assert.ok(cleared(res), JSON.stringify(headers));
+  }
+  for (const site of ["cross-site", "same-site", "bogus"]) {
+    const res = signOut({ "sec-fetch-site": site });
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.location, "/");
+    assert.ok(!cleared(res), site);
+  }
+});
+
 test("a signing key Cumulus://ID withdraws stops being trusted once the cached keys are old", async () => {
   // The keys were cached for the life of the process: a key rotated out
   // after a leak kept signing valid sessions until the app was restarted.
@@ -232,5 +252,19 @@ test("a signing key Cumulus://ID withdraws stops being trusted once the cached k
   const res = await signIn();
   assert.equal(res.status, 400);
   assert.match(res.body, /ID token rejected: unknown signing key/);
+  noSession(res);
+});
+
+test("a callback with a wrong state (sent by another site) leaves the real sign-in in progress", async () => {
+  const auth = cidClient({ issuer, clientId: "app", clientSecret: "s", redirectUri: "https://app.example.test/cb",
+                           secret: "test-secret", fetchImpl: async () => { throw new Error("no token request expected"); } });
+  const start = fakeRes();
+  auth.login({}, start, { query: new URLSearchParams() });
+  const cookies = parseCookies(setCookies(start).map(c => c.split(";")[0]).join("; "));
+  const res = fakeRes();
+  await auth.callback({}, res, { query: new URLSearchParams({ code: "evil", state: "made-up" }), cookies });
+  assert.equal(res.status, 400);
+  assert.match(res.body, /expired or was not started here/);
+  assert.ok(!setCookies(res).some(c => /^cid_tx=/.test(c)), "the pending sign-in cookie is not cleared");
   noSession(res);
 });

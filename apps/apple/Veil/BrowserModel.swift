@@ -666,7 +666,10 @@ final class BrowserModel: ObservableObject {
         rulesCompiled = list != nil
         rulesDiagnostic = list == nil ? "Content rules did not compile." : ""
         if list != nil {
+            // Rebuild the views too: ones made before the rules compiled run
+            // without them, and would keep a store the new tabs no longer share.
             dataStore = nil
+            sessionGeneration += 1
         }
     }
 }

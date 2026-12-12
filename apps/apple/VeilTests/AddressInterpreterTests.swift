@@ -64,6 +64,11 @@ final class AddressInterpreterTests: XCTestCase {
             return XCTFail("upgrade")
         }
         XCTAssertEqual(upgraded.scheme, "https")
+        // A host and port is not a scheme ("example.com:" read as one sent it to search).
+        guard case .navigate(let withPort) = AddressInterpreter.decide("example.com:8080/a", registry: registry, settings: settings) else {
+            return XCTFail("host:port")
+        }
+        XCTAssertEqual(withPort.absoluteString, "https://example.com:8080/a")
         guard case .navigate(let onion) = AddressInterpreter.decide("http://example.onion/path", registry: registry, settings: settings) else {
             return XCTFail("onion")
         }
@@ -101,7 +106,8 @@ final class AddressInterpreterTests: XCTestCase {
 
     func testLocalAddressesAreBlockedAndNotSearched() throws {
         let (registry, _) = try fixtureRegistry()
-        for input in ["127.0.0.1", "http://localhost/", "https://192.168.1.5/admin", "http://[::1]/", "10.1.2.3", "http://169.254.1.1/", "printer.local"] {
+        for input in ["127.0.0.1", "http://localhost/", "https://192.168.1.5/admin", "http://[::1]/", "10.1.2.3", "http://169.254.1.1/", "printer.local",
+                      "localhost:3000", "[::1]:8080", "[::1]", "192.168.1.5:8080/admin", "printer.local:631"] {
             guard case .blocked = AddressInterpreter.decide(input, registry: registry, settings: .veilDefault) else {
                 return XCTFail(input)
             }

@@ -21,6 +21,8 @@ const SAFE = {
   "network.proxy.failover_direct": false,
   "network.proxy.no_proxies_on": "",
   "network.trr.mode": 5,
+  "media.peerconnection.enabled": true,                          // Tor Browser 13.5+: WebRTC on,
+  "media.peerconnection.ice.proxy_only_if_behind_proxy": true,   // ICE kept on the proxy
 };
 
 function fakeBrowser(initial = SAFE) {
@@ -52,6 +54,60 @@ test("stock Tor Browser settings are safe", () => {
 });
 
 test("Unix socket and TCP SOCKS paths are both accepted", () => {
+<<<<<<< HEAD
+  assert.deepEqual(assess(n => ({ ...SAFE, "network.proxy.socks": "127.0.0.1", "network.proxy.socks_port": 9150 })[n]), []);
+});
+
+test("a TCP SOCKS host without a port is unsafe: Firefox skips it and connects directly", () => {
+  for (const port of [undefined, 0, -1, 65536, 9150.5, "9150"]) {
+    const problems = assess(n => ({ ...SAFE, "network.proxy.socks": "127.0.0.1", "network.proxy.socks_port": port })[n]);
+    assert.deepEqual(problems.map(p => p.pref), ["network.proxy.socks_port"], `port ${port}`);
+  }
+});
+
+test("a local socket needs no port, but only the platform's own kind", () => {
+  const unix = "file:///run/user/1000/tor/socks.socket";
+  const pipe = "\\\\.\\pipe\\tor\\socks";
+  const check = (host, platform) =>
+    assess(n => ({ ...SAFE, "network.proxy.socks": host, "network.proxy.socks_port": 0 })[n], { platform }).map(p => p.pref);
+  assert.deepEqual(check(unix, "Linux"), []);
+  assert.deepEqual(check(unix, "Darwin"), []);
+  assert.deepEqual(check(pipe, "WINNT"), []);
+  assert.deepEqual(check(unix, "WINNT"), ["network.proxy.socks_port"]);
+  assert.deepEqual(check(pipe, "Linux"), ["network.proxy.socks_port"]);
+  assert.deepEqual(check(unix, undefined), []);
+  assert.deepEqual(check(pipe, undefined), []);
+});
+
+test("WebRTC is safe when off or kept on the proxy; on with direct ICE is unsafe", () => {
+  const webrtc = extra => assess(n => ({ ...SAFE, ...extra })[n]).map(p => p.pref);
+  assert.deepEqual(webrtc({}), []);
+  assert.deepEqual(webrtc({ "media.peerconnection.enabled": false, "media.peerconnection.ice.proxy_only_if_behind_proxy": false }), []);
+  assert.deepEqual(webrtc({ "media.peerconnection.ice.proxy_only_if_behind_proxy": false, "media.peerconnection.ice.proxy_only": true }), []);
+  assert.deepEqual(webrtc({ "media.peerconnection.ice.proxy_only_if_behind_proxy": false }), ["media.peerconnection.enabled"]);
+  assert.deepEqual(webrtc({ "media.peerconnection.ice.proxy_only_if_behind_proxy": undefined }), ["media.peerconnection.enabled"]);
+  assert.deepEqual(webrtc({ "media.peerconnection.enabled": undefined, "media.peerconnection.ice.proxy_only_if_behind_proxy": undefined }),
+    ["media.peerconnection.enabled"]);
+});
+
+test("turning off WebRTC's proxy-only ICE takes VEIL offline", () => {
+  const { guard, io, set } = fakeBrowser();
+  guard.start();
+  assert.equal(io.offline, false);
+  set("media.peerconnection.ice.proxy_only_if_behind_proxy", false);
+  assert.equal(io.offline, true);
+  set("media.peerconnection.enabled", false);
+  assert.equal(io.offline, false);
+});
+
+test("the guard goes offline when the SOCKS port is cleared", () => {
+  const { guard, io, set, events } = fakeBrowser({ ...SAFE, "network.proxy.socks": "127.0.0.1", "network.proxy.socks_port": 9150 });
+  guard.start();
+  assert.equal(io.offline, false);
+  set("network.proxy.socks_port", 0);
+  assert.equal(io.offline, true);
+  assert.deepEqual(events.at(-1).problems.map(p => p.pref), ["network.proxy.socks_port"]);
+=======
   const tcp = { ...SAFE, "network.proxy.socks": "127.0.0.1", "network.proxy.socks_port": 9150 };
   assert.deepEqual(assess(n => tcp[n]), []);
   assert.deepEqual(assess(n => ({ ...SAFE, "network.proxy.socks": "\\\\.\\pipe\\tor-socks" })[n]), []);
@@ -62,6 +118,7 @@ test("a TCP SOCKS host without a usable port is unsafe: Gecko would connect dire
     const prefs = { ...SAFE, "network.proxy.socks": "127.0.0.1", "network.proxy.socks_port": port };
     assert.deepEqual(assess(n => prefs[n]).map(p => p.pref), ["network.proxy.socks_port"], String(port));
   }
+>>>>>>> origin/main
 });
 
 for (const [pref, bad] of [
@@ -168,6 +225,8 @@ test("fixing only one of two problems keeps VEIL offline", () => {
   assert.equal(b.io.offline, true);
   b.set("network.proxy.socks_port", 9150);
   b.set("network.proxy.socks", "127.0.0.1");
+  assert.equal(b.io.offline, true);              // no port yet: Firefox would go direct
+  b.set("network.proxy.socks_port", 9150);
   assert.equal(b.io.offline, false);
 });
 

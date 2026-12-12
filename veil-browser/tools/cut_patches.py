@@ -91,6 +91,33 @@ class Tree:
         msg = f"{subject}\n\n{body.strip()}\n\nVEIL-Tag: {tag}\nVEIL-Reason: {reason}\n"
         self.git("commit", "-q", "-F", "-", input=msg)
 
+    def apply_series(self, series) -> str:
+        """Run each patch function on the clean tree; return the base commit.
+
+        If one fails (an anchor upstream moved, a git error), the tree goes
+        back to the base commit with nothing left over, so it can be cut again
+        once the anchor is fixed (a half-cut tree would be refused as dirty, or
+        later anchors would match VEIL's own commits)."""
+        if self.git("status", "--porcelain").strip():
+            raise SystemExit(f"{self.path} has uncommitted changes")
+        base = self.git("rev-parse", "HEAD").strip()
+        try:
+            for _, fn in series:
+                fn(self)
+        except BaseException:
+            # The tree was clean, so every change and untracked file is ours.
+            self.git("reset", "-q", "--hard", base)
+            self.git("clean", "-q", "-fd")
+            raise
+        return base
+
+
+def git_error(exc: subprocess.CalledProcessError) -> str:
+    """git's own message for a failed git command, not a Python traceback."""
+    err = exc.stderr.decode("utf-8", "replace").strip() if isinstance(exc.stderr, bytes) else str(exc.stderr or "")
+    cmd = " ".join(a for a in exc.cmd[3:] if not a.startswith(("commit.", "core.", "i18n.")) and a != "-c")
+    return f"git {cmd} failed (exit {exc.returncode})" + (f":\n{err}" if err else "")
+
 
 # ---------------------------------------------------------------- component
 
@@ -151,8 +178,13 @@ def copy_home(t: Tree) -> None:
 # ---------------------------------------------------------------- patches
 
 def p0001_branding(t: Tree) -> None:
-    subprocess.run([sys.executable, "-I", str(ROOT / "veil-browser/branding/make_branding.py"), str(t.path)],
-                   check=True, capture_output=True)
+    done = subprocess.run([sys.executable, "-I", str(ROOT / "veil-browser/branding/make_branding.py"), str(t.path)],
+                          capture_output=True)
+    if done.returncode:
+        # make_branding's own one-line reason (rsvg-convert missing, upstream
+        # colour moved), not "git ... failed".
+        err = done.stderr.decode("utf-8", "replace").strip()
+        raise SystemExit(f"cut_patches: branding failed (exit {done.returncode})" + (f":\n{err}" if err else ""))
     t.commit("branding", "VEIL branding for the release channel", """
 Rebrand browser/branding/tb-release in place: tor-browser-build selects
 browser/branding/tb-<channel>, so no build-system change is needed.
@@ -418,14 +450,10 @@ SERIES = [
 def cut(tree: Path, out: Path) -> list[Path]:
     tree, out = tree.resolve(), out.resolve()
     t = Tree(tree)
-    if t.git("status", "--porcelain").strip():
-        raise SystemExit(f"{tree} has uncommitted changes")
-    base = t.git("rev-parse", "HEAD").strip()
+    base = t.apply_series(SERIES)
     # In a verified subset, the base commit names the upstream commit it holds.
     m = re.search(r"\(([0-9a-f]{40})\)", t.git("log", "-1", "--format=%s", base))
     upstream = m.group(1) if m else base
-    for number, fn in SERIES:
-        fn(t)
     out.mkdir(parents=True, exist_ok=True)
     for old in out.glob("*.patch"):
         old.unlink()
@@ -453,3 +481,7 @@ if __name__ == "__main__":
             print(p.name)
     except AnchorError as exc:
         sys.exit(f"cut_patches: upstream changed; fix the anchor:\n{exc}")
+    except subprocess.CalledProcessError as exc:
+        sys.exit(f"cut_patches: {git_error(exc)}")
+    except OSError as exc:
+        sys.exit(f"cut_patches: {exc}")

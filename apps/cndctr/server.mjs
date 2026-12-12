@@ -9,7 +9,7 @@
 // SCALVS.ai (asks on your behalf and posts the answer).
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { json, readBody, jsonStore, randomToken, listen } from "../../infinitum-common/http.mjs";
+import { json, readBody, jsonStore, randomToken, listen, runMain } from "../../infinitum-common/http.mjs";
 import { createInfinitumApp } from "../../infinitum-common/app-server.mjs";
 import { parseCommand, nextRun, describeSchedule, describeAction, validTimeZone, HELP } from "./commands.mjs";
 import { createAtRest } from "../../infinitum-common/store.mjs";
@@ -197,20 +197,31 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     }
     if (!due.length) return;
     trySave();
+    // The tasks are already taken: one that fails to run (an account whose
+    // notes or activity a hand-edited store made unusable) must not throw
+    // the rest of this pass away with it.
+    const attempt = async (acct, task, options) => {
+      try {
+        return await perform(acct, task, options);
+      } catch (err) {
+        console.error("[cndctr] a scheduled task failed:", err?.message || err);
+        return undefined;
+      }
+    };
     // Reminders and notes first: they must not wait behind questions to
     // SCALVS.ai, which can take a minute or more each.
-    for (const { acct, task } of due) if (task.action.type !== "ask") await perform(acct, task);
+    for (const { acct, task } of due) if (task.action.type !== "ask") await attempt(acct, task);
     trySave();
     // Questions a few at a time, so one account's slow answer doesn't hold up
     // everyone else's, without flooding SCALVS.ai.
     let asks = due.filter(({ task }) => task.action.type === "ask");
-    for (let attempt = 0; asks.length; attempt++) {
+    for (let round = 0; asks.length; round++) {
       // Their schedules have already moved on, so a rate-limited question
       // that isn't asked again here is never answered. The rest go first.
       const refused = [];
       const worker = async () => {
         for (let job = asks.shift(); job; job = asks.shift()) {
-          if (await perform(job.acct, job.task, { mayRetry: attempt < RATE_RETRIES }) === null) refused.push(job);
+          if (await attempt(job.acct, job.task, { mayRetry: round < RATE_RETRIES }) === null) refused.push(job);
         }
       };
       await Promise.all(Array.from({ length: Math.min(ASK_CONCURRENCY, asks.length) }, worker));
@@ -316,11 +327,18 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const port = Number(process.env.CNDCTR_PORT || 8402);
-  const { server } = createConductor({
-    publicUrl: process.env.CNDCTR_URL || `http://localhost:${port}`, issuer: process.env.CID_ISSUER || "http://localhost:8400",
-    clientSecret: process.env.CNDCTR_CLIENT_SECRET, dataDir: process.env.CNDCTR_DATA || path.join(HERE, "data"),
-    frameAncestors: process.env.FRAME_ANCESTORS || "'none'",
+  runMain("cndctr", async () => {
+    const port = Number(process.env.CNDCTR_PORT || 8402);
+    const conductor = createConductor({
+      publicUrl: process.env.CNDCTR_URL || `http://localhost:${port}`, issuer: process.env.CID_ISSUER || "http://localhost:8400",
+      clientSecret: process.env.CNDCTR_CLIENT_SECRET, dataDir: process.env.CNDCTR_DATA || path.join(HERE, "data"),
+      frameAncestors: process.env.FRAME_ANCESTORS || "'none'",
+    });
+    try {
+      console.log(`/CNDCTR/ on port ${await listen(conductor.server, port)}`);
+    } catch (err) {
+      conductor.stop();             // the scheduler would otherwise keep the process alive
+      throw err;
+    }
   });
-  listen(server, port).then(p => console.log(`/CNDCTR/ on port ${p}`));
 }

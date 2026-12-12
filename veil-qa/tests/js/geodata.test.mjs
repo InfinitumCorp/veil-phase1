@@ -139,6 +139,19 @@ test("plain, full, and regex rules stay local matches", () => {
   assert.equal(decide({ hostname: "tracker.test.extra", geosite, extraBlocking: true }).block, false);
 });
 
+test("a regex rule is compiled once; one JavaScript can't compile or that is too long is dropped", () => {
+  const geosite = parseGeoSite(siteList([
+    ["category-ads-all", 1, "^ad(?P<n>\\d)\\.test$"],
+    ["category-ads-all", 1, `^${"a".repeat(130)}$`],
+    ["category-ads-all", 1, "^ok\\.test$"],
+  ]));
+  const rules = geosite.lists.get("category-ads-all");
+  assert.deepEqual(rules.map(rule => rule.value), ["^ok\\.test$"]);
+  assert.ok(rules[0].re instanceof RegExp);
+  assert.equal(decide({ hostname: "ok.test", geosite, extraBlocking: true }).block, true);
+  assert.equal(decide({ hostname: "ad1.test", geosite, extraBlocking: true }).block, false);
+});
+
 test("geoip tags an IP literal and does not tag a name", () => {
   const geoip = parseGeoIp(GEOIP_US);
   const tagged = decide({ ip: "1.2.3.9", geoip, extraBlocking: true });
@@ -241,4 +254,40 @@ test("a fetched geosite cache keeps only the ad categories", { skip: !existsSync
 test("a truncated list is rejected and does not become a block", () => {
   assert.throws(() => parseGeoSite(Uint8Array.from([0x0a, 0x0f])), GeoDataError);
   assert.equal(decide({ hostname: "ads.example", geosite: { lists: new Map() }, extraBlocking: true }).block, false);
+});
+
+test("a regex that would backtrack badly in JavaScript is dropped (v2fly writes them for linear-time RE2)", () => {
+  const risky = [
+    "^(a+)+$", "^(a|aa)*$", "^(?:x*)+y$", "^([a-z0-9-]+\\.){2,}x$", "^(a?b)+$",
+    "^a*a*a*a*b$", "ad.*x.*\\.com", `^${"a?".repeat(18)}${"a".repeat(18)}$`, "^(a)\\1$", "^(?=a)a", "^(?!a)b", "^(?<=a)b", "^(?<n>a)\\k<n>$",
+  ];
+  const safe = [
+    "^(.+\\.)?ad[sx]?\\d*\\.example\\.com$",
+    "^adservice\\.google\\.([a-z]{2}|com?)(\\.[a-z]{2})?$",
+    "^a{2}(b+)?$", "ad.*\\.com", "^(?:ads|track)\\d{1,3}\\.test$", "^[(+*]+x$", "^a\\+{2,3}$",
+  ];
+  const geosite = parseGeoSite(siteList([...risky, ...safe].map(value => ["category-ads-all", 1, value])));
+  assert.deepEqual(geosite.lists.get("category-ads-all").map(rule => rule.value), safe);
+  // The classic one no longer stalls a check on a hostname a page chose.
+  const alone = parseGeoSite(siteList([["category-ads-all", 1, "^(a+)+$"]]));
+  const started = Date.now();
+  assert.equal(decide({ hostname: `${"a".repeat(40)}b`, geosite: alone, extraBlocking: true }).block, false);
+  assert.ok(Date.now() - started < 1000);
+  assert.equal(decide({ hostname: "ads7.example.com", geosite, extraBlocking: true }).block, true);
+  assert.equal(decide({ hostname: "adservice.google.co.uk", geosite, extraBlocking: true }).block, true);
+});
+
+test("a field key past 32 bits is not read as field 1", () => {
+  // Key 2^32 + 10 is field 536870913, wire 2. Cut to 32 bits it would be
+  // field 1, wire 2: a GeoSite entry smuggled in under an unknown field.
+  const key = [];
+  for (let v = 2n ** 32n + 10n; ; ) {
+    const b = Number(v & 0x7fn);
+    v >>= 7n;
+    if (v) key.push(b | 0x80); else { key.push(b); break; }
+  }
+  const entry = Buffer.concat([lengthDelimited(1, Buffer.from("category-ads")), lengthDelimited(2, domain(2, "ads.example"))]);
+  const smuggled = Buffer.concat([Buffer.from(key), varint(entry.length), entry]);
+  assert.equal(parseGeoSite(smuggled).lists.size, 0);
+  assert.equal(parseGeoSite(siteList([["category-ads", 2, "ads.example"]])).lists.size, 1);
 });

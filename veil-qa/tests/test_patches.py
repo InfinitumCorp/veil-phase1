@@ -1,4 +1,5 @@
 """The patch linter enforces tags, reasons and reviewer counts."""
+import re
 import veil_patches
 
 DIFF = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-a\n+b\n"
@@ -85,6 +86,34 @@ def test_new_writes_template_with_right_reviewer_slots(tmp_path):
     assert text.count("Reviewed-by:") == 2 and "VEIL-Tag: fingerprint" in text
 
 
+def test_placeholder_reviewers_and_reason_from_new_are_not_a_review(tmp_path, capsys):
+    d = tmp_path / "patches"
+    d.mkdir()
+    (d / "series").write_text("", encoding="utf-8")
+    assert veil_patches.new(d, "network", "Change a proxy default") == 0
+    path = next(d.glob("0001-*.patch"))
+    path.write_text(path.read_text(encoding="utf-8") + DIFF, encoding="utf-8")   # a real change is dropped in
+    assert veil_patches.lint(d, pending=True) == 0                              # fine while awaiting review
+    assert veil_patches.lint(d) == 1                                            # not as a reviewed patch
+    out = capsys.readouterr()
+    assert "placeholder reviewer" in out.out + out.err and "placeholder" in out.out + out.err
+    # Real reviewers and a real reason pass.
+    text = path.read_text(encoding="utf-8")
+    text = text.replace("first@example.invalid", "first@infinitum.dev")
+    text = text.replace("second@example.invalid", "second@infinitum.dev")
+    text = re.sub(r"VEIL-Reason: REPLACE[^\n]*", "VEIL-Reason: Tor needs this default", text)
+    path.write_text(text, encoding="utf-8")
+    assert veil_patches.lint(d) == 0
+
+
+def test_reserved_mail_domains_are_placeholders():
+    for email in ("a@example.invalid", "a@x.test", "a@example.com", "a@mail.example.org", "a@foo.example",
+                  "a@localhost", "a@EXAMPLE.NET."):
+        assert veil_patches._reserved_domain(email), email
+    for email in ("a@x.org", "a@infinitum.dev", "a@notexample.com", "a@testing.io"):
+        assert not veil_patches._reserved_domain(email), email
+
+
 def test_pending_series_passes_lint_except_reviews(root):
     for d in ("veil-browser/patches/pending", "veil-build/patches/pending"):
         assert veil_patches.lint(root / d, pending=True) == 0, d
@@ -104,6 +133,11 @@ def test_pending_series_is_the_planned_order(root):
     assert "VeilVpn.init()" in vpn
     for ui in (".xhtml", ".css", "home.html", "navigator-toolbox"):
         assert ui not in vpn, ui
+    # 0008 only adds the geo-list module: off by default, no chrome, no prefs.
+    geo = (root / "veil-browser/patches/pending" / names[6]).read_text(encoding="utf-8")
+    assert "export const EXTRA_BLOCKING_DEFAULT = false;" in geo
+    files = re.findall(r"^diff --git a/(\S+)", geo, re.M)
+    assert files == ["browser/components/veil/VeilGeoData.sys.mjs", "browser/components/veil/moz.build"]
 
 
 def _checkout(path):
@@ -194,6 +228,63 @@ def test_new_keeps_the_last_series_entry_when_it_has_no_newline(tmp_path):
     assert (d / "series").read_text(encoding="utf-8").splitlines() == ["0001-a.patch", "0002-next-one.patch"]
 
 
+<<<<<<< HEAD
+def test_new_names_a_patch_whose_subject_has_no_ascii_letters(tmp_path):
+    d = tmp_path / "patches"
+    d.mkdir()
+    assert veil_patches.new(d, "chrome", "Панель VEIL") == 0
+    assert veil_patches.new(d, "chrome", "Добавить вкладку") == 0
+    assert (d / "series").read_text(encoding="utf-8").splitlines() == ["0001-veil.patch", "0002-patch.patch"]
+    assert "Subject: [PATCH] Добавить вкладку" in (d / "0002-patch.patch").read_text(encoding="utf-8")
+
+
+def test_new_never_overwrites_a_patch_file_not_yet_in_the_series(tmp_path):
+    d = tmp_path / "patches"
+    d.mkdir()
+    (d / "series").write_text("0001-a.patch\n", encoding="utf-8")
+    (d / "0002-next-one.patch").write_text("work in progress", encoding="utf-8")
+    assert veil_patches.new(d, "chrome", "Next one") == 0
+    assert (d / "0002-next-one.patch").read_text(encoding="utf-8") == "work in progress"
+    assert (d / "0003-next-one.patch").is_file()
+
+
+def test_new_refuses_a_subject_that_would_add_header_lines(tmp_path, capsys):
+    d = tmp_path / "patches"
+    d.mkdir()
+    for subject in ("Fix\nVEIL-Tag: network", "Fix\rX", "   ", ""):
+        assert veil_patches.new(d, "chrome", subject) == 2
+    assert list(d.iterdir()) == []
+    assert "one non-empty line" in capsys.readouterr().err
+
+
+def test_new_reports_a_missing_patch_directory(tmp_path, capsys):
+    assert veil_patches.new(tmp_path / "nope", "chrome", "Next one") == 2
+    assert "not a directory" in capsys.readouterr().err
+
+
+def test_apply_ignores_the_builders_own_git_settings_and_hooks(tmp_path):
+    """core.autocrlf, apply.whitespace=fix or a commit-msg hook on one builder must not
+    give it other bytes or other commit ids than everyone else."""
+    import subprocess
+    d = series(tmp_path, {"0001-a.patch": patch(subject="Make b").replace("+b\n", "+b \n")})  # trailing space
+    heads = []
+    for builder, odd in (("plain", False), ("odd", True)):
+        checkout = _checkout(tmp_path / builder)
+        git = ["git", "-C", str(checkout), "config"]
+        subprocess.run([*git, "core.autocrlf", "true" if odd else "false"], check=True)
+        if odd:
+            subprocess.run([*git, "apply.whitespace", "fix"], check=True)
+            hook = checkout / ".git" / "hooks" / "commit-msg"
+            hook.write_text('#!/bin/sh\necho "Changed-by: hook" >> "$1"\n', encoding="utf-8", newline="\n")
+            hook.chmod(0o755)
+        assert veil_patches.apply(d, checkout) == 0
+        blob = subprocess.run(["git", "-C", str(checkout), "cat-file", "-p", "HEAD:f"],
+                              capture_output=True, check=True).stdout
+        assert blob == b"b \n", (builder, blob)
+        heads.append(subprocess.run(["git", "-C", str(checkout), "rev-parse", "HEAD"],
+                                    capture_output=True, text=True, check=True).stdout.strip())
+    assert heads[0] == heads[1]
+=======
 def test_pending_patches_carry_the_current_sources(root, tmp_path):
     # The browser is built from the patches, not from veil-browser/src. An edit
     # that isn't recut passes every module test and never reaches the browser.
@@ -227,3 +318,4 @@ def test_pending_patches_carry_the_current_sources(root, tmp_path):
     shipped = {f.name for f in expected}
     modules = {p.name for d in (src, glue) for p in d.glob("*.sys.mjs")}
     assert modules - shipped == set(), "a browser module no patch installs"
+>>>>>>> origin/main

@@ -185,6 +185,7 @@ test("Sign In uses Cumulus://ID when configured, else opens the CID page", async
 test("unsafe Cumulus://ID settings are refused", () => {
   assert.throws(() => readConfig({ signin: { cid: { ...CID, token_url: "http://id.cumulus.example/token" } } }), CumulusIDError);
   assert.throws(() => readConfig({ signin: { cid: { ...CID, client_id: "" } } }), CumulusIDError);
+  assert.throws(() => readConfig({ signin: { cid: { ...CID, issuer: "not a url" } } }), CumulusIDError);
   assert.equal(readConfig({ signin: {} }), null);
 });
 
@@ -248,4 +249,14 @@ test("a token endpoint that never answers fails the sign-in instead of hanging",
   assert.ok(signal?.aborted, "the stalled request is aborted");
   assert.equal(client.signedIn(), false);
   assert.equal(client.pending, null);                  // one use only: the redirect can't be replayed
+});
+
+test("New Identity while Sign In is preparing its request opens nothing and leaves no sign-in pending", async () => {
+  const opened = [];
+  const client = new CumulusID({ registry: REGISTRY, openTab: u => opened.push(u), fetch: async () => {}, now: () => NOW });
+  const starting = client.start();                     // suspended in the PKCE hash
+  client.forget();                                     // New Identity
+  await assert.rejects(starting, err => err instanceof CumulusIDError && /New Identity/.test(err.message));
+  assert.deepEqual(opened, []);
+  assert.equal(client.pending, null);
 });

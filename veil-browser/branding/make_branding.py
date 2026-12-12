@@ -33,8 +33,14 @@ MPL = ("# This Source Code Form is subject to the terms of the Mozilla Public\n"
 
 
 def render(svg: Path, size: int) -> Image.Image:
-    png = subprocess.run(["rsvg-convert", "-w", str(size), "-h", str(size), str(svg)],
-                         capture_output=True, check=True).stdout
+    try:
+        png = subprocess.run(["rsvg-convert", "-w", str(size), "-h", str(size), str(svg)],
+                             capture_output=True, check=True).stdout
+    except FileNotFoundError:
+        raise SystemExit("make_branding: rsvg-convert not found; install librsvg (librsvg2-bin on Debian/Ubuntu)")
+    except subprocess.CalledProcessError as exc:
+        detail = exc.stderr.decode("utf-8", "replace").strip() if exc.stderr else f"exit {exc.returncode}"
+        raise SystemExit(f"make_branding: rsvg-convert could not render {svg.name}: {detail}")
     return Image.open(io.BytesIO(png)).convert("RGBA")
 
 
@@ -163,7 +169,12 @@ def main() -> None:
     ap.add_argument("tree", type=Path)
     ap.add_argument("--channel", default="release", choices=sorted(NAMES))
     a = ap.parse_args()
-    for p in brand(a.tree, a.channel):
+    try:
+        written = brand(a.tree, a.channel)
+    except OSError as exc:
+        # An upstream file brand() edits is missing or unreadable.
+        raise SystemExit(f"make_branding: {exc}")
+    for p in written:
         print(p.relative_to(a.tree))
 
 

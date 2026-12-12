@@ -1,3 +1,4 @@
+import Network
 import SwiftUI
 import WebKit
 
@@ -97,17 +98,25 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDown
         self.identity = model.identityGeneration
     }
 
+    /// Loads need Tor ready AND this view's own data store proxied. A view
+    /// made while browsing was paused got a store with no proxy; once Tor is
+    /// up the model rebuilds the views, but an update pass can run first, and
+    /// that view must not load directly in the meantime.
+    private func mayLoad(_ webView: WKWebView) -> Bool {
+        model.gate.allowsLoads && !webView.configuration.websiteDataStore.proxyConfigurations.isEmpty
+    }
+
     func attach(_ webView: WKWebView, url: URL, generation: Int) {
         // An order given to this tab's earlier web view is not for this one.
         appliedOrder = model.tabOrder?.token ?? 0
-        guard model.gate.allowsLoads else { return }
+        guard mayLoad(webView) else { return }
         loadedGeneration = generation
         webView.load(URLRequest(url: url))
     }
 
     func loadIfNeeded(_ webView: WKWebView, url: URL, generation: Int) {
         guard generation != loadedGeneration else { return }
-        guard model.gate.allowsLoads else { return }
+        guard mayLoad(webView) else { return }
         loadedGeneration = generation
         webView.load(URLRequest(url: url))
     }
@@ -130,7 +139,12 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDown
             return
         }
         // targetFrame is nil for a new window, which opens as a tab (main frame).
-        let decision = model.decideNavigation(url, isMainFrame: navigationAction.targetFrame?.isMainFrame ?? true)
+        let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+        var decision = model.decideNavigation(url, isMainFrame: isMainFrame)
+        if case .allow = decision, !mayLoad(webView) { decision = .cancel }
+        // An upgraded address is loaded with webView.load, which replaces the
+        // whole page: an http iframe must not get to navigate the tab.
+        if case .redirect = decision, !isMainFrame { decision = .cancel }
         if navigationAction.shouldPerformDownload {
             // A download (<a download>) passes the same checks as a page:
             // https only, no local network, and only while Tor is ready.
@@ -141,6 +155,8 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDown
                 decisionHandler(.cancel)
             case .redirect(let replacement):
                 decisionHandler(.cancel)
+                // startDownload does not come back through this policy check.
+                guard mayLoad(webView) else { return }
                 webView.startDownload(using: URLRequest(url: replacement)) { [weak self] download in
                     download.delegate = self
                 }
