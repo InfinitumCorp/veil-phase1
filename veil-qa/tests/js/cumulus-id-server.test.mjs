@@ -461,7 +461,7 @@ test("with the at-rest key lost, a sealed account's email can't be taken by a se
   const count = () => Object.keys(JSON.parse(fs.readFileSync(path.join(dir, "users.json"), "utf8")).users).length;
   const close = s => { s.close(); s.closeAllConnections?.(); };
   const a = await serve(k => (k === "INF512_MASTER_KEY" ? key : undefined));
-  try { assert.equal((await signUp(a.base)).status, 302); } finally { close(a.s); }
+  try { assert.equal((await signUp(a.base)).status, 303); } finally { close(a.s); }
   assert.equal(count(), 1);
   const b = await serve(() => undefined);
   const quiet = console.error;
@@ -470,6 +470,11 @@ test("with the at-rest key lost, a sealed account's email can't be taken by a se
     const r = await signUp(b.base);
     assert.ok(r.status >= 500, `status ${r.status}`);
   } finally { console.error = quiet; close(b.s); }
+  assert.equal(count(), 1);
+  // With the key back, the original account still owns the email: a second
+  // sign-up is refused as a duplicate, and nothing new was written.
+  const c = await serve(k => (k === "INF512_MASTER_KEY" ? key : undefined));
+  try { assert.equal((await signUp(c.base)).status, 400); } finally { close(c.s); }
   assert.equal(count(), 1);
   fs.rmSync(dir, { recursive: true, force: true });
 });
