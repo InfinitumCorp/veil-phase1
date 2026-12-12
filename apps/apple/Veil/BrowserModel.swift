@@ -607,6 +607,21 @@ final class BrowserModel: ObservableObject {
         }
     }
 
+    /// "Open in a new tab" from the panel. The app opens without the prompt
+    /// still in its address (before the panel finished loading it was): the
+    /// question would otherwise go into history, and onto disk with it.
+    func openPanelInNewTab() {
+        guard let current = panel?.url else { return }
+        var url = current
+        if current.fragment?.hasPrefix("prompt=") == true,
+           var parts = URLComponents(url: current, resolvingAgainstBaseURL: false) {
+            parts.fragment = nil
+            url = parts.url ?? current
+        }
+        panel = nil
+        openURL(url, newTab: true)
+    }
+
     /// A panel address carries its command in the fragment. Once the app has
     /// loaded, forget it: a rebuilt web view (new circuit, rotated iPad) would
     /// otherwise send the same command again.

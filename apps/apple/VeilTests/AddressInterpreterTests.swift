@@ -344,6 +344,20 @@ final class AddressInterpreterTests: XCTestCase {
     }
 
     @MainActor
+    func testOpeningThePanelInATabLeavesThePromptOut() throws {
+        let (registry, json) = try fixtureRegistry()
+        let model = makeModel(registry: registry, json: json)
+        model.addressText = "@scalvs a private question"
+        model.submitAddress()
+        XCTAssertEqual(model.panel?.url.fragment?.removingPercentEncoding, "prompt=a private question")
+        model.openPanelInNewTab()
+        XCTAssertNil(model.panel)
+        XCTAssertEqual(model.tabs.count, 2)
+        XCTAssertEqual(model.selected.url?.absoluteString, "https://apps.example/scalus")
+        XCTAssertFalse(model.addressText.contains("private"))
+    }
+
+    @MainActor
     func testArrowKeysMoveSuggestionsOnlyWhenThereAreSome() throws {
         let (registry, json) = try fixtureRegistry()
         let model = makeModel(registry: registry, json: json)

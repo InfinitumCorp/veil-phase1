@@ -13,10 +13,7 @@ struct SidePanel: View {
                     .accessibilityHidden(false)
                 Spacer()
                 panelButton("Open in a new tab", icon: .external) {
-                    guard let panel = model.panel else { return }
-                    let url = panel.url
-                    model.panel = nil
-                    model.openURL(url, newTab: true)
+                    model.openPanelInNewTab()
                 }
                 panelButton("Close panel", icon: .close) {
                     model.panel = nil
