@@ -106,7 +106,10 @@ export function createAtRest({ env = k => process.env[k], product, log = console
       } catch {
         // Wrong key for this environment can't be told apart from corruption;
         // surface it rather than silently serving nothing.
-        throw new Error(`[inf512] cannot open sealed value (${product}/${purpose}/${recordId})`);
+        // code: callers must not mistake it for a damaged record and drop it
+        // (a wrong key in the environment would then delete every sealed value).
+        throw Object.assign(new Error(`[inf512] cannot open sealed value (${product}/${purpose}/${recordId})`),
+          { code: "INF512_OPEN" });
       }
     },
   };

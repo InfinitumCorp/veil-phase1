@@ -75,7 +75,13 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
       try {
         return !!task && typeof task === "object" && typeof task.action?.type === "string" &&
                typeof describeAction(openTask(task).action) === "string" && typeof describeSchedule(task.schedule, acct.tz) === "string";
-      } catch { return false; }
+      } catch (err) {
+        // Sealed text that this environment's key can't open is not damage:
+        // dropping it would delete every task under a mistyped or rotated
+        // INF512_MASTER_KEY. Fail the request instead and keep the store.
+        if (err?.code === "INF512_OPEN") throw err;
+        return false;
+      }
     };
     const kept = acct.tasks.filter(readable);
     for (let n = acct.tasks.length - kept.length; n > 0; n--) {
@@ -180,6 +186,12 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
       for (const task of [...acct.tasks]) {
         if (!task || typeof task !== "object") { acct.tasks = acct.tasks.filter(x => x !== task); continue; }
         if (task.next === null || !(task.next <= t)) continue;
+        // Its text must open before it is taken: a one-off task leaves the
+        // list when taken, so one the key can't open would be lost. It stays
+        // due, untouched, until the right key is back.
+        try { openTask(task); } catch (err) {
+          if (err?.code === "INF512_OPEN") { console.error("[cndctr] skipped a due task:", err.message); continue; }
+        }
         try {
           if (!task.action || typeof task.action.type !== "string") throw new Error("task has no readable action");
           task.next = task.schedule?.type === "once" ? null : nextRun(task.schedule, t, acct.tz);
