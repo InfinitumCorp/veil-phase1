@@ -46,7 +46,6 @@ export const RULES = Object.freeze([
     why: "a Tor SOCKS proxy must be configured",
   },
   {
-<<<<<<< HEAD
     // Firefox uses the SOCKS proxy only if it has a port (1-65535) or is a
     // local socket: a "file:" path on Unix, a \\.\pipe\ name on Windows.
     // Anything else, such as "127.0.0.1" with the default port 0, is skipped
@@ -59,14 +58,6 @@ export const RULES = Object.freeze([
       return (Number.isInteger(v) && v >= 1 && v <= 65535) || isLocalSocket(host, ctx.platform);
     },
     why: "the Tor SOCKS proxy needs a port (or a local socket path)",
-=======
-    // Gecko uses the SOCKS proxy only with a port, or when the "host" is a
-    // Unix socket or named pipe (which has none). Otherwise it connects
-    // directly.
-    pref: "network.proxy.socks_port",
-    ok: (v, read) => socksPortUsable(v, read("network.proxy.socks")),
-    why: "Tor's SOCKS port must be set",
->>>>>>> origin/main
   },
   {
     pref: "network.proxy.socks_version",
@@ -167,11 +158,7 @@ export function assess(readPref, { platform } = {}) {
     }
     let ok = false;
     try {
-<<<<<<< HEAD
       ok = typeof value !== "symbol" && rule.ok(value, ctx);
-=======
-      ok = typeof value !== "symbol" && rule.ok(value, readPref);
->>>>>>> origin/main
     } catch {
       ok = false;
     }

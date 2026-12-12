@@ -117,9 +117,8 @@ def test_reserved_mail_domains_are_placeholders():
 def test_pending_series_passes_lint_except_reviews(root):
     for d in ("veil-browser/patches/pending", "veil-build/patches/pending"):
         assert veil_patches.lint(root / d, pending=True) == 0, d
-    # The browser series has its reviewers. The build series is still short one.
-    assert veil_patches.lint(root / "veil-browser/patches/pending") == 0
-    assert veil_patches.lint(root / "veil-build/patches/pending") == 1
+        # ...and is not accepted as a reviewed series: nobody has reviewed it yet.
+        assert veil_patches.lint(root / d) == 1, d
 
 
 def test_pending_series_is_the_planned_order(root):
@@ -228,7 +227,6 @@ def test_new_keeps_the_last_series_entry_when_it_has_no_newline(tmp_path):
     assert (d / "series").read_text(encoding="utf-8").splitlines() == ["0001-a.patch", "0002-next-one.patch"]
 
 
-<<<<<<< HEAD
 def test_new_names_a_patch_whose_subject_has_no_ascii_letters(tmp_path):
     d = tmp_path / "patches"
     d.mkdir()
@@ -284,7 +282,6 @@ def test_apply_ignores_the_builders_own_git_settings_and_hooks(tmp_path):
         heads.append(subprocess.run(["git", "-C", str(checkout), "rev-parse", "HEAD"],
                                     capture_output=True, text=True, check=True).stdout.strip())
     assert heads[0] == heads[1]
-=======
 def test_pending_patches_carry_the_current_sources(root, tmp_path):
     # The browser is built from the patches, not from veil-browser/src. An edit
     # that isn't recut passes every module test and never reaches the browser.
@@ -318,4 +315,3 @@ def test_pending_patches_carry_the_current_sources(root, tmp_path):
     shipped = {f.name for f in expected}
     modules = {p.name for d in (src, glue) for p in d.glob("*.sys.mjs")}
     assert modules - shipped == set(), "a browser module no patch installs"
->>>>>>> origin/main

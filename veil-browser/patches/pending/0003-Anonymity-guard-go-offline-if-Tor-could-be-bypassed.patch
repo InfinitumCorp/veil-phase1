@@ -15,17 +15,10 @@ VEIL-Tag: network
 VEIL-Reason: VEIL is always anonymous: a weakened Tor setting must stop traffic, not leak it
 ---
  browser/components/BrowserGlue.sys.mjs        |   6 +
-<<<<<<< HEAD
- .../veil/VeilAnonymityGuard.sys.mjs           | 267 ++++++++++++++++++
+ .../veil/VeilAnonymityGuard.sys.mjs           | 279 ++++++++++++++++++
  browser/components/veil/VeilBrowser.sys.mjs   |   2 +
  browser/components/veil/moz.build             |   1 +
- 4 files changed, 276 insertions(+)
-=======
- .../veil/VeilAnonymityGuard.sys.mjs           | 236 ++++++++++++++++++
- browser/components/veil/VeilBrowser.sys.mjs   |   2 +
- browser/components/veil/moz.build             |   1 +
- 4 files changed, 245 insertions(+)
->>>>>>> origin/main
+ 4 files changed, 288 insertions(+)
  create mode 100644 browser/components/veil/VeilAnonymityGuard.sys.mjs
 
 diff --git a/browser/components/BrowserGlue.sys.mjs b/browser/components/BrowserGlue.sys.mjs
@@ -47,17 +40,10 @@ index 13112da9038f621cdbbefa7ce5fa50a5e3b7ce81..7c65e5b0ab013f24057ea95c758e3021
      try {
 diff --git a/browser/components/veil/VeilAnonymityGuard.sys.mjs b/browser/components/veil/VeilAnonymityGuard.sys.mjs
 new file mode 100644
-<<<<<<< HEAD
-index 0000000000000000000000000000000000000000..c202cdf173b5736465a313795a00897d0e5357cc
+index 0000000000000000000000000000000000000000..8ff1b0fd96faab7f6680fad12af9308049121a47
 --- /dev/null
 +++ b/browser/components/veil/VeilAnonymityGuard.sys.mjs
-@@ -0,0 +1,267 @@
-=======
-index 0000000000000000000000000000000000000000..a3e8291807710af2be92c3c7ea9971cc2a00edf9
---- /dev/null
-+++ b/browser/components/veil/VeilAnonymityGuard.sys.mjs
-@@ -0,0 +1,236 @@
->>>>>>> origin/main
+@@ -0,0 +1,279 @@
 +/* VEIL anonymity guard: VEIL is always anonymous.
 + *
 + * VEIL has one workspace and every connection goes over Tor. This module
@@ -106,7 +92,6 @@ index 0000000000000000000000000000000000000000..a3e8291807710af2be92c3c7ea9971cc
 +    why: "a Tor SOCKS proxy must be configured",
 +  },
 +  {
-<<<<<<< HEAD
 +    // Firefox uses the SOCKS proxy only if it has a port (1-65535) or is a
 +    // local socket: a "file:" path on Unix, a \\.\pipe\ name on Windows.
 +    // Anything else, such as "127.0.0.1" with the default port 0, is skipped
@@ -119,14 +104,6 @@ index 0000000000000000000000000000000000000000..a3e8291807710af2be92c3c7ea9971cc
 +      return (Number.isInteger(v) && v >= 1 && v <= 65535) || isLocalSocket(host, ctx.platform);
 +    },
 +    why: "the Tor SOCKS proxy needs a port (or a local socket path)",
-=======
-+    // Gecko uses the SOCKS proxy only with a port, or when the "host" is a
-+    // Unix socket or named pipe (which has none). Otherwise it connects
-+    // directly.
-+    pref: "network.proxy.socks_port",
-+    ok: (v, read) => socksPortUsable(v, read("network.proxy.socks")),
-+    why: "Tor's SOCKS port must be set",
->>>>>>> origin/main
 +  },
 +  {
 +    pref: "network.proxy.socks_version",
@@ -227,11 +204,7 @@ index 0000000000000000000000000000000000000000..a3e8291807710af2be92c3c7ea9971cc
 +    }
 +    let ok = false;
 +    try {
-<<<<<<< HEAD
 +      ok = typeof value !== "symbol" && rule.ok(value, ctx);
-=======
-+      ok = typeof value !== "symbol" && rule.ok(value, readPref);
->>>>>>> origin/main
 +    } catch {
 +      ok = false;
 +    }
@@ -351,7 +324,7 @@ index 0000000000000000000000000000000000000000..a3e8291807710af2be92c3c7ea9971cc
 +  },
 +};
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
-index d1beec12f08eaf994ca73ae76a14ea87139aedc9..827820a1e6ef00c0e906b9ef8fcad3b1740ba306 100644
+index 7186992a44035866b2ca197d8c96e7b578f47d9e..e1e45e86e1ab06ac55d02923d72a56e4693f28d5 100644
 --- a/browser/components/veil/VeilBrowser.sys.mjs
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
 @@ -17,6 +17,7 @@

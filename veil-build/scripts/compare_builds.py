@@ -38,23 +38,6 @@ def read_sums(path: Path) -> dict[str, str]:
     return sums
 
 
-def altered_files(directory: Path, sums: dict[str, str]) -> list[str]:
-    """Artifacts lying beside sha256sums.txt that no longer match it. Matching
-    sum files prove nothing about a file that was changed or replaced since."""
-    altered = []
-    for name, digest in sorted(sums.items()):
-        path = directory / name
-        if not path.is_file():
-            continue            # the sums and pin alone may have been sent over
-        h = hashlib.sha256()
-        with path.open("rb") as fh:
-            for chunk in iter(lambda: fh.read(1 << 20), b""):
-                h.update(chunk)
-        if h.hexdigest() != digest:
-            altered.append(str(path))
-    return altered
-
-
 def read_pin(path: Path) -> dict[str, str]:
     pin: dict[str, str] = {}
     for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
@@ -100,16 +83,12 @@ def stale_sums(directory: Path, sums: dict[str, str]) -> list[str]:
 
 def compare(a: Path, b: Path) -> dict:
     report: dict = {"identical": False, "pin_mismatch": {}, "only_a": [],
-<<<<<<< HEAD
                     "only_b": [], "differ": [], "matched": 0,
                     "stale_a": [], "stale_b": [], "unverified": []}
 
     # One builder's output compared with itself proves nothing.
     if a.resolve() == b.resolve():
         raise ValueError(f"{a} and {b} are the same directory; compare two builders' outputs")
-=======
-                    "only_b": [], "differ": [], "altered": [], "matched": 0}
->>>>>>> origin/main
 
     pin_a, pin_b = read_pin(a / "pin.lock"), read_pin(b / "pin.lock")
     for key in sorted(set(pin_a) | set(pin_b)):
@@ -121,11 +100,7 @@ def compare(a: Path, b: Path) -> dict:
                             if pin.get("upstream_verified", "yes") != "yes"]
 
     sums_a, sums_b = read_sums(a / "sha256sums.txt"), read_sums(b / "sha256sums.txt")
-<<<<<<< HEAD
     report["stale_a"], report["stale_b"] = stale_sums(a, sums_a), stale_sums(b, sums_b)
-=======
-    report["altered"] = altered_files(a, sums_a) + altered_files(b, sums_b)
->>>>>>> origin/main
     report["only_a"] = sorted(set(sums_a) - set(sums_b))
     report["only_b"] = sorted(set(sums_b) - set(sums_a))
     for name in sorted(set(sums_a) & set(sums_b)):
@@ -136,13 +111,8 @@ def compare(a: Path, b: Path) -> dict:
 
     report["identical"] = (not report["pin_mismatch"] and not report["only_a"]
                            and not report["only_b"] and not report["differ"]
-<<<<<<< HEAD
                            and not report["stale_a"] and not report["stale_b"]
                            and not report["unverified"] and report["matched"] > 0)
-=======
-                           and not report["altered"]
-                           and report["matched"] > 0)
->>>>>>> origin/main
     return report
 
 
@@ -170,16 +140,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"ONLY IN B    {n}")
         for n in report["differ"]:
             print(f"DIFFERS      {n}")
-<<<<<<< HEAD
         for side in ("a", "b"):
             for n in report[f"stale_{side}"]:
                 print(f"NOT AS SUMMED {side.upper()}: {n}")
         for side in report["unverified"]:
             print(f"UNVERIFIED   {side.upper()}: built with upstream_verified=no")
-=======
-        for n in report["altered"]:
-            print(f"ALTERED      {n} no longer matches its sha256sums.txt")
->>>>>>> origin/main
         verdict = "REPRODUCIBLE" if report["identical"] else "NOT REPRODUCIBLE"
         print(f"{verdict}: {report['matched']} artifact(s) matched")
     return 0 if report["identical"] else 1

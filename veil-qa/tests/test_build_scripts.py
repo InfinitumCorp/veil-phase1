@@ -213,7 +213,6 @@ def test_build_refuses_an_artifact_named_like_its_own_files(root, tmp_path):
     assert r.returncode == 1 and "sha256sums.txt" in r.stderr, r.stdout + r.stderr
 
 
-<<<<<<< HEAD
 def test_registry_commit_date_does_not_depend_on_the_builders_time_zone(root, tmp_path):
     """bootstrap.sh dates the registry commit like the commit below it, so every
     builder records the same VEIL commit id. The date must carry that commit's
@@ -256,7 +255,6 @@ def test_build_target_must_match_a_whole_make_target(root, tmp_path):
         'echo "built $3 $RANDOM" > "$2/release/veil-$3.tar.xz"\n', encoding="utf-8", newline="\n")
     r = run(root / "veil-build" / "build.sh", env, "linux-x86_64")
     assert r.returncode == 0, r.stderr
-=======
 def _stub_upstreams(root, tmp_path):
     """A copy of VEIL whose upstreams are two tiny local repositories."""
     conf_values = {}
@@ -315,4 +313,3 @@ def test_a_failed_bootstrap_leaves_no_old_pin(root, tmp_path):
     r = run(copy / "veil-build" / "bootstrap.sh", {"WORK_DIR": str(work)}, "--skip-verify")
     assert r.returncode != 0
     assert not (work / "pin.lock").exists()
->>>>>>> origin/main

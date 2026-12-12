@@ -85,7 +85,6 @@ def test_empty_pin_value_is_bad_input(tmp_path):
     assert compare_builds.main([str(a), str(b)]) == 2
 
 
-<<<<<<< HEAD
 def test_a_directory_compared_with_itself_is_bad_input(tmp_path):
     a = builder(tmp_path, "a", {"x": H1})
     assert compare_builds.main([str(a), str(a)]) == 2
@@ -114,7 +113,6 @@ def test_builds_from_unverified_upstream_do_not_pass_gate_1(tmp_path):
     c = builder(tmp_path, "c", {"x": H1}, pin=PIN + "upstream_verified=yes\n")
     d = builder(tmp_path, "d", {"x": H1}, pin=PIN + "upstream_verified=yes\n")
     assert compare_builds.compare(c, d)["identical"]
-=======
 def test_an_artifact_changed_after_hashing_fails(tmp_path):
     # The two sum files agree, but one builder's file is no longer the one hashed.
     good = hashlib.sha256(b"browser").hexdigest()
@@ -125,6 +123,5 @@ def test_an_artifact_changed_after_hashing_fails(tmp_path):
     assert compare_builds.compare(a, b)["identical"]
     (b / "x.tar.xz").write_bytes(b"swapped")
     report = compare_builds.compare(a, b)
-    assert not report["identical"] and report["altered"] == [str(b / "x.tar.xz")]
+    assert not report["identical"] and report["stale_b"] == ["x.tar.xz"]
     assert compare_builds.main([str(a), str(b)]) == 1
->>>>>>> origin/main

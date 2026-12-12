@@ -404,7 +404,7 @@ test("a task whose account's notes can't be written doesn't lose other accounts'
   other.tz = "UTC";
   await c.run(acct, "in 1 minute note broken");
   await c.run(other, "in 1 minute remind me to drink water");
-  acct.notes = "not a list";                                    // hand-edited store
+  acct.notes = Object.freeze([]);                               // notes that cannot be written
   clock.t += 60_000;
   const errors = [];
   const original = console.error;

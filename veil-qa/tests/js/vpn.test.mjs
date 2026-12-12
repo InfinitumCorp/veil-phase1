@@ -1190,7 +1190,6 @@ test("the directory row the tunnel can dial wins over one listed first without a
   assert.throws(() => planEndpoint({ read, directory: none }), err => err.code === "need-address");
 });
 
-<<<<<<< HEAD
 test("a Shadowsocks 2022 reply that echoes another salt, is out of time, or was altered is refused", async () => {
   const key = new Uint8Array(32);
   crypto.getRandomValues(key);
@@ -1296,7 +1295,7 @@ test("Tor's own proxy setting survives a session that ended with the VPN's proxy
     await first.noteCredential({ username: "veil", password: "from-login" });
     assert.equal(first.activated, true);
     assert.equal(tor.current.host, "127.0.0.1");
-    assert.deepEqual(vpn.decodeSavedTor(prefs.values["veil.vpn.saved_tor_proxy"]), original);
+    assert.deepEqual(vpn.decodeSavedTor(prefs.values["veil.vpn.saved_proxy"]), original);
   } finally {
     closeAll(binder.servers);
   }
@@ -1307,7 +1306,7 @@ test("Tor's own proxy setting survives a session that ended with the VPN's proxy
                                          connect: async () => { throw new Error("no"); } });
   await second.start();
   assert.deepEqual(tor.current, original);
-  assert.equal(prefs.values["veil.vpn.saved_tor_proxy"], "");
+  assert.equal(prefs.values["veil.vpn.saved_proxy"], "");
   // Session 3: nothing left to restore, nothing written.
   const writes = prefs.writes.length;
   const third = new VeilVpnController({ prefs, tor, listen: async () => { throw new Error("no"); },
@@ -1318,12 +1317,14 @@ test("Tor's own proxy setting survives a session that ended with the VPN's proxy
 });
 
 test("a saved Tor proxy pref that is damaged is ignored", () => {
-  for (const bad of [undefined, "", "{", "[]", "1", '{"host":"","port":1}', '{"host":"a","port":0}', '{"host":"a","port":"80"}']) {
+  for (const bad of [undefined, "", "{", "[]", "1", "null", '{"host":"h","port":80}', '{"proxy":1}',
+                     '{"proxy":{"host":"","port":1}}', '{"proxy":{"host":"a","port":0}}', '{"proxy":{"host":"a","port":"80"}}']) {
     assert.equal(vpn.decodeSavedTor(bad), undefined, String(bad));
   }
-  assert.equal(vpn.decodeSavedTor("null"), null);
-  assert.deepEqual(vpn.decodeSavedTor('{"host":"h","port":80}'), { host: "h", port: 80, type: 1, username: "", password: "" });
-=======
+  assert.equal(vpn.decodeSavedTor('{"proxy":null}'), null);
+  assert.deepEqual(vpn.decodeSavedTor('{"proxy":{"host":"h","port":80}}'), { host: "h", port: 80, type: 1, username: "", password: "" });
+});
+
 // A controller whose node is never dialed: bringing the bridge up only listens.
 function idleController(prefs, tor, extra = {}) {
   let port = 40000;
@@ -1530,5 +1531,4 @@ test("dropping a bridge's sessions closes them and leaves it listening", async (
     bridge.close();
     closeAll(binder.servers);
   }
->>>>>>> origin/main
 });

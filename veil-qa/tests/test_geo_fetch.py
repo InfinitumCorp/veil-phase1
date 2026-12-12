@@ -213,7 +213,6 @@ def test_a_misshapen_dataset_field_is_a_verify_error_not_a_traceback(tmp_path, f
         fetch_geo.load_lock(lock)
 
 
-<<<<<<< HEAD
 def test_a_failed_write_publishes_neither_file(tmp_path):
     # Both datasets verify, but the second cannot be written (here a stray
     # directory where its partial goes): the old pair must stay as it was,
@@ -234,12 +233,11 @@ def test_a_failed_write_publishes_neither_file(tmp_path):
     (tmp_path / "geoip.dat").write_bytes(b"old geoip")
     (tmp_path / "geosite.dat").write_bytes(b"old geosite")
     (tmp_path / ".geosite.dat.partial").mkdir()
-    with pytest.raises(OSError):
+    with pytest.raises(fetch_geo.VerifyError, match="could not write the cache"):
         fetch_geo.install(local, tmp_path, read_tiny)
     assert (tmp_path / "geoip.dat").read_bytes() == b"old geoip"
     assert (tmp_path / "geosite.dat").read_bytes() == b"old geosite"
     assert not (tmp_path / ".geoip.dat.partial").exists()
-=======
 def test_a_failed_write_changes_nothing(tmp_path, monkeypatch):
     lock = json.loads(json.dumps(fetch_geo.load_lock(fetch_geo.DEFAULT_LOCK)))
     tiny = {"geoip.dat": b"g", "dlc.dat": b"s"}
@@ -267,4 +265,3 @@ def test_a_failed_write_changes_nothing(tmp_path, monkeypatch):
         fetch_geo.install(lock, tmp_path, read)
     assert [p.name for p in tmp_path.iterdir()] == ["geoip.dat"]
     assert (tmp_path / "geoip.dat").read_bytes() == b"old"
->>>>>>> origin/main

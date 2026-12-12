@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -13,7 +14,10 @@ const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 
 function run(script, env) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [path.join(ROOT, script)], { env: { ...process.env, ...env } });
+    // A throwaway at-rest key, so the "no INF512_MASTER_KEY" warning is not
+    // the first line and the error under test is the only one.
+    const atRest = { INF512_MASTER_KEY: crypto.randomBytes(64).toString("hex") };
+    const child = spawn(process.execPath, [path.join(ROOT, script)], { env: { ...process.env, ...atRest, ...env } });
     let stderr = "";
     child.stderr.on("data", d => { stderr += d; });
     const timer = setTimeout(() => { child.kill(); reject(new Error(`${script} still running after 20 s:\n${stderr}`)); }, 20000);
