@@ -83,6 +83,25 @@ test("a JSON body must be an object: null, numbers and arrays are a 400, not a h
   } finally { await new Promise(r => server.close(r)); }
 });
 
+test("media types are read case-insensitively: \"Application/JSON\" and an upper-case form type are bodies too", async () => {
+  const server = createApp({ name: "t", log: false, routes: [
+    { method: "POST", path: "/echo", handler: async (req, res) => {
+      const body = await readBody(req);
+      json(res, 200, { name: body.name ?? null });
+    } },
+  ] });
+  await new Promise(r => server.listen(0, "127.0.0.1", r));
+  const port = server.address().port;
+  try {
+    const post = (type, body) => fetch(`http://127.0.0.1:${port}/echo`, { method: "POST", headers: { "Content-Type": type }, body });
+    for (const type of ["Application/JSON", "APPLICATION/JSON; charset=UTF-8", " application/json ;charset=utf-8"]) {
+      assert.deepEqual(await (await post(type, '{"name":"a"}')).json(), { name: "a" }, type);
+    }
+    assert.deepEqual(await (await post("Application/X-WWW-Form-Urlencoded", "name=b")).json(), { name: "b" });
+    assert.deepEqual(await (await post("text/plain", '{"name":"c"}')).json(), { name: null });
+  } finally { await new Promise(r => server.close(r)); }
+});
+
 test("a damaged JSON store stops the service instead of being replaced by an empty one", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "veil-store-"));
   try {

@@ -38,6 +38,14 @@ export function cookie(name, value, { maxAge, path: p = "/", httpOnly = true, sa
   return c;
 }
 
+/**
+ * The request's media type without parameters, lower-cased: media types are
+ * case-insensitive (RFC 9110 8.3.1), so "Application/JSON" is JSON too.
+ */
+export function mediaType(req) {
+  return String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+}
+
 export async function readBody(req) {
   const chunks = [];
   let size = 0;
@@ -47,7 +55,7 @@ export async function readBody(req) {
     chunks.push(chunk);
   }
   const raw = Buffer.concat(chunks).toString("utf8");
-  const type = String(req.headers["content-type"] || "").split(";")[0].trim();
+  const type = mediaType(req);
   if (type === "application/json") {
     let parsed;
     try { parsed = JSON.parse(raw || "{}"); } catch { throw Object.assign(new Error("bad JSON"), { status: 400 }); }

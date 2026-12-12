@@ -10,7 +10,7 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { json, readBody, listen } from "../../infinitum-common/http.mjs";
+import { json, readBody, mediaType, listen } from "../../infinitum-common/http.mjs";
 import { createInfinitumApp } from "../../infinitum-common/app-server.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -148,7 +148,7 @@ export function createScalvs({ publicUrl, issuer, clientSecret, dataDir, frameAn
       { method: "GET", path: "/api/status", handler: (req, res) => json(res, 200, { model: apiKey ? model : null }) },
       { method: "POST", path: "/api/ask", handler: async (req, res, ctx) => {
         // JSON only: browsers can't send this cross-site without CORS, which we never grant.
-        if (!String(req.headers["content-type"] || "").startsWith("application/json")) return json(res, 415, { error: "Send JSON." });
+        if (mediaType(req) !== "application/json") return json(res, 415, { error: "Send JSON." });
         const fromService = tokenMatches(req.headers["x-service-token"], serviceToken);   // /CNDCTR/ asking on a user's behalf
         const who = clientKey(req, { user: auth.user(ctx), fromService, trustProxy });
         if (limited(who)) return json(res, 429, { error: "Too many questions. Wait a minute and try again." });

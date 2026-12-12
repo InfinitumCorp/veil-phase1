@@ -55,6 +55,13 @@ test("the SCALVS.ai server answers anonymous questions and refuses non-JSON post
     assert.match((await ok.json()).notice, /model/);
     const form = await fetch(`http://127.0.0.1:${port}/api/ask`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "messages=x" });
     assert.equal(form.status, 415);
+    // Media types are case-insensitive; a lookalike type is still not JSON.
+    const upper = await fetch(`http://127.0.0.1:${port}/api/ask`, { method: "POST", headers: { "Content-Type": "Application/JSON; charset=UTF-8" },
+      body: JSON.stringify({ messages: [{ role: "user", content: "hello" }] }) });
+    assert.equal(upper.status, 200);
+    const lookalike = await fetch(`http://127.0.0.1:${port}/api/ask`, { method: "POST", headers: { "Content-Type": "application/jsonp" },
+      body: JSON.stringify({ messages: [{ role: "user", content: "hello" }] }) });
+    assert.equal(lookalike.status, 415);
     const page = await fetch(`http://127.0.0.1:${port}/`);
     assert.match(await page.text(), /SCALVS\.ai/);
     assert.match(page.headers.get("content-security-policy"), /script-src 'self'/);
@@ -174,6 +181,10 @@ test("running commands needs a Cumulus://ID sign-in", async () => {
   try {
     const r = await fetch(`http://127.0.0.1:${port}/api/command`, { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"text":"help"}' });
     assert.equal(r.status, 401);
+    // An upper-case JSON type is JSON (so it reaches the sign-in check); a lookalike is not.
+    const post = type => fetch(`http://127.0.0.1:${port}/api/command`, { method: "POST", headers: { "Content-Type": type }, body: '{"text":"help"}' });
+    assert.equal((await post("APPLICATION/JSON")).status, 401);
+    assert.equal((await post("application/json-seq")).status, 415);
     const state = await (await fetch(`http://127.0.0.1:${port}/api/state`)).json();
     assert.equal(state.user, null);
   } finally { c.server.close(); }

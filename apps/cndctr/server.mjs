@@ -9,7 +9,7 @@
 // SCALVS.ai (asks on your behalf and posts the answer).
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { json, readBody, jsonStore, randomToken, listen } from "../../infinitum-common/http.mjs";
+import { json, readBody, mediaType, jsonStore, randomToken, listen } from "../../infinitum-common/http.mjs";
 import { createInfinitumApp } from "../../infinitum-common/app-server.mjs";
 import { parseCommand, nextRun, describeSchedule, describeAction, validTimeZone, HELP } from "./commands.mjs";
 
@@ -270,7 +270,7 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
         json(res, 200, user ? { user, ...view(account(user.sub)) } : { user: null });
       } },
       { method: "POST", path: "/api/command", handler: async (req, res, ctx) => {
-        if (!String(req.headers["content-type"] || "").startsWith("application/json")) return json(res, 415, { error: "Send JSON." });
+        if (mediaType(req) !== "application/json") return json(res, 415, { error: "Send JSON." });
         const user = auth.user(ctx);
         if (!user) return json(res, 401, { error: "Sign in with Cumulus://ID to run commands." });
         // Errors are JSON with the reason: the panel shows `error`, and a
