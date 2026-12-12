@@ -553,6 +553,11 @@ test("/CNDCTR/ under the wrong INF512_MASTER_KEY keeps sealed tasks instead of d
   const a = start(keyA);
   await a.run(a.account("user-1"), "in 10 minutes note buy milk");
   await a.run(a.account("user-1"), "every day at 9 remind me to plan the day");
+  // run() alone doesn't write the store (the HTTP handler does); a due task makes the pass save it.
+  await a.run(a.account("user-1"), "in 1 minute remind me to stretch");
+  clock.t += 60_000;
+  await a.tick();
+  assert.equal(a.account("user-1").tasks.length, 2);
   assert.doesNotMatch(fs.readFileSync(path.join(dir, "accounts.json"), "utf8"), /buy milk/);
   const errors = [];
   const original = console.error;
