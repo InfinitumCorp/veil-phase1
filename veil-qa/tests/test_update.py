@@ -85,6 +85,19 @@ def test_a_manifest_covers_only_what_build_sh_hashed(env, change):
         make(env)
 
 
+@pytest.mark.parametrize("extra, error", [
+    ("{wrong}  veil-1.1.0-linux-x86_64.mar\n", "more than once"),
+    ("not-a-hash  veil-1.1.0-linux-x86_64.mar\n", "not a sha256sum line"),
+])
+def test_sums_are_read_as_strictly_as_gate_1_reads_them(env, extra, error):
+    """A second, earlier line for a file must not be outvoted by the right one."""
+    art = env[2]
+    sums = art / "sha256sums.txt"
+    sums.write_text(extra.format(wrong="0" * 64) + sums.read_text(encoding="utf-8"), encoding="utf-8")
+    with pytest.raises(rm.ManifestError, match=error):
+        make(env)
+
+
 def test_tampered_artifact_is_rejected(env):
     tmp, _, art = env
     m = make(env)

@@ -146,9 +146,14 @@ def check_against_sums(hashes: dict, sums: Path) -> None:
         if not line.strip():
             continue
         parts = line.strip().split(maxsplit=1)
-        if len(parts) != 2:
+        if len(parts) != 2 or not re.fullmatch(r"[0-9a-fA-F]{64}", parts[0]):
             raise ManifestError(f"{sums.name}: not a sha256sum line: {line!r}")
-        listed[parts[1].lstrip("*")] = parts[0].lower()
+        name = parts[1].lstrip("*")
+        # Read as compare_builds.py reads it (Gate 1): a name listed twice
+        # says two things, and last-wins would sign whichever came second.
+        if name in listed:
+            raise ManifestError(f"{sums.name} lists {name} more than once")
+        listed[name] = parts[0].lower()
     wrong = sorted(n for n in set(hashes) | set(listed) if hashes.get(n) != listed.get(n))
     if wrong:
         raise ManifestError(f"artifacts do not match {sums.name}: {', '.join(wrong)}")
