@@ -335,9 +335,13 @@ final class BrowserModel: ObservableObject {
         suggestionIndex = 0
     }
 
-    func moveSuggestion(_ delta: Int) {
-        guard !suggestions.isEmpty else { return }
+    /// Returns false when there is no list to move through, so the arrow key
+    /// keeps its usual job in the address field (caret to start or end).
+    @discardableResult
+    func moveSuggestion(_ delta: Int) -> Bool {
+        guard !suggestions.isEmpty else { return false }
         suggestionIndex = (suggestionIndex + delta + suggestions.count) % suggestions.count
+        return true
     }
 
     func apply(_ suggestion: AddressSuggestion) {

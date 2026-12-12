@@ -320,6 +320,21 @@ final class AddressInterpreterTests: XCTestCase {
         model.toast = nil
         XCTAssertEqual(model.toastSerial, start + 3, "hiding a toast starts no timer")
     }
+
+    @MainActor
+    func testArrowKeysMoveSuggestionsOnlyWhenThereAreSome() throws {
+        let (registry, json) = try fixtureRegistry()
+        let model = makeModel(registry: registry, json: json)
+        model.addressText = ""
+        model.addressChanged()
+        XCTAssertTrue(model.suggestions.isEmpty)
+        XCTAssertFalse(model.moveSuggestion(1), "with no list the address field keeps the arrow key")
+        model.addressText = "@scalvs summarize"
+        model.addressChanged()
+        XCTAssertFalse(model.suggestions.isEmpty)
+        XCTAssertTrue(model.moveSuggestion(-1))
+        XCTAssertEqual(model.suggestionIndex, model.suggestions.count - 1)
+    }
 }
 
 @MainActor

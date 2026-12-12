@@ -251,12 +251,10 @@ struct Toolbar: View {
                     if model.addressEditing { model.addressChanged() }
                 }
                 .onKeyPress(.downArrow) {
-                    model.moveSuggestion(1)
-                    return .handled
+                    model.moveSuggestion(1) ? .handled : .ignored
                 }
                 .onKeyPress(.upArrow) {
-                    model.moveSuggestion(-1)
-                    return .handled
+                    model.moveSuggestion(-1) ? .handled : .ignored
                 }
                 .accessibilityIdentifier("toolbar.address")
                 .accessibilityLabel("Address")
