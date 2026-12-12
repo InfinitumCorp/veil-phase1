@@ -461,7 +461,8 @@ test("with the at-rest key lost, a sealed account's email can't be taken by a se
   const count = () => Object.keys(JSON.parse(fs.readFileSync(path.join(dir, "users.json"), "utf8")).users).length;
   const close = s => { s.close(); s.closeAllConnections?.(); };
   const a = await serve(k => (k === "INF512_MASTER_KEY" ? key : undefined));
-  try { assert.equal((await signUp(a.base)).status, 302); } finally { close(a.s); }
+  // A successful sign-up is a 303 See Other, like every other form POST here.
+  try { assert.equal((await signUp(a.base)).status, 303); } finally { close(a.s); }
   assert.equal(count(), 1);
   const b = await serve(() => undefined);
   const quiet = console.error;
