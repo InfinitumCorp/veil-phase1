@@ -228,12 +228,15 @@ test("an unreachable or garbled model service is a 502, not a crash", async () =
   assert.equal(noContent.reply, "(No answer.)");
 });
 
-// A fetch stand-in that never answers until its signal aborts it.
+// A fetch stand-in that never answers until its signal aborts it. Like a real
+// socket it keeps the event loop alive while it is open: AbortSignal.timeout()'s
+// timer does not, so without the hold Node 22 ends the run before the deadline.
 const hangingFetch = (seen = {}) => async (url, init) => {
   seen.signal = init.signal;
   return new Promise((_, reject) => {
     if (!init.signal) return;                                  // no deadline: hangs for ever
-    init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+    const open = setInterval(() => {}, 1000);
+    init.signal.addEventListener("abort", () => { clearInterval(open); reject(init.signal.reason); }, { once: true });
   });
 };
 

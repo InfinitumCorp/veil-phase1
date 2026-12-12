@@ -104,7 +104,8 @@ test("a Cumulus://ID that never answers the token request fails the sign-in inst
   let signal;
   const res = await callbackWith((u, init) => new Promise((_, reject) => {
     signal = init?.signal;
-    signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+    const open = setInterval(() => {}, 1000);                  // an open request keeps the loop alive, like a socket
+    signal?.addEventListener("abort", () => { clearInterval(open); reject(signal.reason); }, { once: true });
   }), { timeoutMs: 50 });
   assert.ok(signal, "the token request carries a deadline");
   assert.equal(res.status, 400);
