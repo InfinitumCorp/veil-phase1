@@ -29,6 +29,14 @@ test("without a key nothing changes, and one warning says so", () => {
   assert.equal(warnings.length, 1);
 });
 
+test("a value sealed under a key is refused, not passed through as ciphertext, once the key is unset", () => {
+  const sealed = withKey().seal("account-email", "u1", "a@example.com");
+  const r = createAtRest({ env: () => undefined, product: "test", log: quiet });
+  assert.throws(() => r.open("account-email", "u1", sealed),
+    err => err.code === "INF512_OPEN" && /not set/.test(err.message) && !err.message.includes(sealed));
+  assert.equal(r.open("account-email", "u1", "a@example.com"), "a@example.com");
+});
+
 test("a sealed value opens only for its own record and purpose, and never under another key", () => {
   const r = withKey();
   const sealed = r.seal("note-text", "n1", "buy milk");

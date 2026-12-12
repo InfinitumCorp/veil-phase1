@@ -563,10 +563,14 @@ test("/CNDCTR/ under the wrong INF512_MASTER_KEY keeps sealed tasks instead of d
   const original = console.error;
   console.error = (...args) => errors.push(args.join(" "));
   try {
-    const b = start(keyB);
-    assert.throws(() => b.account("user-1"), /cannot open sealed value/);
-    clock.t += 24 * 3600_000;
-    await b.tick();
+    // Another key, then no key at all (unset or lost): neither may run the
+    // tasks with ciphertext for text or drop them.
+    for (const [key, refused] of [[keyB, /cannot open sealed value/], [undefined, /INF512_MASTER_KEY is not set/]]) {
+      const b = start(key);
+      assert.throws(() => b.account("user-1"), refused);
+      clock.t += 24 * 3600_000;
+      await b.tick();
+    }
   } finally { console.error = original; }
   assert.ok(errors.some(e => /skipped a due task/.test(e)));
   assert.ok(!errors.some(e => /dropped a damaged task/.test(e)), errors.join("\n"));

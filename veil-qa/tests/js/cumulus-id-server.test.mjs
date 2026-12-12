@@ -440,6 +440,40 @@ test("a hand-edited users store: a missing table is created, a broken one stops 
   }
 });
 
+test("with the at-rest key lost, a sealed account's email can't be taken by a second sign-up", async () => {
+  const clients = [{ client_id: "veil-browser", name: "VEIL", type: "public", redirect_uris: [VEIL_CB] }];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cid-key-"));
+  const key = crypto.randomBytes(64).toString("hex");
+  const serve = async env => {
+    const p = await freePort();
+    const { server: s } = createCumulusID({ issuer: `http://localhost:${p}`, dataDir: dir, clients, env, log: { warn() {} } });
+    await new Promise(r => s.listen(p, "127.0.0.1", r));
+    return { s, base: `http://localhost:${p}` };
+  };
+  const signUp = async base => {
+    const page = await fetch(`${base}/register`);
+    const cookie = page.headers.get("set-cookie").split(";")[0];
+    const csrf = /name="csrf" value="([^"]+)"/.exec(await page.text())[1];
+    return fetch(`${base}/register`, { method: "POST", redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded", cookie },
+      body: new URLSearchParams({ csrf, name: "Ada", email: "lost-key@example.com", password: "correct horse battery", confirm: "correct horse battery" }).toString() });
+  };
+  const count = () => Object.keys(JSON.parse(fs.readFileSync(path.join(dir, "users.json"), "utf8")).users).length;
+  const close = s => { s.close(); s.closeAllConnections?.(); };
+  const a = await serve(k => (k === "INF512_MASTER_KEY" ? key : undefined));
+  try { assert.equal((await signUp(a.base)).status, 302); } finally { close(a.s); }
+  assert.equal(count(), 1);
+  const b = await serve(() => undefined);
+  const quiet = console.error;
+  console.error = () => {};
+  try {
+    const r = await signUp(b.base);
+    assert.ok(r.status >= 500, `status ${r.status}`);
+  } finally { console.error = quiet; close(b.s); }
+  assert.equal(count(), 1);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("signing in again replaces the browser's session; the old session id stops working", async () => {
   const b = browser();
   await register(b, { email: "rotate-a@example.com" });

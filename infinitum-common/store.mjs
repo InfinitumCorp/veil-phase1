@@ -98,7 +98,16 @@ export function createAtRest({ env = k => process.env[k], product, log = console
 
     open(purpose, recordId, stored) {
       if (stored == null) return stored;
-      if (!MASTER || !looksEnvelope(stored)) return stored; // legacy plaintext
+      if (!looksEnvelope(stored)) return stored; // legacy plaintext
+      // Sealed, but this environment has no key (unset or lost after values
+      // were sealed): the same as a wrong key. Passing the ciphertext through
+      // as if it were the value would, for example, make Cumulus://ID's email
+      // lookup miss every sealed account and let a second account take its
+      // email, and /CNDCTR/ run tasks with base64 for text.
+      if (!MASTER) {
+        throw Object.assign(new Error(`[inf512] sealed value but INF512_MASTER_KEY is not set (${product}/${purpose}/${recordId})`),
+          { code: "INF512_OPEN" });
+      }
       try {
         return new TextDecoder().decode(
           openGcm(MASTER, infoOf(purpose, recordId),
