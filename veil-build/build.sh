@@ -74,4 +74,7 @@ if (( ${#artifacts[@]} == 0 )); then
 fi
 ( cd "$OUT" && LC_ALL=C sha256sum -- * > sha256sums.txt.tmp && mv sha256sums.txt.tmp sha256sums.txt )
 cp "$WORK_DIR/pin.lock" "$OUT/pin.lock"
+# Which build this is: release_manifest.py refuses to sign a nightly (or
+# another platform's) files as something else.
+printf 'channel=%s\ntarget=%s\n' "$CHANNEL" "$TARGET" >> "$OUT/pin.lock"
 echo "==> artifacts and hashes in $OUT"

@@ -8,8 +8,6 @@ import crypto from "node:crypto";
 import { cookie, redirect, html, signer, randomToken, escapeHtml } from "./http.mjs";
 import { verifyJwt } from "./jwt.mjs";
 
-const TX_COOKIE = "cid_tx";
-const SESSION_COOKIE = "app_session";
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const TX_TTL_MS = 10 * 60 * 1000;
 // Both cookies are signed with the same key, so each carries its kind: a
@@ -32,6 +30,10 @@ export function cidClient({ issuer, clientId, clientSecret, redirectUri, secret,
     throw new Error(`no client secret for Cumulus://ID client "${clientId}"; set the app's *_CLIENT_SECRET`);
   }
   const box = signer(secret);
+  // Named per app: cookies ignore the port, so two apps on one host
+  // overwrote each other's and signing in to one signed you out of the other.
+  const TX_COOKIE = `cid_tx_${clientId}`;
+  const SESSION_COOKIE = `app_session_${clientId}`;
   let jwksCache = null;
   let jwksFetchedAt = 0;
 

@@ -62,6 +62,9 @@ WORK_DIR="$(cd "$WORK_DIR" && pwd)"
 [[ "$WORK_DIR" != *"'"* && "$WORK_DIR" != *$'\n'* ]] \
   || die "the work directory path must not contain a quote or a newline: $WORK_DIR"
 echo "==> work directory: $WORK_DIR"
+# The pin of an earlier run no longer describes these trees once they are reset
+# below. If this run fails, build.sh must find none and refuse to build.
+rm -f -- "$WORK_DIR/pin.lock"
 
 # Verify upstream tags against VEIL's own copy of the signers' public keys
 # (veil-build/keys/*.gpg, taken from tor-browser-build's keyring/), in a
@@ -140,12 +143,24 @@ export GIT_COMMITTER_NAME="VEIL bootstrap" GIT_COMMITTER_EMAIL="bootstrap@veil.i
 echo "==> applying VEIL patch series to tor-browser"
 python3 "$ROOT/veil-browser/tools/veil_patches.py" apply "${APPLY_FLAGS[@]}" \
   "$BROWSER_PATCHES" "$WORK_DIR/tor-browser"
+# An empty or partly reviewed series applies cleanly. pin.lock would then say
+# "reviewed" for a browser that never takes itself offline when Tor is bypassed.
+[[ -f "$WORK_DIR/tor-browser/browser/components/veil/VeilAnonymityGuard.sys.mjs" ]] \
+  || die "the patch series did not add VEIL's anonymity guard (the reviewed series is incomplete; --pending applies the series awaiting review)"
+
+grep -q 'there is no way to run without Tor' \
+  "$WORK_DIR/tor-browser/toolkit/components/tor-launcher/TorProviderBuilder.sys.mjs" 2>/dev/null \
+  || die "the patch series did not remove TOR_PROVIDER=none (the reviewed series is incomplete; --pending applies the series awaiting review)"
 
 if [[ -d "$BUILD_PATCHES" ]]; then
   echo "==> applying VEIL patch series to tor-browser-build"
   python3 "$ROOT/veil-browser/tools/veil_patches.py" apply "${APPLY_FLAGS[@]}" \
     "$BUILD_PATCHES" "$WORK_DIR/tor-browser-build"
 fi
+# Without that series (or with an empty one) tor-browser-build ignores
+# rbm.local.conf and builds stock Tor Browser, with Tor's update server.
+grep -q veil_browser_commit "$WORK_DIR/tor-browser-build/projects/firefox/config" 2>/dev/null \
+  || die "the patch series did not point tor-browser-build at VEIL's browser (the reviewed build series is incomplete; --pending applies the series awaiting review)"
 
 # The app registry ships only if its signature verifies. tor-browser-build
 # builds from git, so the generated files are committed on the VEIL branch.

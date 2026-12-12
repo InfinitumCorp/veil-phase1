@@ -1,4 +1,5 @@
 """Gate 4: tampered, mis-signed, cross-channel and downgraded updates are rejected."""
+import hashlib
 import json
 import shutil
 
@@ -26,14 +27,35 @@ def env(tmp_path, root):
     art.mkdir()
     (art / "veil-1.1.0-linux-x86_64.tar.xz").write_bytes(b"browser bytes" * 100)
     (art / "veil-1.1.0-linux-x86_64.mar").write_bytes(b"mar bytes" * 50)
-    (art / "sha256sums.txt").write_text("ignored", encoding="utf-8")
-    (tmp_path / "pin.lock").write_text(PIN, encoding="utf-8")
+    (art / "sha256sums.txt").write_text("".join(
+        f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in sorted(art.iterdir())),
+        encoding="utf-8")
+    write_pin(tmp_path, PIN)
     return tmp_path, keys, art
+
+
+def write_pin(tmp, text):
+    """work/pin.lock, and the copy build.sh puts beside the artifacts."""
+    for p in (tmp / "pin.lock", tmp / "artifacts" / "pin.lock"):
+        p.write_text(text, encoding="utf-8")
+
+
+def create(channel, version, target, art, pin):
+    """rm.create on artifacts whose pin.lock says build.sh built them for this."""
+    stamp(art / "pin.lock", channel, target)
+    return rm.create(channel, version, target, art, pin)
+
+
+def stamp(beside, channel, target):
+    if beside.is_file():
+        kept = [l for l in beside.read_text(encoding="utf-8").splitlines()
+                if not l.startswith(("channel=", "target="))]
+        beside.write_text("\n".join([*kept, f"channel={channel}", f"target={target}"]) + "\n", encoding="utf-8")
 
 
 def make(env, channel="release", version="1.1.0", signer=None):
     tmp, keys, art = env
-    m = rm.create(channel, version, "linux-x86_64", art, tmp / "pin.lock")
+    m = create(channel, version, "linux-x86_64", art, tmp / "pin.lock")
     return rm.sign(m, keys[signer or channel])
 
 
@@ -47,6 +69,20 @@ def test_manifest_records_upstream_pin(env):
     assert set(m["upstream"]) == set(rm.PIN_KEYS)
     assert {a["name"] for a in m["artifacts"]} == {
         "veil-1.1.0-linux-x86_64.tar.xz", "veil-1.1.0-linux-x86_64.mar"}
+
+
+@pytest.mark.parametrize("change", ["edited", "added", "removed"])
+def test_a_manifest_covers_only_what_build_sh_hashed(env, change):
+    art = env[2]
+    mar = art / "veil-1.1.0-linux-x86_64.mar"
+    if change == "edited":
+        mar.write_bytes(b"other bytes")
+    elif change == "added":
+        (art / "extra.exe").write_bytes(b"x")
+    else:
+        mar.unlink()
+    with pytest.raises(rm.ManifestError, match="do not match sha256sums.txt"):
+        make(env)
 
 
 def test_tampered_artifact_is_rejected(env):
@@ -113,9 +149,9 @@ def test_version_ordering():
 def test_channel_and_version_suffix_must_agree(env):
     tmp, _, art = env
     with pytest.raises(rm.ManifestError):
-        rm.create("release", "1.2.0-alpha.1", "t", art, tmp / "pin.lock")
+        create("release", "1.2.0-alpha.1", "t", art, tmp / "pin.lock")
     with pytest.raises(rm.ManifestError):
-        rm.create("alpha", "1.2.0", "t", art, tmp / "pin.lock")
+        create("alpha", "1.2.0", "t", art, tmp / "pin.lock")
 
 
 def test_cli_round_trip(env):
@@ -124,6 +160,7 @@ def test_cli_round_trip(env):
     key_path.write_bytes(keys["release"].private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
     out = tmp / "manifest.json"
+    stamp(art / "pin.lock", "release", "linux-x86_64")
     assert rm.main(["create", "--channel", "release", "--version", "1.1.0", "--target", "linux-x86_64",
                     "--artifacts", str(art), "--pin", str(tmp / "pin.lock"), "-o", str(out)]) == 0
     assert rm.main(["sign", str(out), str(key_path)]) == 0
@@ -153,7 +190,7 @@ def test_client_refuses_a_manifest_for_another_platform(env):
 @pytest.mark.parametrize("name", ["../veil.tar.xz", "sub/veil.tar.xz", "..", "", None])
 def test_artifact_names_are_plain_file_names(env, name):
     tmp, keys, art = env
-    m = rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
+    m = create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
     m["artifacts"][0]["name"] = name
     with pytest.raises(rm.ManifestError, match="bad artifact name"):
         rm.verify(rm.sign(m, keys["release"]), tmp / "channels.json", art)
@@ -161,7 +198,7 @@ def test_artifact_names_are_plain_file_names(env, name):
 
 def test_artifact_entries_need_size_and_hash(env):
     tmp, keys, art = env
-    m = rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
+    m = create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
     del m["artifacts"][0]["size"]
     with pytest.raises(rm.ManifestError, match="bad size or hash"):
         rm.verify(rm.sign(m, keys["release"]), tmp / "channels.json", art)
@@ -169,7 +206,7 @@ def test_artifact_entries_need_size_and_hash(env):
 
 def test_a_manifest_must_list_artifacts(env):
     tmp, keys, art = env
-    m = rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
+    m = create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
     m["artifacts"] = []
     with pytest.raises(rm.ManifestError, match="no artifacts"):
         rm.verify(rm.sign(m, keys["release"]), tmp / "channels.json")
@@ -195,26 +232,26 @@ def test_cli_verify_takes_channel_and_target(env, capsys):
 ])
 def test_manifests_refuse_unreviewed_or_unverified_builds(env, channel, version, extra, error):
     tmp, _, art = env
-    (tmp / "pin.lock").write_text(BASE_PIN + extra, encoding="utf-8")
+    write_pin(tmp, BASE_PIN + extra)
     with pytest.raises(rm.ManifestError, match=error):
-        rm.create(channel, version, "linux-x86_64", art, tmp / "pin.lock")
+        create(channel, version, "linux-x86_64", art, tmp / "pin.lock")
 
 
 def test_pending_patches_may_go_to_nightly(env):
     tmp, _, art = env
-    (tmp / "pin.lock").write_text(BASE_PIN + "veil_patches=pending-review\nupstream_verified=yes\n", encoding="utf-8")
-    m = rm.create("nightly", "1.2.0-nightly.1", "linux-x86_64", art, tmp / "pin.lock")
+    write_pin(tmp, BASE_PIN + "veil_patches=pending-review\nupstream_verified=yes\n")
+    m = create("nightly", "1.2.0-nightly.1", "linux-x86_64", art, tmp / "pin.lock")
     assert set(m["upstream"]) == set(rm.PIN_KEYS)
 
 
 def test_pre_release_suffix_must_name_the_channel(env):
     tmp, keys, art = env
     with pytest.raises(rm.ManifestError, match="-alpha.N suffix"):
-        rm.create("alpha", "1.2.0-nightly.1", "linux-x86_64", art, tmp / "pin.lock")
+        create("alpha", "1.2.0-nightly.1", "linux-x86_64", art, tmp / "pin.lock")
     # verify enforces the same rule: a manifest signed with the alpha key may
     # not carry a plain release version (an alpha build must never look like
     # a release, e.g. to a client that later moves to the release channel).
-    m = rm.create("alpha", "1.2.0-alpha.1", "linux-x86_64", art, tmp / "pin.lock")
+    m = create("alpha", "1.2.0-alpha.1", "linux-x86_64", art, tmp / "pin.lock")
     for version in ("1.3.0", "1.3.0-nightly.1"):
         m["version"] = version
         with pytest.raises(rm.ManifestError, match="-alpha.N suffix"):
@@ -230,7 +267,7 @@ def test_bad_version_values_are_manifest_errors(version):
 
 def test_non_string_version_in_a_signed_manifest_is_refused_cleanly(env, capsys):
     tmp, keys, art = env
-    m = rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
+    m = create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
     m["version"] = 2
     path = tmp / "m.json"
     path.write_text(json.dumps(rm.sign(m, keys["release"])), encoding="utf-8")
@@ -241,7 +278,7 @@ def test_non_string_version_in_a_signed_manifest_is_refused_cleanly(env, capsys)
 @pytest.mark.parametrize("name", ["veil.tar.xz:evil", "C:veil.tar.xz"])
 def test_artifact_names_cannot_name_windows_streams_or_drives(env, name):
     tmp, keys, art = env
-    m = rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
+    m = create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
     m["artifacts"][0]["name"] = name
     with pytest.raises(rm.ManifestError, match="bad artifact name"):
         rm.verify(rm.sign(m, keys["release"]), tmp / "channels.json", art)
@@ -249,7 +286,7 @@ def test_artifact_names_cannot_name_windows_streams_or_drives(env, name):
 
 def test_duplicate_artifact_names_are_refused(env):
     tmp, keys, art = env
-    m = rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
+    m = create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
     m["artifacts"].append(dict(m["artifacts"][0], sha256="0" * 64))
     with pytest.raises(rm.ManifestError, match="listed twice"):
         rm.verify(rm.sign(m, keys["release"]), tmp / "channels.json")
@@ -258,7 +295,7 @@ def test_duplicate_artifact_names_are_refused(env):
 def test_sizes_must_be_plain_non_negative_integers(env):
     tmp, keys, art = env
     for size in (True, -1):
-        m = rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
+        m = create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
         m["artifacts"][0]["size"] = size
         with pytest.raises(rm.ManifestError, match="bad size or hash"):
             rm.verify(rm.sign(m, keys["release"]), tmp / "channels.json")
@@ -288,7 +325,7 @@ def test_misshapen_channels_file_is_an_error_not_a_crash(env, cfg):
 @pytest.mark.parametrize("target", [None, "", 7, "linux x86_64", "../x"])
 def test_a_signed_manifest_without_a_plain_target_is_refused_cleanly(env, capsys, target):
     tmp, keys, art = env
-    m = rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
+    m = create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
     if target is None:
         del m["target"]
     else:
@@ -320,7 +357,7 @@ def test_cli_sign_opens_an_encrypted_key_with_the_passphrase_from_the_environmen
     (tmp / "keys" / "release.pub").write_bytes(k.public_key().public_bytes(
         serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
     m = tmp / "m.json"
-    m.write_text(json.dumps(rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")), encoding="utf-8")
+    m.write_text(json.dumps(create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")), encoding="utf-8")
 
     monkeypatch.delenv(rm.PASSPHRASE_ENV, raising=False)
     assert rm.main(["sign", str(m), str(key_path)]) == 1          # was a TypeError traceback
@@ -340,12 +377,13 @@ def test_cli_sign_refuses_a_passphrase_for_a_plain_key(env, capsys, monkeypatch)
     key.write_bytes(Ed25519PrivateKey.generate().private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
     m = tmp / "m.json"
-    m.write_text(json.dumps(rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")), encoding="utf-8")
+    m.write_text(json.dumps(create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")), encoding="utf-8")
     monkeypatch.setenv(rm.PASSPHRASE_ENV, "x")
     assert rm.main(["sign", str(m), str(key)]) == 1
     assert "not encrypted" in capsys.readouterr().err
 
 
+<<<<<<< HEAD
 def test_a_missing_or_unreadable_channel_key_is_a_clear_error(env):
     # No channel key is committed until the HSM makes it: verify must say so,
     # not print a bare file-not-found or a PEM parser error.
@@ -381,3 +419,30 @@ def test_cli_refuses_nan_in_a_manifest(env, capsys):
     path.write_text('{"schema": NaN}', encoding="utf-8")
     assert rm.main(["verify", str(path), "--channels", str(tmp / "channels.json")]) == 1
     assert "not JSON" in capsys.readouterr().err
+=======
+def test_the_pin_must_be_the_one_beside_the_artifacts(env):
+    tmp, _, art = env
+    # A later, clean bootstrap's pin must not vouch for an unreviewed build.
+    (art / "pin.lock").write_text(BASE_PIN + "veil_patches=pending-review\nupstream_verified=no\n", encoding="utf-8")
+    with pytest.raises(rm.ManifestError, match="not the pin these artifacts were built from"):
+        create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
+
+
+@pytest.mark.parametrize("name", ["pin.lock", "sha256sums.txt"])
+def test_a_manifest_needs_what_build_sh_wrote(env, name):
+    tmp, _, art = env
+    (art / name).unlink()
+    with pytest.raises(rm.ManifestError, match=f"no {name}"):
+        create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
+
+
+@pytest.mark.parametrize("built_channel,built_target", [
+    ("nightly", "linux-x86_64"), ("release", "windows-x86_64"), (None, None),
+])
+def test_a_build_for_another_channel_or_platform_is_not_signed(env, built_channel, built_target):
+    tmp, _, art = env
+    if built_channel:
+        stamp(art / "pin.lock", built_channel, built_target)
+    with pytest.raises(rm.ManifestError, match="these artifacts were built for"):
+        rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
+>>>>>>> origin/main

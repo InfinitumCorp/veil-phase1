@@ -35,11 +35,20 @@ struct StartPageView: View {
 
     private var header: some View {
         HStack(spacing: compact ? 16 : 22) {
-            Text(VeilCopy.brand)
-                .font(VeilFont.text(19))
-                .tracking(-0.76)
-                .foregroundStyle(VeilColor.ink)
-                .accessibilityIdentifier("start.brand")
+            HStack(alignment: .firstTextBaseline, spacing: 1) {
+                Text(VeilCopy.brand)
+                    .font(VeilFont.text(19))
+                    .fontWeight(.regular)
+                    .tracking(-0.76)
+                    .foregroundStyle(VeilColor.ink)
+                    .accessibilityIdentifier("start.brand")
+                Text("™")
+                    .font(VeilFont.text(8))
+                    .fontWeight(.regular)
+                    .baselineOffset(9)
+                    .foregroundStyle(VeilColor.ink.opacity(0.55))
+                    .accessibilityHidden(true)
+            }
             Spacer(minLength: 8)
             if model.registry.mail != nil {
                 NavLink(title: model.registry.mail?.label ?? VeilCopy.mail, identifier: "start.mail", hint: VeilCopy.mailHint) {
@@ -71,7 +80,8 @@ struct StartPageView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 14)
                 .background(VeilColor.bg)
-                .overlay(RoundedRectangle(cornerRadius: 2).stroke(searchFocused ? VeilColor.ink : palette.rule, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: VeilRadius.lg))
+                .overlay(RoundedRectangle(cornerRadius: VeilRadius.lg).stroke(searchFocused ? VeilColor.ink : palette.rule, lineWidth: searchFocused ? 1.5 : 1))
                 .focused($searchFocused)
                 .submitLabel(.search)
                 .autocorrectionDisabled()
@@ -103,7 +113,7 @@ struct StartPageView: View {
     private var status: some View {
         HStack(spacing: 14) {
             HStack(spacing: 7) {
-                Circle().fill(VeilColor.status(model.torState, blocked: model.torState == .blocked)).frame(width: 7, height: 7)
+                StatusMark(state: model.torState, size: 7)
                 Text(model.statusText)
                     .font(VeilFont.text(12))
                     .foregroundStyle(palette.inkQuiet)
@@ -132,7 +142,7 @@ struct StartPageView: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .frame(maxWidth: 200)
-                        .overlay(RoundedRectangle(cornerRadius: 2).stroke(palette.rule, lineWidth: 1))
+                        .overlay(Capsule().stroke(palette.rule, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
                 .help(bookmark.title)
@@ -164,11 +174,11 @@ struct StartPageView: View {
             Spacer(minLength: 16)
             HStack(spacing: 18) {
                 ForEach(model.registry.apps.filter(\.footer)) { app in
-                    Button(app.name) { model.openApp(app) }
-                        .buttonStyle(.plain)
-                        .font(VeilFont.text(12))
-                        .foregroundStyle(VeilColor.ink)
-                        .help(app.summary)
+                    Button { model.openApp(app) } label: {
+                        VeilMark.text(app.name, size: 12, color: VeilColor.ink)
+                    }
+                    .buttonStyle(.plain)
+                    .help(app.summary)
                 }
                 Text(VeilCopy.copyright)
                     .font(VeilFont.text(12))
@@ -252,9 +262,7 @@ private struct AppLink: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .font(VeilFont.text(13))
-                .foregroundStyle(hover ? VeilColor.ink : VeilColor.appLink)
+            VeilMark.text(title, size: 13, color: hover ? VeilColor.ink : VeilColor.appLink)
                 .padding(.vertical, 8)
                 .overlay(alignment: .bottom) {
                     Rectangle()
@@ -281,9 +289,7 @@ struct AppsPanel: View {
                     model.openApp(app)
                 } label: {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(app.name)
-                            .font(VeilFont.text(14))
-                            .foregroundStyle(VeilColor.ink)
+                        VeilMark.text(app.name, size: 14, color: VeilColor.ink)
                         Text(app.panel ? "\(app.summary) · \(VeilCopy.panelHint)" : app.summary)
                             .font(VeilFont.text(12))
                             .foregroundStyle(VeilColor.inkQuiet)
@@ -299,8 +305,9 @@ struct AppsPanel: View {
         .padding(8)
         .frame(width: 300)
         .background(VeilColor.bg)
-        .overlay(RoundedRectangle(cornerRadius: 4).stroke(VeilColor.rule, lineWidth: 1))
-        .shadow(color: VeilColor.shadow.opacity(0.12), radius: 14, y: 8)
+        .clipShape(RoundedRectangle(cornerRadius: VeilRadius.lg))
+        .overlay(RoundedRectangle(cornerRadius: VeilRadius.lg).stroke(VeilColor.rule, lineWidth: 1))
+        .shadow(color: VeilColor.shadow.opacity(0.06), radius: 16, y: 8)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Infinitum apps")
     }
@@ -313,7 +320,7 @@ struct PausedPage: View {
     var body: some View {
         VStack(spacing: 14) {
             HStack(spacing: 8) {
-                Circle().fill(VeilColor.status(model.torState, blocked: model.torState == .blocked)).frame(width: 8, height: 8)
+                StatusMark(state: model.torState, size: 8)
                 Text(model.workspaceText)
                     .font(VeilFont.text(12))
             }
@@ -338,6 +345,30 @@ struct PausedPage: View {
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(VeilColor.bg)
+    }
+}
+
+/// Tor state told apart by fill and stroke. Connected is solid ink, connecting
+/// is a ring, and an error is black with an outer hairline.
+private struct StatusMark: View {
+    var state: TorConnectionState
+    var size: CGFloat = 7
+
+    var body: some View {
+        let blocked = state == .blocked
+        let color = VeilColor.status(state, blocked: blocked)
+        let hollow = state == .connecting || state == .unknown
+        let alarm = blocked || state == .error
+        Circle()
+            .fill(hollow ? Color.clear : color)
+            .overlay(Circle().stroke(color, lineWidth: hollow ? 1.5 : 0))
+            .overlay {
+                if alarm {
+                    Circle().stroke(VeilColor.ink, lineWidth: 1).padding(-1.5)
+                }
+            }
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
 }
 

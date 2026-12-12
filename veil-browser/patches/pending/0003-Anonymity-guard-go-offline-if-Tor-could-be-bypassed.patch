@@ -15,10 +15,17 @@ VEIL-Tag: network
 VEIL-Reason: VEIL is always anonymous: a weakened Tor setting must stop traffic, not leak it
 ---
  browser/components/BrowserGlue.sys.mjs        |   6 +
+<<<<<<< HEAD
  .../veil/VeilAnonymityGuard.sys.mjs           | 267 ++++++++++++++++++
  browser/components/veil/VeilBrowser.sys.mjs   |   2 +
  browser/components/veil/moz.build             |   1 +
  4 files changed, 276 insertions(+)
+=======
+ .../veil/VeilAnonymityGuard.sys.mjs           | 236 ++++++++++++++++++
+ browser/components/veil/VeilBrowser.sys.mjs   |   2 +
+ browser/components/veil/moz.build             |   1 +
+ 4 files changed, 245 insertions(+)
+>>>>>>> origin/main
  create mode 100644 browser/components/veil/VeilAnonymityGuard.sys.mjs
 
 diff --git a/browser/components/BrowserGlue.sys.mjs b/browser/components/BrowserGlue.sys.mjs
@@ -40,10 +47,17 @@ index 13112da9038f621cdbbefa7ce5fa50a5e3b7ce81..7c65e5b0ab013f24057ea95c758e3021
      try {
 diff --git a/browser/components/veil/VeilAnonymityGuard.sys.mjs b/browser/components/veil/VeilAnonymityGuard.sys.mjs
 new file mode 100644
+<<<<<<< HEAD
 index 0000000000000000000000000000000000000000..c202cdf173b5736465a313795a00897d0e5357cc
 --- /dev/null
 +++ b/browser/components/veil/VeilAnonymityGuard.sys.mjs
 @@ -0,0 +1,267 @@
+=======
+index 0000000000000000000000000000000000000000..a3e8291807710af2be92c3c7ea9971cc2a00edf9
+--- /dev/null
++++ b/browser/components/veil/VeilAnonymityGuard.sys.mjs
+@@ -0,0 +1,236 @@
+>>>>>>> origin/main
 +/* VEIL anonymity guard: VEIL is always anonymous.
 + *
 + * VEIL has one workspace and every connection goes over Tor. This module
@@ -68,6 +82,13 @@ index 0000000000000000000000000000000000000000..c202cdf173b5736465a313795a00897d
 + *   VeilAnonymityGuard.init();
 + */
 +
++/** Whether Gecko will really send traffic to this SOCKS host and port. An
++ *  empty host is the socks rule's problem, not the port's. */
++export function socksPortUsable(port, host) {
++  const h = String(host ?? "").trim();
++  return h === "" || /^(file:|\\\\\.\\pipe\\)/i.test(h) || (Number.isInteger(port) && port > 0 && port <= 65535);
++}
++
 +// Each rule names one preference and says what a safe value is. All of
 +// these are standard Firefox network preferences that stock Tor Browser
 +// already sets to the safe value. ok(value, ctx) gets ctx.read(name) for a
@@ -85,6 +106,7 @@ index 0000000000000000000000000000000000000000..c202cdf173b5736465a313795a00897d
 +    why: "a Tor SOCKS proxy must be configured",
 +  },
 +  {
+<<<<<<< HEAD
 +    // Firefox uses the SOCKS proxy only if it has a port (1-65535) or is a
 +    // local socket: a "file:" path on Unix, a \\.\pipe\ name on Windows.
 +    // Anything else, such as "127.0.0.1" with the default port 0, is skipped
@@ -97,6 +119,14 @@ index 0000000000000000000000000000000000000000..c202cdf173b5736465a313795a00897d
 +      return (Number.isInteger(v) && v >= 1 && v <= 65535) || isLocalSocket(host, ctx.platform);
 +    },
 +    why: "the Tor SOCKS proxy needs a port (or a local socket path)",
+=======
++    // Gecko uses the SOCKS proxy only with a port, or when the "host" is a
++    // Unix socket or named pipe (which has none). Otherwise it connects
++    // directly.
++    pref: "network.proxy.socks_port",
++    ok: (v, read) => socksPortUsable(v, read("network.proxy.socks")),
++    why: "Tor's SOCKS port must be set",
+>>>>>>> origin/main
 +  },
 +  {
 +    pref: "network.proxy.socks_version",
@@ -197,7 +227,11 @@ index 0000000000000000000000000000000000000000..c202cdf173b5736465a313795a00897d
 +    }
 +    let ok = false;
 +    try {
+<<<<<<< HEAD
 +      ok = typeof value !== "symbol" && rule.ok(value, ctx);
+=======
++      ok = typeof value !== "symbol" && rule.ok(value, readPref);
+>>>>>>> origin/main
 +    } catch {
 +      ok = false;
 +    }
@@ -273,6 +307,11 @@ index 0000000000000000000000000000000000000000..c202cdf173b5736465a313795a00897d
 +export const VeilAnonymityGuard = {
 +  _guard: null,
 +
++  /** True while the guard is holding the browser offline. */
++  isBlocked() {
++    return this._guard?.blocked === true;
++  },
++
 +  init() {
 +    if (this._guard) return this._guard;
 +    const S = globalThis.Services;
@@ -312,7 +351,7 @@ index 0000000000000000000000000000000000000000..c202cdf173b5736465a313795a00897d
 +  },
 +};
 diff --git a/browser/components/veil/VeilBrowser.sys.mjs b/browser/components/veil/VeilBrowser.sys.mjs
-index 3836668d7686a872152b59dc516a6cfb1bee0421..854b57d4972b8f0b0d5f914c7feb163568c710ed 100644
+index d1beec12f08eaf994ca73ae76a14ea87139aedc9..827820a1e6ef00c0e906b9ef8fcad3b1740ba306 100644
 --- a/browser/components/veil/VeilBrowser.sys.mjs
 +++ b/browser/components/veil/VeilBrowser.sys.mjs
 @@ -17,6 +17,7 @@

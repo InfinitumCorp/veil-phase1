@@ -215,3 +215,12 @@ test("New Identity signs out and resets the VPN even if a window's panel throws"
   assert.deepEqual(done, ["signed out", "vpn reset"]);
   assert.equal(errors.length, 1);
 });
+
+test("a window opened after signing in says so at once", async () => {
+  const { VeilBrowser } = await load(JSON.stringify({ apps: [] }), {
+    VeilSignIn: { onNewIdentity() {}, finish: async () => {}, subscribe: () => () => {}, account: () => ({ signedIn: true, name: "Ada" }) },
+  });
+  const { win, chip } = fakeWindow();
+  VeilBrowser.onWindowLoaded(win);
+  assert.equal(chip.textContent, "Signed in");
+});

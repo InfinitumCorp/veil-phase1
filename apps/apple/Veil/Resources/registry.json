@@ -4,10 +4,10 @@
   "signin": {"label": "Sign In", "url": "https://id.cumuluscloud.app/account", "note": "Cumulus://ID (OpenID Connect, PKCE S256, public client veil). The redirect address is never loaded: VEIL catches the navigation and exchanges the code itself, over Tor.", "cid": {"issuer": "https://id.cumuluscloud.app/realms/cumulus", "authorize_url": "https://id.cumuluscloud.app/realms/cumulus/protocol/openid-connect/auth", "token_url": "https://id.cumuluscloud.app/realms/cumulus/protocol/openid-connect/token", "client_id": "veil", "redirect_uri": "https://infinitumveil.app/cid/callback"}},
   "mail": {"label": "Mail", "url": "https://mail.cumuluscloud.app"},
   "apps": [
-    {"id": "cndctr", "name": "/CNDCTR/™", "summary": "AI coding & execution workspace", "url": "https://infinitum-corporation.vercel.app/products/cndctr", "panel": true},
+    {"id": "cndctr", "name": ":\\ARCHITECT\\™", "summary": "AI coding & execution workspace", "url": "https://infinitum-corporation.vercel.app/products/cndctr", "panel": true},
     {"id": "cumulus", "name": "Cumulus://Cloud™", "summary": "AI cloud, storage & data exchange", "url": "https://infinitum-corporation.vercel.app/products/cumulus-exchange"},
     {"id": "mail", "name": "Cumulus://Mail™", "summary": "Email that comes with your cloud", "url": "https://infinitum-corporation.vercel.app/products/cumulus-exchange#mail"},
-    {"id": "fabric", "name": "FABRIC™", "summary": "Secure communications", "url": "https://infinitum-corporation.vercel.app/products/fabric", "footer": true},
+    {"id": "fabric", "name": "FabriC++™", "summary": "Secure communications", "url": "https://infinitum-corporation.vercel.app/products/fabric", "footer": true},
     {"id": "firm", "name": "FIRM Wallet™", "summary": "Token, wallet & exchange", "url": "https://infinitum-corporation.vercel.app/products/firm#wallet"},
     {"id": "metatron", "name": "METATRON¹⁰⁰™", "summary": "Consumer command suite", "url": "https://infinitum-corporation.vercel.app/products/metatron"},
     {"id": "scalvs", "name": "SCALVS.ai™", "summary": "AI workforce platform", "url": "https://infinitum-corporation.vercel.app/products/scalus", "panel": true}

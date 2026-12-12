@@ -59,16 +59,13 @@ final class FileSessionPersistence: SessionPersisting {
         write(history, to: historyURL)
     }
 
-    /// Removes the bookmarks and history files, nothing else. The same VEIL
-    /// folder holds `tor-runtime`, the data directory of the Tor that is
-    /// running: removing the whole folder (on every move to the background,
-    /// with Wipe on close on by default) deleted it under the live Tor, and
-    /// with it the entry guards Tor keeps between runs, as Tor Browser does.
+    /// Removes browsing data only. The same folder holds Tor's state, with
+    /// its entry guards: deleting that would pick new guards on every launch,
+    /// and would pull the files out from under a running Tor.
     func wipe() {
         guard SessionPaths.isWipeable(directory) else { return }
-        for url in [bookmarksURL, historyURL] {
-            try? fileManager.removeItem(at: url)
-        }
+        try? fileManager.removeItem(at: bookmarksURL)
+        try? fileManager.removeItem(at: historyURL)
     }
 
     private func decode<T: Decodable>(_ type: T.Type, from url: URL) -> T? {

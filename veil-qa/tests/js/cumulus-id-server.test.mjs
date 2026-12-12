@@ -205,9 +205,10 @@ test("a sign-in does not hold up other requests while the password is checked", 
 
 test("two sign-ups for one email sent together make one account", async () => {
   const b1 = browser(), b2 = browser();
+  const before = Object.keys(_internal.users()).length;       // emails are sealed at rest, so count accounts
   const rs = await Promise.all([register(b1, { email: "twice@example.com" }), register(b2, { email: "twice@example.com" })]);
   assert.deepEqual(rs.map(r => r.status).sort(), [303, 400]);
-  assert.equal(Object.values(_internal.users()).filter(u => u && u.email === "twice@example.com").length, 1);
+  assert.equal(Object.keys(_internal.users()).length - before, 1);
 });
 
 test("an over-long email at sign-in is refused and not kept in the failure record", async () => {
@@ -223,6 +224,20 @@ test("an over-long email at sign-in is refused and not kept in the failure recor
   const page2 = await (await b.go(`${issuer}/login`)).text();
   await b.post(`${issuer}/login`, { csrf: b.field(page2, "csrf"), email: "nobody-here@example.com", password: "wrong password!" });
   assert.ok(_internal.failures.has("nobody-here@example.com"));
+});
+
+test("an over-long email is refused at once, at sign-up and sign-in", async () => {
+  // The address pattern backtracked for seconds on this, stalling every request.
+  const email = `a@${".".repeat(60000)}@`;
+  const started = Date.now();
+  assert.ok(validateRegistration({ name: "A", email, password: "0123456789" }).errors.length);
+  assert.ok(Date.now() - started < 1000);
+  const b = browser();
+  for (let i = 0; i < 6; i++) {
+    const page = await (await b.go(`${issuer}/login`)).text();
+    const r = await b.post(`${issuer}/login`, { csrf: b.field(page, "csrf"), email: `${"x".repeat(300)}@example.com`, password: "wrong password!" });
+    assert.equal(r.status, 401);          // never 429: nothing is remembered about it
+  }
 });
 
 test("passwords are stored as scrypt hashes, never in the clear", () => {

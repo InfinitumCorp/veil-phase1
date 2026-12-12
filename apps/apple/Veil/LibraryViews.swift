@@ -59,7 +59,7 @@ struct SettingsView: View {
                     .padding(8)
                     .scrollContentBackground(.hidden)
                     .background(VeilColor.bg)
-                    .overlay(RoundedRectangle(cornerRadius: 2).stroke(VeilColor.rule, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: VeilRadius.md).stroke(VeilColor.rule, lineWidth: 1))
                     .padding(.horizontal, 14)
                 Button("Save bridges") {
                     let lines = bridges.split(whereSeparator: \.isNewline).map(String.init)
@@ -72,7 +72,7 @@ struct SettingsView: View {
                 .font(VeilFont.text(12))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
-                .overlay(RoundedRectangle(cornerRadius: 2).stroke(VeilColor.ink, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: VeilRadius.md).stroke(VeilColor.ink, lineWidth: 1))
                 .padding(14)
                 Text("A bridge line that tries to set a proxy is refused, and VEIL goes offline. Lines are passed to the built-in Tor client. obfs4, snowflake, and webtunnel need a transport program this app does not include, so those bridges will not connect.")
                     .font(VeilFont.text(12))
@@ -103,7 +103,8 @@ struct SettingsView: View {
         HStack {
             Text(title)
                 .font(VeilFont.text(19))
-                .tracking(-0.4)
+                .fontWeight(.regular)
+                .tracking(-0.76)
             Spacer()
             Button("Done") { dismiss() }
                 .buttonStyle(.plain)
@@ -115,7 +116,9 @@ struct SettingsView: View {
 
     private func section(_ title: String) -> some View {
         Text(title)
-            .font(VeilFont.text(12))
+            .font(.system(size: 11, weight: .regular, design: .monospaced))
+            .tracking(0.9)
+            .textCase(.uppercase)
             .foregroundStyle(VeilColor.inkQuiet)
             .padding(.horizontal, 14)
             .padding(.top, 18)
@@ -153,7 +156,8 @@ struct LibraryView: View {
             HStack {
                 Text("Library")
                     .font(VeilFont.text(19))
-                    .tracking(-0.4)
+                    .fontWeight(.regular)
+                    .tracking(-0.76)
                 Spacer()
                 Button("Done") { dismiss() }
                     .buttonStyle(.plain)
@@ -266,9 +270,18 @@ struct AboutView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(VeilCopy.brand)
-                    .font(VeilFont.text(19))
-                    .tracking(-0.76)
+                HStack(alignment: .firstTextBaseline, spacing: 1) {
+                    Text(VeilCopy.brand)
+                        .font(VeilFont.text(19))
+                        .fontWeight(.regular)
+                        .tracking(-0.76)
+                    Text("™")
+                        .font(VeilFont.text(8))
+                        .fontWeight(.regular)
+                        .baselineOffset(9)
+                        .foregroundStyle(VeilColor.ink.opacity(0.55))
+                        .accessibilityHidden(true)
+                }
                 Spacer()
                 Button("Done") { dismiss() }
                     .buttonStyle(.plain)

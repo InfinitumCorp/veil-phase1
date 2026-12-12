@@ -186,6 +186,7 @@ def apply(patch_dir: Path, checkout: Path, pending: bool = False) -> int:
         for path in read_series(patch_dir):
             print(f"==> git apply {path.name}")
             attempt = _lf(path, Path(tmp))
+<<<<<<< HEAD
             # --3way merges against the patch's blobs when the context has drifted. A hunk
             # anchored at line 1 carries no leading context and --3way cannot place it, so a
             # "…:1: patch does not apply" falls back to plain --unidiff-zero. A shallow clone
@@ -203,6 +204,15 @@ def apply(patch_dir: Path, checkout: Path, pending: bool = False) -> int:
                         result = subprocess.run([*_git(checkout), "apply", "--unidiff-zero", "--3way", str(fixed)],
                                                 capture_output=True, text=True, encoding="utf-8", errors="replace")
             if result.returncode != 0:
+=======
+            # --3way merges against the patch's blobs when the context has drifted, and
+            # git falls back to a plain apply by itself when a shallow clone lacks them.
+            # Anything git cannot place is a failure: moving a hunk by guesswork could
+            # put a security change in the wrong place.
+            result = subprocess.run(["git", "-C", str(checkout), "apply", "--unidiff-zero", "--3way", str(attempt)],
+                                    capture_output=True, text=True, encoding="utf-8", errors="replace")
+            if result.returncode != 0:
+>>>>>>> origin/main
                 print(f"apply: {path.name} did not apply; rebase it onto the new upstream", file=sys.stderr)
                 sys.stderr.write(result.stderr)
                 # Leave the checkout as it was before the series, not half-applied.
@@ -258,56 +268,6 @@ def _commit_env(path: Path) -> dict[str, str]:
     when = f"{int(stamp.timestamp())} {stamp.strftime('%z')}" if stamp and stamp.tzinfo else "946684800 +0000"
     env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = when
     return env
-
-
-def _hunk_head(patch: Path, target: str) -> str:
-    """First context (or removed) line of the first hunk that touches `target`.
-
-    Only that hunk is read: a hunk with no such line (a pure addition, which
-    --unidiff-zero patches have) gives "", never a line from the next hunk or
-    the next file's "--- a/..." header."""
-    in_file = started = False
-    for line in patch.read_text(encoding="utf-8", errors="replace").splitlines():
-        if line.startswith("diff --git "):
-            if started:
-                break
-            in_file = False
-        elif line.startswith("+++ b/") and not started:
-            in_file = line[6:] == target
-        elif in_file and line.startswith("@@"):
-            if started:
-                break
-            started = True
-        elif started and line[:1] in (" ", "-"):
-            return line[1:]
-    return ""
-
-
-def _matching_line(path: Path, needle: str) -> int | None:
-    """1-based line in `path` equal to `needle`, or None."""
-    if not needle or not path.exists():
-        return None
-    for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-        if line == needle:
-            return number
-    return None
-
-
-def _renumber(patch: Path, target: str, delta: int) -> Path:
-    """Copy of `patch` with every hunk offset for `target` shifted by `delta`."""
-    out, in_file = [], False
-    for line in patch.read_text(encoding="utf-8", errors="replace").splitlines():
-        if line.startswith("diff --git "):
-            in_file = False
-        elif line.startswith("+++ b/"):
-            in_file = line[6:] == target
-        elif in_file and line.startswith("@@"):
-            line = re.sub(r"^@@ -(\d+)", lambda m: f"@@ -{max(1, int(m.group(1)) + delta)}", line)
-            line = re.sub(r" \+(\d+)", lambda m: f" +{max(1, int(m.group(1)) + delta)}", line, count=1)
-        out.append(line)
-    fixed = patch.with_name(patch.stem + f".{delta:+d}" + patch.suffix)
-    fixed.write_text("\n".join(out) + "\n", encoding="utf-8")
-    return fixed
 
 
 def _subject(path: Path) -> str:

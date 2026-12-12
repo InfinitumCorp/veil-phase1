@@ -44,7 +44,7 @@ final class ContentRulesTests: XCTestCase {
         let plan = WebPrivacyPlan.veil
         XCTAssertFalse(plan.persistentStore)
         XCTAssertFalse(plan.javascriptCanOpenWindowsAutomatically)
-        XCTAssertTrue(plan.fraudulentWebsiteWarning)
+        XCTAssertFalse(plan.fraudulentWebsiteWarning)
         XCTAssertFalse(plan.siteSpecificQuirks)
         XCTAssertFalse(plan.elementFullscreen)
         XCTAssertTrue(plan.mediaPlaybackRequiresUserAction)

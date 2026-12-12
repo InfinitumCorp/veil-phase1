@@ -54,6 +54,7 @@ test("stock Tor Browser settings are safe", () => {
 });
 
 test("Unix socket and TCP SOCKS paths are both accepted", () => {
+<<<<<<< HEAD
   assert.deepEqual(assess(n => ({ ...SAFE, "network.proxy.socks": "127.0.0.1", "network.proxy.socks_port": 9150 })[n]), []);
 });
 
@@ -106,6 +107,18 @@ test("the guard goes offline when the SOCKS port is cleared", () => {
   set("network.proxy.socks_port", 0);
   assert.equal(io.offline, true);
   assert.deepEqual(events.at(-1).problems.map(p => p.pref), ["network.proxy.socks_port"]);
+=======
+  const tcp = { ...SAFE, "network.proxy.socks": "127.0.0.1", "network.proxy.socks_port": 9150 };
+  assert.deepEqual(assess(n => tcp[n]), []);
+  assert.deepEqual(assess(n => ({ ...SAFE, "network.proxy.socks": "\\\\.\\pipe\\tor-socks" })[n]), []);
+});
+
+test("a TCP SOCKS host without a usable port is unsafe: Gecko would connect directly", () => {
+  for (const port of [undefined, 0, -1, 65536, "9150"]) {
+    const prefs = { ...SAFE, "network.proxy.socks": "127.0.0.1", "network.proxy.socks_port": port };
+    assert.deepEqual(assess(n => prefs[n]).map(p => p.pref), ["network.proxy.socks_port"], String(port));
+  }
+>>>>>>> origin/main
 });
 
 for (const [pref, bad] of [
@@ -210,6 +223,7 @@ test("fixing only one of two problems keeps VEIL offline", () => {
   b.set("network.proxy.socks", "");
   b.set("network.proxy.type", 1);
   assert.equal(b.io.offline, true);
+  b.set("network.proxy.socks_port", 9150);
   b.set("network.proxy.socks", "127.0.0.1");
   assert.equal(b.io.offline, true);              // no port yet: Firefox would go direct
   b.set("network.proxy.socks_port", 9150);

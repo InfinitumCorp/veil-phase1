@@ -43,18 +43,17 @@ function offsetAt(ms, tz) {
 /** The instant a wall-clock time happens in a time zone. A time that happens
  *  twice (clocks go back) is the first of the two. A time the clocks skip
  *  (spring forward) is read with the offset from before the change, so it
- *  lands just after it: 02:30 on a 02:00 -> 03:00 night is 03:30, in every
- *  zone (west of UTC it was 01:30, an hour early). */
+ *  moves forward by the jump and stays on the same day even when the jump is
+ *  at midnight: 02:30 on a 02:00 -> 03:00 night is 03:30, in every zone
+ *  (west of UTC it was 01:30, an hour early). */
 export function zonedToUtc(y, m, d, h, mi, tz) {
   const guess = Date.UTC(y, m - 1, d, h, mi);
-  const before = offsetAt(guess - MS.day, tz), after = offsetAt(guess + MS.day, tz);
-  const hits = [guess - before, guess - after].filter(t => {
-    const p = zonedParts(t, tz);
-    return p.y === y && p.m === m && p.d === d && p.h === h && p.mi === mi;
-  });
-  if (hits.length) return Math.min(...hits);
+  // The offsets on either side of any clock change near this time.
+  const before = guess - offsetAt(guess - MS.day, tz);
+  const after = guess - offsetAt(guess + MS.day, tz);
+  const real = [before, after].filter(t => t + offsetAt(t, tz) === guess);
   // Neither offset gives this wall-clock time: the clocks skipped it.
-  return guess - before;
+  return real.length ? Math.min(...real) : before;
 }
 
 /** Next run strictly after `after` (ms) for a schedule. */
@@ -78,7 +77,8 @@ export function nextRun(schedule, after, tz) {
     const day = new Date(Date.UTC(start.y, start.m - 1, start.d + k));
     const t = zonedToUtc(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), hh, mm, tz);
     if (t <= after) continue;
-    const wd = zonedParts(t, tz).weekday;
+    // The weekday of the date asked for, not of the instant it resolved to.
+    const wd = day.getUTCDay();
     if (schedule.type === "daily") return t;
     if (schedule.type === "weekdays" && wd >= 1 && wd <= 5) return t;
     if (schedule.type === "weekly" && wd === schedule.day) return t;

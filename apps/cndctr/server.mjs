@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { json, readBody, jsonStore, randomToken, listen, runMain } from "../../infinitum-common/http.mjs";
 import { createInfinitumApp } from "../../infinitum-common/app-server.mjs";
 import { parseCommand, nextRun, describeSchedule, describeAction, validTimeZone, HELP } from "./commands.mjs";
+import { createAtRest } from "../../infinitum-common/store.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MAX_TASKS = 50;
@@ -23,12 +24,25 @@ const MAX_NOTES = 200;
 const SCALVS_TIMEOUT_MS = 100_000;
 // Scheduled questions to SCALVS.ai asked at the same time by one scheduler pass.
 const ASK_CONCURRENCY = 4;
+// SCALVS.ai takes 20 questions a minute from one person (429 beyond that).
+// Scheduled questions refused that way are asked again once its window has
+// cleared, this many times: the most tasks one person can have (50) needs two.
+const RATE_RETRY_MS = 61_000;
+const RATE_RETRIES = 3;
 
 export function createConductor({ publicUrl, issuer, clientSecret, dataDir, frameAncestors,
                                   scalvsUrl = process.env.SCALVS_INTERNAL_URL || "", scalvsToken = process.env.SCALVS_SERVICE_TOKEN || "",
                                   tickMs = 10_000, now = () => Date.now(), fetchImpl = fetch,
-                                  scalvsTimeoutMs = SCALVS_TIMEOUT_MS }) {
+                                  scalvsTimeoutMs = SCALVS_TIMEOUT_MS, rateRetryMs = RATE_RETRY_MS,
+                                  env = k => process.env[k], inf512Log = console }) {
   const store = jsonStore(path.join(dataDir, "accounts.json"), { accounts: {} });
+  // Notes, task text and activity-feed lines are the user's own words, so they
+  // are sealed at rest under the /CNDCTR/ environment's master key; each
+  // envelope binds the task or entry id it belongs to. Schedules/timestamps
+  // stay plaintext so due-task scans don't decrypt every account.
+  const atRest = createAtRest({ env, product: "cndctr", log: inf512Log });
+  let entrySeq = 0;
+  const entryId = () => `${Date.now()}-${entrySeq++}`;
   // A hand-edited store without an accounts table gets an empty one; one that
   // isn't an object stops start-up (as a damaged file does), rather than every
   // request and every scheduler pass failing.
@@ -60,7 +74,7 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     const readable = task => {
       try {
         return !!task && typeof task === "object" && typeof task.action?.type === "string" &&
-               typeof describeAction(task.action) === "string" && typeof describeSchedule(task.schedule, acct.tz) === "string";
+               typeof describeAction(openTask(task).action) === "string" && typeof describeSchedule(task.schedule, acct.tz) === "string";
       } catch { return false; }
     };
     const kept = acct.tasks.filter(readable);
@@ -75,8 +89,22 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     return acct;
   };
 
+  // Sealed-in-store, plaintext-in-memory. Everything here writes sealed text
+  // into the account record; every read path opens it again. Values written by
+  // older builds were stored as plaintext and pass through both ways.
+  const openText = (purpose, id, stored) => atRest.open(purpose, id, stored);
+  const openTask = t => t && ({ ...t, action: t.action && { ...t.action, text: openText("task-text", t.id, t.action.text) } });
+  const openNoteEntry = e => e && ({ ...e, text: openText("note-text", e.id, e.text) });
+  const openActivityEntry = e => e && ({ ...e, text: openText("activity-text", e.id, e.text) });
+
+  const sealTaskAction = task => ({
+    ...task,
+    action: { ...task.action, text: atRest.seal("task-text", task.id, task.action.text) },
+  });
+
   const log = (acct, text, kind = "info") => {
-    acct.activity.unshift({ at: now(), kind, text });
+    const id = entryId();
+    acct.activity.unshift({ id, at: now(), kind, text: atRest.seal("activity-text", id, text) });
     acct.activity.length = Math.min(acct.activity.length, MAX_ACTIVITY);
     return text;
   };
@@ -84,8 +112,9 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
   // The Cumulus://ID subject each account belongs to, for SCALVS.ai's per-person rate limit.
   const subOf = new WeakMap();
 
+  /** {answer, limited}: `limited` means SCALVS.ai refused it for coming too soon. */
   async function askScalvs(question, sub) {
-    if (!scalvsUrl) return "SCALVS.ai isn't linked to /CNDCTR/ on this server.";
+    if (!scalvsUrl) return { answer: "SCALVS.ai isn't linked to /CNDCTR/ on this server." };
     try {
       const r = await fetchImpl(`${scalvsUrl}/api/ask`, { method: "POST", signal: AbortSignal.timeout(scalvsTimeoutMs),
         headers: { "Content-Type": "application/json", "X-Service-Token": scalvsToken, ...(sub ? { "X-On-Behalf-Of": sub } : {}) },
@@ -94,25 +123,28 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
       // Text only: JSON of another shape (null, an object for a reply) must
       // not become "[object Object]", a thrown TypeError, or "couldn't be reached".
       const text = key => (data && typeof data === "object" && typeof data[key] === "string" && data[key]) || "";
-      if (!r.ok) return `SCALVS.ai couldn't answer: ${text("error") || r.status}`;
-      return text("reply") || text("notice") || "(No answer.)";
+      if (!r.ok) return { answer: `SCALVS.ai couldn't answer: ${text("error") || r.status}`, limited: r.status === 429 };
+      return { answer: text("reply") || text("notice") || "(No answer.)" };
     } catch {
-      return "SCALVS.ai couldn't be reached.";
+      return { answer: "SCALVS.ai couldn't be reached." };
     }
   }
 
-  async function perform(acct, task) {
+  async function perform(acct, task, { mayRetry = false } = {}) {
     // Returns the activity line it logged: a scheduled task may log meanwhile,
-    // so acct.activity[0] is not necessarily this task's line.
-    const a = task.action;
+    // so acct.activity[0] is not necessarily this task's line. With `mayRetry`,
+    // a rate-limited question logs nothing and returns null: ask it again.
+    const a = openTask(task).action;
     if (a.type === "remind") return log(acct, `Reminder: ${a.text}`, "remind");
     if (a.type === "note") {
-      acct.notes.unshift({ at: now(), text: a.text });
+      const id = entryId();
+      acct.notes.unshift({ id, at: now(), text: atRest.seal("note-text", id, a.text) });
       acct.notes.length = Math.min(acct.notes.length, MAX_NOTES);
       return log(acct, `Saved note: ${a.text}`, "note");
     }
     if (a.type === "ask") {
-      const answer = await askScalvs(a.text, subOf.get(acct));
+      const { answer, limited } = await askScalvs(a.text, subOf.get(acct));
+      if (limited && mayRetry) return null;
       return log(acct, `SCALVS.ai — ${a.text}\n${answer}`, "ask");
     }
     return "";
@@ -126,6 +158,11 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     // earlier pass waits on SCALVS.ai is not held up behind that question.
     return runDue();
   }
+  // A failed save (disk full, file locked) must not stop due tasks from
+  // running: they have already left the list, so they would be lost.
+  const trySave = () => {
+    try { store.save(); } catch (err) { console.error("[cndctr] couldn't save:", err?.message || err); }
+  };
   async function runDue() {
     const t = now();
     // Take every due task and advance its schedule first, all at once, and
@@ -135,6 +172,11 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     for (const [sub, acct] of Object.entries(store.get().accounts)) {
       if (!acct || typeof acct !== "object" || !Array.isArray(acct.tasks)) continue;
       subOf.set(acct, sub);
+      // An account from an old store may lack the lists its actions write to:
+      // without them the pass failed after due tasks had left everyone's list.
+      // (account() repairs it too, but only once its owner opens the panel.)
+      for (const key of ["notes", "activity"]) if (!Array.isArray(acct[key])) acct[key] = [];
+      if (typeof acct.tz !== "string" || !validTimeZone(acct.tz)) acct.tz = "UTC";
       for (const task of [...acct.tasks]) {
         if (!task || typeof task !== "object") { acct.tasks = acct.tasks.filter(x => x !== task); continue; }
         if (task.next === null || !(task.next <= t)) continue;
@@ -146,7 +188,7 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
           // to its owner; it must not stop anyone else's tasks.
           acct.tasks = acct.tasks.filter(x => x !== task);
           console.error("[cndctr] dropped a damaged task:", err?.message || err);
-          if (Array.isArray(acct.activity)) log(acct, "A scheduled task couldn't be read and was removed.", "error");
+          log(acct, "A scheduled task couldn't be read and was removed.", "error");
           continue;
         }
         if (task.next === null) acct.tasks = acct.tasks.filter(x => x !== task);
@@ -154,30 +196,44 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
       }
     }
     if (!due.length) return;
-    store.save();
+    trySave();
     // The tasks are already taken: one that fails to run (an account whose
     // notes or activity a hand-edited store made unusable) must not throw
     // the rest of this pass away with it.
-    const attempt = async (acct, task) => {
+    const attempt = async (acct, task, options) => {
       try {
-        await perform(acct, task);
+        return await perform(acct, task, options);
       } catch (err) {
         console.error("[cndctr] a scheduled task failed:", err?.message || err);
+        return undefined;
       }
     };
     // Reminders and notes first: they must not wait behind questions to
     // SCALVS.ai, which can take a minute or more each.
     for (const { acct, task } of due) if (task.action.type !== "ask") await attempt(acct, task);
-    store.save();
+    trySave();
     // Questions a few at a time, so one account's slow answer doesn't hold up
     // everyone else's, without flooding SCALVS.ai.
-    const asks = due.filter(({ task }) => task.action.type === "ask");
-    const worker = async () => {
-      for (let job = asks.shift(); job; job = asks.shift()) await attempt(job.acct, job.task);
-    };
-    await Promise.all(Array.from({ length: Math.min(ASK_CONCURRENCY, asks.length) }, worker));
-    store.save();
+    let asks = due.filter(({ task }) => task.action.type === "ask");
+    for (let round = 0; asks.length; round++) {
+      // Their schedules have already moved on, so a rate-limited question
+      // that isn't asked again here is never answered. The rest go first.
+      const refused = [];
+      const worker = async () => {
+        for (let job = asks.shift(); job; job = asks.shift()) {
+          if (await attempt(job.acct, job.task, { mayRetry: round < RATE_RETRIES }) === null) refused.push(job);
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(ASK_CONCURRENCY, asks.length) }, worker));
+      trySave();
+      if (!refused.length) break;
+      await new Promise(resolve => setTimeout(resolve, rateRetryMs));
+      // A recurring task cancelled during the wait is not asked. (A one-off
+      // left the list when it came due.)
+      asks = refused.filter(({ acct, task }) => task.next === null || acct.tasks.includes(task));
+    }
   }
+
   const timer = tickMs ? setInterval(() => tick().catch(err => console.error("[cndctr]", err)), tickMs) : null;
   timer?.unref();
 
@@ -190,9 +246,9 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
 
   const view = acct => (remember(acct), {
     tz: acct.tz,
-    tasks: acct.tasks.map((t, i) => ({ n: i + 1, text: `${describeAction(t.action)} ${describeSchedule(t.schedule, acct.tz)}`,
+    tasks: acct.tasks.map((t, i) => ({ n: i + 1, text: `${describeAction(openTask(t).action)} ${describeSchedule(t.schedule, acct.tz)}`,
                                        next: t.next })),
-    activity: acct.activity.slice(0, 20),
+    activity: acct.activity.slice(0, 20).map(openActivityEntry),
   });
 
   // A person whose browser is now in another zone: "every day at 9" means 9
@@ -215,9 +271,9 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     if (c.kind === "list") {
       remember(acct);
       if (!acct.tasks.length) return "No scheduled tasks.";
-      return acct.tasks.map((t, i) => `${i + 1}. ${describeAction(t.action)}, ${describeSchedule(t.schedule, acct.tz)}`).join("\n");
+      return acct.tasks.map((t, i) => `${i + 1}. ${describeAction(openTask(t).action)}, ${describeSchedule(t.schedule, acct.tz)}`).join("\n");
     }
-    if (c.kind === "notes") return acct.notes.length ? acct.notes.slice(0, 20).map(n => `• ${n.text}`).join("\n") : "No notes yet.";
+    if (c.kind === "notes") return acct.notes.length ? acct.notes.slice(0, 20).map(n => `• ${openNoteEntry(n).text}`).join("\n") : "No notes yet.";
     if (c.kind === "cancel") {
       const ids = shown.get(acct);
       const id = ids && ids[c.n - 1];
@@ -226,11 +282,11 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
       if (!task) return `There's no task ${c.n}. Type "list" to see them.`;
       acct.tasks.splice(acct.tasks.indexOf(task), 1);
       remember(acct);
-      return `Cancelled: ${describeAction(task.action)}.`;
+      return `Cancelled: ${describeAction(openTask(task).action)}.`;
     }
     // A task: run it now, or schedule it.
-    const task = { id: randomToken(9), schedule: c.schedule, action: c.action, created: now(),
-                   next: c.schedule.type === "once" ? c.schedule.at : nextRun(c.schedule, now(), acct.tz) };
+    const task = sealTaskAction({ id: randomToken(9), schedule: c.schedule, action: c.action, created: now(),
+                                  next: c.schedule.type === "once" ? c.schedule.at : nextRun(c.schedule, now(), acct.tz) });
     if (c.schedule.type === "once" && c.schedule.at <= now()) {
       return perform(acct, task);
     }

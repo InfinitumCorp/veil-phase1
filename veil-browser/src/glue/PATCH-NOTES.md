@@ -23,7 +23,11 @@ Cut against tor-browser `1f8c6d9758e139aee1da08d170fe59a5b4580e87`
 | 0005 | update | VEIL's MAR certificates replace Tor's in `toolkit/mozapps/update/updater` | **not cut yet**: needs the certificates from VEIL's key ceremony |
 | 0006 | chrome | `@scalvs` / `@cndctr` address-bar commands | `urlbar/UrlbarProvidersManager.sys.mjs` (`localProviderModules`) |
 | 0007 | network | Optional VEIL VPN in front of Tor, off unless `veil.vpn.enabled` | `000-tor-browser.js` (one default pref), `browser/components/veil` modules. No chrome |
+<<<<<<< HEAD
 | 0008 | chrome | `VeilGeoData`: local v2fly geo lists for optional ad and tracker blocking, off by default; never resolves names or picks a route | `browser/components/veil` (module and `moz.build` only) |
+=======
+| 0008 | chrome | `VeilGeoData` (local geo lists; extra ad and tracker blocking is off by default). The module only: no browser code calls it yet | `browser/components/veil` modules |
+>>>>>>> origin/main
 
 `veil-build/patches/pending/0001` makes tor-browser-build build the VEIL branch
 (by commit, from `rbm.local.conf` written by bootstrap.sh) with VEIL's update URL
@@ -57,6 +61,10 @@ files the patches touch, by git blob id, and import them with
 `veil-browser/tools/import_upstream_subset.py`, which rejects any file whose
 hash doesn't match. Point `VEIL_UPSTREAM_SUBSET` at the result and
 `VEIL_UPSTREAM_TBB` at a tor-browser-build clone with tag `tbb-16.0-build1`.
+
+Without either tree, `python3 veil-browser/tools/refresh_new_files.py` copies the
+current sources into the files the series itself adds (it leaves alone any file a
+later patch edits). `veil-qa/tests/test_patches.py` fails while the series is stale.
 
 ## Still to check on a full build
 

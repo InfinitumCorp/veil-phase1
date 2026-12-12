@@ -42,7 +42,10 @@ change would, it does not ship; raise it with the security engineer instead.
 | --- | --- | --- |
 | `VeilAnonymityGuard.sys.mjs` | 0003 | Checks Tor proxy and WebRTC settings at startup and on every change; goes offline if any would let traffic bypass Tor (including a SOCKS host with no port, which Firefox skips, and WebRTC with direct ICE). Also goes offline when `veil.vpn.blocked` is true |
 | `VeilVpn.sys.mjs` | 0007 | Optional VEIL VPN in front of Tor. Off unless `veil.vpn.enabled` is true. No browser chrome |
+<<<<<<< HEAD
 | `VeilVpnTunnel.sys.mjs`, `VeilVpnBlake3.sys.mjs` | 0007 | The VPN's two transports (HTTP CONNECT over TLS, Shadowsocks 2022) and the BLAKE3 key derivation Shadowsocks 2022 needs |
+=======
+>>>>>>> origin/main
 | `VeilGeoData.sys.mjs` | 0008 | Local geo lists. Extra ad and tracker blocking stays off until the user turns it on. It does not resolve names or choose a route |
 | `VeilSignIn.sys.mjs` | 0002 | Sign In: runs Cumulus://ID sign-in when configured, otherwise opens the Cumulus://ID page; tracks signed-in state for the start page |
 | `VeilCumulusID.sys.mjs` | 0002 | Sign-in with Cumulus://ID: OpenID Connect code flow with PKCE, over Tor; checks state, nonce, issuer, audience and expiry; tokens kept in memory only |
@@ -81,6 +84,11 @@ anonymity guard takes the browser offline instead of connecting directly.
 Set `veil.vpn.enabled` back to `false` to restore the previous Tor upstream
 proxy. A credential passed in memory (rather than a preference) is dropped
 on New Identity.
+
+VEIL writes two preferences of its own so a restart works:
+`veil.vpn.saved_proxy` (the Tor proxy setting the tunnel replaced) and
+`veil.vpn.last_directory` (the last server list that worked, used when the
+list can't be fetched because the tunnel is not up yet).
 
 ## Commands
 
