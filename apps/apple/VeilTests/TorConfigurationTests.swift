@@ -142,6 +142,23 @@ final class TorConfigurationTests: XCTestCase {
     }
 
     @MainActor
+    func testANewCircuitThatWorksClearsAnEarlierRefusal() async throws {
+        let daemon = FlakyControlDaemon()
+        let client = EmbeddedTorClient(
+            configuration: .veilDefault,
+            locator: TorBinaryLocator(artiExecutable: nil, torExecutable: nil, canSpawnProcess: false),
+            daemon: daemon
+        )
+        await client.start()
+        XCTAssertEqual(client.state, .connected)
+        await client.newCircuit(forHost: "example.com")
+        XCTAssertTrue(client.diagnostics.contains("did not accept"))
+        await client.newCircuit(forHost: "example.com")
+        XCTAssertFalse(client.diagnostics.contains("did not accept"), "the refusal must not outlive a command that worked")
+        XCTAssertEqual(client.diagnostics, "Done")
+    }
+
+    @MainActor
     func testNetworkExtensionAndInProcessDaemon() async {
         var configuration = TorLaunchConfiguration.veilDefault
         configuration.clientKind = .networkExtension
@@ -395,6 +412,22 @@ private final class FakePoster: FormPosting {
         lastURL = url
         if let onPost { await onPost() }
         return result
+    }
+}
+
+private final class FlakyControlDaemon: InProcessTorDaemon {
+    var failNext = true
+    func start(configuration: TorLaunchConfiguration, onUpdate: @escaping (TorDaemonUpdate) -> Void) async throws -> TorDaemonStarted {
+        let readiness = TorReadiness(progress: 100, summary: "Done", circuitEstablished: true, threadAlive: true)
+        onUpdate(TorDaemonUpdate(progress: 100, summary: "Done", circuitEstablished: true, threadAlive: true))
+        return TorDaemonStarted(endpoint: TorEndpoint(host: "127.0.0.1", port: configuration.socksPort), readiness: readiness)
+    }
+    func stop() async {}
+    func signal(_ command: TorControlCommand) async throws {
+        if failNext {
+            failNext = false
+            throw TorClientError.daemonNotLinked
+        }
     }
 }
 

@@ -189,7 +189,13 @@ final class EmbeddedTorClient: ObservableObject {
         }
         do {
             try await daemon.signal(command)
-            diagnostics = command == .newIdentity ? "New identity requested from Tor." : diagnostics
+            // Replace an earlier "did not accept" too: it stayed on the start
+            // page and in the next toast after the command had worked.
+            if command == .newIdentity {
+                diagnostics = "New identity requested from Tor."
+            } else {
+                diagnostics = readiness.summary.isEmpty ? "Connected to Tor." : readiness.summary
+            }
         } catch {
             diagnostics = "Tor did not accept the command. Browsing stays on the current circuit."
         }
