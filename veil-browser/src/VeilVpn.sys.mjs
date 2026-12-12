@@ -68,25 +68,21 @@ const PREF = Object.freeze({
   password: "veil.vpn.password",
   directory: "veil.vpn.directory",
   blocked: BLOCKED_PREF,
-<<<<<<< HEAD
-  // Tor's own proxy setting from before the VPN replaced it, kept until it
-  // is put back. TorSettings may keep the VPN's loopback proxy across a
-  // crash or a kill; without this, the next session would remember that
-  // dead port as "Tor's setting" and restore it when the VPN is turned off.
-  savedTor: "veil.vpn.saved_tor_proxy",
-=======
   // Written by VEIL, so they survive a restart. savedProxy is the Tor proxy
   // setting the tunnel replaced; lastDirectory the server list that worked.
   savedProxy: "veil.vpn.saved_proxy",
   lastDirectory: "veil.vpn.last_directory",
->>>>>>> origin/main
 });
 
-/** The saved Tor proxy pref: undefined if nothing is saved, else null or a proxy. */
+/** The veil.vpn.saved_proxy pref ({"proxy": ...}): undefined if nothing
+ *  usable is saved, else null (Tor had no proxy) or a clean proxy object. A
+ *  damaged value is ignored rather than handed to TorSettings. */
 export function decodeSavedTor(value) {
   if (typeof value !== "string" || !value) return undefined;
-  let parsed;
-  try { parsed = JSON.parse(value); } catch { return undefined; }
+  let saved;
+  try { saved = JSON.parse(value); } catch { return undefined; }
+  if (!saved || typeof saved !== "object" || Array.isArray(saved) || !Object.hasOwn(saved, "proxy")) return undefined;
+  const parsed = saved.proxy;
   if (parsed === null) return null;
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
   const port = parsed.port;
@@ -109,19 +105,8 @@ const PUBLISHED_PORT = Object.freeze({
 export const LEAK_RULES = Object.freeze([
   ["network.proxy.type", v => v === 1, "the browser proxy must stay on Tor"],
   ["network.proxy.socks", v => typeof v === "string" && v.trim() !== "", "Tor's SOCKS proxy must stay configured"],
-<<<<<<< HEAD
-  // Firefox skips a SOCKS host with no port (1-65535) unless it is a local
-  // socket ("file:" on Unix, \\.\pipe\ on Windows) and connects directly.
-  // VeilAnonymityGuard holds the same rule, matched to the platform.
-  ["network.proxy.socks_port", (v, read) => {
-    const host = read("network.proxy.socks");
-    if (typeof host !== "string" || host.trim() === "") return true;   // reported by the rule above
-    return (Number.isInteger(v) && v >= 1 && v <= 65535) || host.startsWith("file:") || host.startsWith("\\\\.\\pipe\\");
-  }, "Tor's SOCKS proxy needs a port (or a local socket path)"],
-=======
   // No port means no proxy, except for a Unix socket or named pipe.
   ["network.proxy.socks_port", (v, read) => socksPortUsable(v, read("network.proxy.socks")), "Tor's SOCKS port must stay set"],
->>>>>>> origin/main
   ["network.proxy.socks_version", v => v === 5, "SOCKS version must stay 5"],
   ["network.proxy.socks_remote_dns", v => v === true, "DNS must stay inside Tor"],
   // Firefox 128+ keeps SOCKS v5 remote DNS in its own pref; unset only before the split.
@@ -158,11 +143,7 @@ export function leakProblems(readPref) {
     }
     let good = false;
     try {
-<<<<<<< HEAD
       good = typeof value !== "symbol" && ok(value, read);
-=======
-      good = typeof value !== "symbol" && ok(value, readPref);
->>>>>>> origin/main
     } catch {
       good = false;
     }
@@ -282,15 +263,10 @@ export function parseServerList(json, { allowLoopback = false } = {}) {
         host,
         address,
         transport: name,
-<<<<<<< HEAD
         // A port outside 1-65535 is not one; the published port is used.
         port: Number.isInteger(port) && port > 0 && port <= 65535 ? port : PUBLISHED_PORT[name],
-        method: method || (name === "shadowsocks-2022" ? "2022-blake3-aes-256-gcm" : ""),
-=======
-        port: Number.isInteger(port) && port > 0 ? port : PUBLISHED_PORT[name],
         // Empty when unpublished: the user's pref, or the default, applies.
         method,
->>>>>>> origin/main
       });
     }
   }
@@ -433,10 +409,6 @@ export class VeilVpnController {
     // failed closed, that value is ours to clear once the tunnel is up (or the
     // VPN is off); otherwise the guard would keep VEIL offline for good.
     if (this.prefs.read(PREF.blocked) === true) this.blockedByUs = true;
-    // Likewise a Tor proxy setting the last session replaced and never put
-    // back: that, not whatever TorSettings holds now, is Tor's own setting.
-    const saved = decodeSavedTor(this.prefs.read(PREF.savedTor));
-    if (saved !== undefined) this.savedTor = saved;
     this.prefs.watch("veil.vpn.", () => {
       if (!this.silent) this.kick();
     });
@@ -604,12 +576,8 @@ export class VeilVpnController {
 
   /** The proxy setting saved by this or an earlier session: {proxy} or null. */
   #storedProxy() {
-    try {
-      const saved = JSON.parse(this.prefs.read(PREF.savedProxy));
-      return saved && typeof saved === "object" && "proxy" in saved ? saved : null;
-    } catch {
-      return null;
-    }
+    const proxy = decodeSavedTor(this.prefs.read(PREF.savedProxy));
+    return proxy === undefined ? null : { proxy };
   }
 
   async #failClosed(gen, code) {
@@ -652,11 +620,7 @@ export class VeilVpnController {
     if (this.savedTor !== undefined) {
       await this.tor.set(this.savedTor);
       this.savedTor = undefined;
-<<<<<<< HEAD
-      this.#writeQuietly(PREF.savedTor, "");
-=======
-      if (stored || this.#storedProxy()) this.#write(PREF.savedProxy, "");
->>>>>>> origin/main
+      if (this.prefs.read(PREF.savedProxy)) this.#write(PREF.savedProxy, "");
     }
     this.#setBlocked(false);
     this.activated = false;
@@ -667,19 +631,6 @@ export class VeilVpnController {
    *  the current setting is VEIL's own dead bridge, so the saved one wins. */
   async #rememberTor() {
     if (this.savedTor !== undefined) return;
-<<<<<<< HEAD
-    this.savedTor = await this.tor.get();
-    this.#writeQuietly(PREF.savedTor, JSON.stringify(this.savedTor));
-  }
-
-  #writeQuietly(name, value) {
-    this.silent = true;
-    try {
-      this.prefs.write(name, value);
-    } finally {
-      this.silent = false;
-    }
-=======
     const stored = this.#storedProxy();
     if (stored) {
       this.savedTor = stored.proxy;
@@ -687,7 +638,6 @@ export class VeilVpnController {
     }
     this.savedTor = await this.tor.get();
     this.#write(PREF.savedProxy, JSON.stringify({ proxy: this.savedTor ?? null }));
->>>>>>> origin/main
   }
 
   async #closeBridge() {
@@ -873,9 +823,6 @@ export async function firefoxConnect({ host, port, tls, servername }) {
   let transport = null;
   let timer = null;
   try {
-<<<<<<< HEAD
-    transport = sts.createTransport(tls ? ["ssl"] : [], tls ? servername : host, port, null, null);
-=======
     // With TLS the socket goes to the node's published address while the
     // certificate is checked against its name. The name is never looked up:
     // Tor Browser has DNS switched off.
@@ -883,7 +830,6 @@ export async function firefoxConnect({ host, port, tls, servername }) {
       ? sts.QueryInterface(Ci.nsIRoutedSocketTransportService)
         .createRoutedTransport(["ssl"], servername, port, host, port, null, null)
       : sts.createTransport([], host, port, null, null);
->>>>>>> origin/main
     const connected = new Promise((resolve, reject) => {
       transport.setEventSink({
         onTransportStatus(_t, status) {
@@ -893,20 +839,11 @@ export async function firefoxConnect({ host, port, tls, servername }) {
       timer = Cc["@mozilla.org/timer;1"].createInstance(Ci.nsITimer);
       timer.initWithCallback(() => reject(new VpnError("tunnel-down")), 15000, Ci.nsITimer.TYPE_ONE_SHOT);
     });
-<<<<<<< HEAD
-    // A socket transport only starts connecting once a stream is opened, so
-    // the streams are opened first (the status sink is already listening);
-    // waiting for "connected" before opening them would always time out.
-    const conn = xpcomConnection(transport);
-    await connected;
-    return conn;
-=======
     // A Gecko socket transport starts connecting only when a stream is opened,
     // so the streams come first; waiting before that always timed out.
     const connection = xpcomConnection(transport);
     await connected;
     return connection;
->>>>>>> origin/main
   } catch (err) {
     try { transport?.close(globalThis.Cr.NS_ERROR_ABORT); } catch { /* never opened */ }
     throw err;

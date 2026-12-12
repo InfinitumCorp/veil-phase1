@@ -177,29 +177,10 @@ def install(lock: dict, dest: Path, read_url) -> list[Path]:
     partials = [dest / f".{name}.partial" for name, _ in staged]
     written = []
     try:
-<<<<<<< HEAD
         for partial, (_, blob) in zip(partials, staged):
             partial.write_bytes(blob)
-        for partial, target in zip(partials, targets):
-            partial.replace(target)
-            written.append(target)
-    except Exception:
-        for partial in partials:
-            if partial.is_file():
-                partial.unlink(missing_ok=True)
-        raise
-=======
-        for name, blob in staged:
-            if name not in ALLOWED_FILES or "/" in name or "\\" in name:
-                raise VerifyError(f"refusing to write unexpected name {name}")
-            target = (dest / name).resolve()
-            if target.parent != dest.resolve():
-                raise VerifyError(f"refusing to write outside the cache: {target}")
-            partial = dest / f".{name}.partial"
-            partials.append((partial, target))
-            partial.write_bytes(blob)
         # Replace only once every file is on disk, so a full disk changes nothing.
-        for partial, target in partials:
+        for partial, target in zip(partials, targets):
             partial.replace(target)
             written.append(target)
     except OSError as exc:
@@ -207,9 +188,9 @@ def install(lock: dict, dest: Path, read_url) -> list[Path]:
         raise VerifyError(f"could not write the cache: {exc}"
                           + (f" (already replaced: {done}; run again)" if done else "")) from exc
     finally:
-        for partial, _ in partials:
-            partial.unlink(missing_ok=True)
->>>>>>> origin/main
+        for partial in partials:
+            if partial.is_file():
+                partial.unlink(missing_ok=True)
     return written
 
 

@@ -6,13 +6,16 @@ import PackageDescription
 
 let package = Package(
     name: "VeilLogic",
+    // Inf5 uses CryptoKit's HKDF (macOS 11 / iOS 14). The app itself targets
+    // macOS 14 and iOS 17. Ignored on Linux.
+    platforms: [.macOS(.v11), .iOS(.v14)],
     products: [
         .library(name: "VeilLogic", targets: ["VeilLogic"]),
     ],
     targets: [
-        // Inf5Xts.swift needs CommonCrypto (Apple platforms only); everything
-        // else, including the inf512-v1 GCM core and its vector tests, builds
-        // and runs on Linux too.
+        // Inf5Xts.swift needs CommonCrypto and is not built here. Inf5.swift
+        // (the inf512-v1 GCM core) needs CryptoKit: it and its vector tests
+        // build on Apple platforms and are skipped on Linux.
         .target(name: "VeilLogic", exclude: ["Inf5Xts.swift"]),
         .testTarget(name: "VeilLogicTests", dependencies: ["VeilLogic"]),
     ]

@@ -14,8 +14,9 @@
 // Master key: INF512_MASTER_KEY, 64 bytes as hex (128 chars) or base64/base64url,
 // one per environment (per user/org/device once deployed on hosts). Never logged,
 // never committed. Without the variable NOTHING changes: values persist exactly
-// as before, and one warning is logged. Legacy plaintext values migrate to
-// envelopes automatically when they are next saved under a configured key.
+// as before, and one warning is logged. Values written before a key was set
+// stay plaintext and are read as they are; only values written under a key
+// are sealed.
 import { sealGcm, openGcm } from "../third_party/inf512-v1/dist/index.js";
 
 const HEX = /^[0-9a-fA-F]{128}$/;
@@ -36,22 +37,32 @@ export function parseMasterKey(raw) {
   return new Uint8Array(k);
 }
 
-/** True when bytes look like an INF5 envelope ("INF5" magic). */
+// What seal() writes: the GCM header (INF5, v1, AES-256-GCM, HKDF-SHA-512,
+// no flags), then salt, nonce and tag around at least an empty ciphertext.
+const GCM_HEADER = [0x49, 0x4e, 0x46, 0x35, 0x01, 0x01, 0x01, 0x00];
+const GCM_MIN_LEN = 8 + 32 + 12 + 16;
+
+/** True when text is an envelope seal() could have written: canonical base64
+ * (or base64url) of a whole GCM envelope. Anything looser (any text whose
+ * bytes start "INF5", which Buffer's lenient base64 finds in more than one
+ * might expect) would treat plaintext stored before a key was set as sealed,
+ * and that value could never be read again. */
 export function looksEnvelope(value) {
-  if (typeof value !== "string" || value.length < 12) return false;
-  let b;
-  try {
-    b = Buffer.from(value.replace(/-/g, "+").replace(/_/g, "/"), "base64");
-  } catch { return false; }
-  return b.length >= 8 && b[0] === 0x49 && b[1] === 0x4e && b[2] === 0x46 && b[3] === 0x35;
+  if (typeof value !== "string") return false;
+  const norm = value.replace(/-/g, "+").replace(/_/g, "/");
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(norm)) return false;
+  const b = Buffer.from(norm, "base64");
+  if (b.toString("base64").replace(/=+$/, "") !== norm.replace(/=+$/, "")) return false;
+  return b.length >= GCM_MIN_LEN && GCM_HEADER.every((x, i) => b[i] === x);
 }
 
 /**
  * A value codec that seals strings as GCM envelopes and opens them again.
  *   purpose      free label, e.g. "account-name" — goes into the info string
  *   recordId(v)  id the value belongs to, bound into the info string
- * Plaintext written by older versions passes through unchanged on open and is
- * re-sealed on the next save. With no master key everything is identity.
+ * Plaintext written by older versions passes through unchanged on open
+ * (unless it happens to look like an envelope). With no master key everything
+ * is identity.
  */
 export function createAtRest({ env = k => process.env[k], product, log = console } = {}) {
   const MASTER = (() => {
@@ -77,7 +88,9 @@ export function createAtRest({ env = k => process.env[k], product, log = console
 
     seal(purpose, recordId, value) {
       if (!MASTER || value == null) return value;
-      if (looksEnvelope(value)) return value; // already migrated
+      // Always sealed, even text that merely looks like an envelope: callers
+      // pass the plaintext a person typed, and a lookalike stored as-is could
+      // never be opened again (its owner's note, task or name would break).
       return Buffer.from(
         sealGcm(MASTER, infoOf(purpose, recordId),
           new TextEncoder().encode(String(value)))).toString("base64");
@@ -85,7 +98,16 @@ export function createAtRest({ env = k => process.env[k], product, log = console
 
     open(purpose, recordId, stored) {
       if (stored == null) return stored;
-      if (!MASTER || !looksEnvelope(stored)) return stored; // legacy plaintext
+      if (!looksEnvelope(stored)) return stored; // legacy plaintext
+      // Sealed, but this environment has no key (unset or lost after values
+      // were sealed): the same as a wrong key. Passing the ciphertext through
+      // as if it were the value would, for example, make Cumulus://ID's email
+      // lookup miss every sealed account and let a second account take its
+      // email, and /CNDCTR/ run tasks with base64 for text.
+      if (!MASTER) {
+        throw Object.assign(new Error(`[inf512] sealed value but INF512_MASTER_KEY is not set (${product}/${purpose}/${recordId})`),
+          { code: "INF512_OPEN" });
+      }
       try {
         return new TextDecoder().decode(
           openGcm(MASTER, infoOf(purpose, recordId),
@@ -93,7 +115,10 @@ export function createAtRest({ env = k => process.env[k], product, log = console
       } catch {
         // Wrong key for this environment can't be told apart from corruption;
         // surface it rather than silently serving nothing.
-        throw new Error(`[inf512] cannot open sealed value (${product}/${purpose}/${recordId})`);
+        // code: callers must not mistake it for a damaged record and drop it
+        // (a wrong key in the environment would then delete every sealed value).
+        throw Object.assign(new Error(`[inf512] cannot open sealed value (${product}/${purpose}/${recordId})`),
+          { code: "INF512_OPEN" });
       }
     },
   };

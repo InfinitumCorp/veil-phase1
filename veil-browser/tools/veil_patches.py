@@ -186,33 +186,13 @@ def apply(patch_dir: Path, checkout: Path, pending: bool = False) -> int:
         for path in read_series(patch_dir):
             print(f"==> git apply {path.name}")
             attempt = _lf(path, Path(tmp))
-<<<<<<< HEAD
-            # --3way merges against the patch's blobs when the context has drifted. A hunk
-            # anchored at line 1 carries no leading context and --3way cannot place it, so a
-            # "…:1: patch does not apply" falls back to plain --unidiff-zero. A shallow clone
-            # also lacks the patch's blobs, which is the same fallback.
-            result = subprocess.run([*_git(checkout), "apply", "--unidiff-zero", "--3way", str(attempt)],
-                                    capture_output=True, text=True, encoding="utf-8", errors="replace")
-            if result.returncode != 0:
-                # Hunk headers with a drifted line number: merge by content instead.
-                stale = re.search(r"failed: (\S+):(\d+): patch does not apply", result.stderr)
-                if stale:
-                    target, wanted = stale.group(1), int(stale.group(2))
-                    actual = _matching_line(Path(checkout) / target, _hunk_head(attempt, target))
-                    if actual is not None:
-                        fixed = _renumber(attempt, target, wanted - actual)
-                        result = subprocess.run([*_git(checkout), "apply", "--unidiff-zero", "--3way", str(fixed)],
-                                                capture_output=True, text=True, encoding="utf-8", errors="replace")
-            if result.returncode != 0:
-=======
             # --3way merges against the patch's blobs when the context has drifted, and
             # git falls back to a plain apply by itself when a shallow clone lacks them.
             # Anything git cannot place is a failure: moving a hunk by guesswork could
             # put a security change in the wrong place.
-            result = subprocess.run(["git", "-C", str(checkout), "apply", "--unidiff-zero", "--3way", str(attempt)],
+            result = subprocess.run([*_git(checkout), "apply", "--unidiff-zero", "--3way", str(attempt)],
                                     capture_output=True, text=True, encoding="utf-8", errors="replace")
             if result.returncode != 0:
->>>>>>> origin/main
                 print(f"apply: {path.name} did not apply; rebase it onto the new upstream", file=sys.stderr)
                 sys.stderr.write(result.stderr)
                 # Leave the checkout as it was before the series, not half-applied.

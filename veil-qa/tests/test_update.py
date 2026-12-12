@@ -85,6 +85,19 @@ def test_a_manifest_covers_only_what_build_sh_hashed(env, change):
         make(env)
 
 
+@pytest.mark.parametrize("extra, error", [
+    ("{wrong}  veil-1.1.0-linux-x86_64.mar\n", "more than once"),
+    ("not-a-hash  veil-1.1.0-linux-x86_64.mar\n", "not a sha256sum line"),
+])
+def test_sums_are_read_as_strictly_as_gate_1_reads_them(env, extra, error):
+    """A second, earlier line for a file must not be outvoted by the right one."""
+    art = env[2]
+    sums = art / "sha256sums.txt"
+    sums.write_text(extra.format(wrong="0" * 64) + sums.read_text(encoding="utf-8"), encoding="utf-8")
+    with pytest.raises(rm.ManifestError, match=error):
+        make(env)
+
+
 def test_tampered_artifact_is_rejected(env):
     tmp, _, art = env
     m = make(env)
@@ -383,12 +396,11 @@ def test_cli_sign_refuses_a_passphrase_for_a_plain_key(env, capsys, monkeypatch)
     assert "not encrypted" in capsys.readouterr().err
 
 
-<<<<<<< HEAD
 def test_a_missing_or_unreadable_channel_key_is_a_clear_error(env):
     # No channel key is committed until the HSM makes it: verify must say so,
     # not print a bare file-not-found or a PEM parser error.
     tmp, keys, art = env
-    m = rm.sign(rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock"), keys["release"])
+    m = rm.sign(create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock"), keys["release"])
     pub = tmp / "keys" / "release.pub"
     pub.unlink()
     with pytest.raises(rm.ManifestError, match="has no manifest key yet"):
@@ -419,7 +431,6 @@ def test_cli_refuses_nan_in_a_manifest(env, capsys):
     path.write_text('{"schema": NaN}', encoding="utf-8")
     assert rm.main(["verify", str(path), "--channels", str(tmp / "channels.json")]) == 1
     assert "not JSON" in capsys.readouterr().err
-=======
 def test_the_pin_must_be_the_one_beside_the_artifacts(env):
     tmp, _, art = env
     # A later, clean bootstrap's pin must not vouch for an unreviewed build.
@@ -445,4 +456,3 @@ def test_a_build_for_another_channel_or_platform_is_not_signed(env, built_channe
         stamp(art / "pin.lock", built_channel, built_target)
     with pytest.raises(rm.ManifestError, match="these artifacts were built for"):
         rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
->>>>>>> origin/main

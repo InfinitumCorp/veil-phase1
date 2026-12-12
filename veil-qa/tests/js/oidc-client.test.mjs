@@ -201,7 +201,7 @@ test("sign-out works from the app's own pages and a typed address, not from anot
   // browser there (a link, a redirect, an <img>) and sign them out.
   const auth = cidClient({ issuer, clientId: "app", clientSecret: "s", redirectUri: "https://app.example.test/cb", secret: "test-secret" });
   const signOut = headers => { const res = fakeRes(); auth.logout({ headers }, res); return res; };
-  const cleared = res => setCookies(res).some(c => /^app_session=;.*Max-Age=0/.test(c));
+  const cleared = res => setCookies(res).some(c => /^app_session_app=;.*Max-Age=0/.test(c));
   for (const headers of [{ "sec-fetch-site": "same-origin" }, { "sec-fetch-site": "none" }, {}]) {
     const res = signOut(headers);
     assert.equal(res.status, 303);
@@ -265,6 +265,6 @@ test("a callback with a wrong state (sent by another site) leaves the real sign-
   await auth.callback({}, res, { query: new URLSearchParams({ code: "evil", state: "made-up" }), cookies });
   assert.equal(res.status, 400);
   assert.match(res.body, /expired or was not started here/);
-  assert.ok(!setCookies(res).some(c => /^cid_tx=/.test(c)), "the pending sign-in cookie is not cleared");
+  assert.ok(!setCookies(res).some(c => /^cid_tx_app=/.test(c)), "the pending sign-in cookie is not cleared");
   noSession(res);
 });

@@ -33,33 +33,24 @@ VEIL-Reason: VEIL's start page and apps replace about:tor
  .../veil/AboutVeilHomeChild.sys.mjs           |   9 +
  .../veil/AboutVeilHomeParent.sys.mjs          |  96 +++++
  browser/components/veil/VeilAppPanel.sys.mjs  | 120 +++++++
-<<<<<<< HEAD
- browser/components/veil/VeilBrowser.sys.mjs   | 161 +++++++
- browser/components/veil/VeilCumulusID.sys.mjs | 288 ++++++++++++
-=======
  browser/components/veil/VeilBrowser.sys.mjs   | 165 +++++++
- browser/components/veil/VeilCumulusID.sys.mjs | 279 ++++++++++++
->>>>>>> origin/main
+ browser/components/veil/VeilCumulusID.sys.mjs | 288 ++++++++++++
  browser/components/veil/VeilSidePanel.sys.mjs |  62 ++++
  browser/components/veil/VeilSignIn.sys.mjs    | 111 ++++++
  .../veil/content/generated/.gitignore         |   3 +
  .../components/veil/content/home/home.html    |  60 ++++
- browser/components/veil/content/home/home.js  | 193 ++++++++++
+ browser/components/veil/content/home/home.js  | 211 ++++++++++
  .../components/veil/content/i18n/catalogs.js  |  35 ++
  browser/components/veil/content/i18n/i18n.css |  24 ++
  browser/components/veil/content/i18n/i18n.js  | 322 ++++++++++++++++++
  browser/components/veil/content/i18n/start.js |  16 +
  .../components/veil/content/shared/bridge.js  |  75 ++++
- .../components/veil/content/shared/veil.css   | 165 ++++++++++
+ .../components/veil/content/shared/veil.css   | 211 ++++++++++
  .../components/veil/content/veil-browser.css  |  28 ++
  browser/components/veil/jar.mn                |  16 +
  browser/components/veil/moz.build             |  18 +
  .../modules/RemotePageAccessManager.sys.mjs   |  16 +
-<<<<<<< HEAD
- 29 files changed, 1836 insertions(+), 2 deletions(-)
-=======
- 29 files changed, 1853 insertions(+), 2 deletions(-)
->>>>>>> origin/main
+ 29 files changed, 1900 insertions(+), 2 deletions(-)
  create mode 100644 browser/components/veil/AboutVeilHomeChild.sys.mjs
  create mode 100644 browser/components/veil/AboutVeilHomeParent.sys.mjs
  create mode 100644 browser/components/veil/VeilAppPanel.sys.mjs
@@ -1198,10 +1189,10 @@ index 0000000000000000000000000000000000000000..1b8df9147466a6f30984240c567af5a1
 +</html>
 diff --git a/browser/components/veil/content/home/home.js b/browser/components/veil/content/home/home.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..99c034a7bc21e99614f6be48e6617dfb0a583167
+index 0000000000000000000000000000000000000000..8c65b8218a34f3a6568c81c22bfca7ce15976484
 --- /dev/null
 +++ b/browser/components/veil/content/home/home.js
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,211 @@
 +"use strict";
 +
 +(() => {
@@ -1303,21 +1294,39 @@ index 0000000000000000000000000000000000000000..99c034a7bc21e99614f6be48e6617dfb
 +    return a;
 +  }
 +
++  // The trademark sits small, raised, and faded, as on infinitumcorporation.ai.
++  // textContent of the link is unchanged, so the name still reads in full.
++  function setMarked(el, text) {
++    el.replaceChildren();
++    const mark = "™";
++    const at = text.lastIndexOf(mark);
++    if (at < 0) {
++      el.textContent = text;
++      return;
++    }
++    el.append(text.slice(0, at));
++    const sup = document.createElement("sup");
++    sup.className = "tm";
++    sup.textContent = mark;
++    el.append(sup);
++    if (at + mark.length < text.length) el.append(text.slice(at + mark.length));
++  }
++
 +  // Bottom row: the apps that run in the side panel.
 +  const launcher = document.getElementById("launcher");
 +  for (const app of apps.filter(a => a.panel === true)) {
 +    const a = appLink(app, "app-link");
 +    a.title = app.summary;
-+    a.textContent = app.name;
++    setMarked(a, app.name);
 +    launcher.append(a);
 +  }
 +
-+  // Footer line: apps marked "footer" in the signed list (FABRIC), as links.
++  // Footer line: apps marked "footer" in the signed list, as links.
 +  const footerLinks = document.getElementById("footer-links");
 +  for (const app of apps.filter(a => a.footer === true)) {
 +    const link = appLink(app, "footer-link");
 +    link.title = app.summary;
-+    link.textContent = app.name;
++    setMarked(link, app.name);
 +    footerLinks.append(link);
 +  }
 +
@@ -1337,7 +1346,7 @@ index 0000000000000000000000000000000000000000..99c034a7bc21e99614f6be48e6617dfb
 +    a.setAttribute("role", "menuitem");
 +    const name = document.createElement("span");
 +    name.className = "menu-app-name";
-+    name.textContent = app.name;
++    setMarked(name, app.name);
 +    const summary = document.createElement("span");
 +    summary.className = "menu-app-summary";
 +    summary.textContent = app.panel === true ? `${app.summary} · opens beside the page` : app.summary;
@@ -1899,50 +1908,95 @@ index 0000000000000000000000000000000000000000..df347d42acbdcf95dbb55eaa3a247f88
 +})();
 diff --git a/browser/components/veil/content/shared/veil.css b/browser/components/veil/content/shared/veil.css
 new file mode 100644
-index 0000000000000000000000000000000000000000..1bdad7f7b6f025e927d9113e9f9132c68e44a986
+index 0000000000000000000000000000000000000000..f23fb1fdf8be249dbf39eed92daa41da575d05ed
 --- /dev/null
 +++ b/browser/components/veil/content/shared/veil.css
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,211 @@
 +/* VEIL start pages: white, quiet, nothing loaded from the network.
-+   Typography follows infinitum-corporation.vercel.app: Helvetica Neue at a
++   Typography follows infinitumcorporation.ai: Helvetica Neue at a
 +   regular weight with tight tracking on headlines. It is a system font, so
-+   nothing is downloaded; app icons are drawn in CSS, never fetched. */
++   nothing is downloaded; app icons are drawn in CSS, never fetched.
++   Color is black, white, and grey only. */
 +:root {
++  --paper: #ffffff;
 +  --bg: #ffffff;
 +  --ink: #111820;
-+  --ink-quiet: #6b6b74;
-+  --rule: #e8e8ec;
-+  --hover: #f3f3f5;
-+  --focus: #1f5fd6;
++  --ink-2: #232c36;
++  --muted: #52606b;
++  --ink-quiet: #52606b;
++  --line: #d6dce1;
++  --rule: #d6dce1;
++  --hairline: #ebeff2;
++  --subtle: #f4f6f8;
++  --hover: #f4f6f8;
++  --accent-soft: #e9ecef;
++  --accent: #111820;
++  --focus: #111820;
++  --on-accent: #ffffff;
++  --fail: #000000;
 +  --font: "Helvetica Neue", Helvetica, Arial, sans-serif;
++  --mono: "IBM Plex Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
++  --r-sm: 8px;
++  --r-md: 12px;
++  --r-lg: 16px;
++  --r-xl: 24px;
++  --r-pill: 999px;
++  --shadow: 0 1px 2px rgba(17, 24, 32, .06), 0 8px 24px -4px rgba(17, 24, 32, .06);
++  color-scheme: light;
 +}
-+/* The one coloured element: the small dot beside "Anonymous". */
-+:root { --accent: #5b3fd1; }
-+@media (prefers-contrast: more) { :root { --ink-quiet: var(--ink); --rule: #9a9aa3; } }
++@media (prefers-color-scheme: dark) {
++  :root {
++    --paper: #0e1114;
++    --bg: #0e1114;
++    --ink: #e7edf2;
++    --ink-2: #c5ced6;
++    --muted: #9aa7b2;
++    --ink-quiet: #9aa7b2;
++    --line: #2c353d;
++    --rule: #2c353d;
++    --hairline: #232c36;
++    --subtle: #161b20;
++    --hover: #1a2026;
++    --accent-soft: #232a31;
++    --accent: #e7edf2;
++    --focus: #e7edf2;
++    --on-accent: #0e1114;
++    --fail: #ffffff;
++    color-scheme: dark;
++  }
++}
++@media (prefers-contrast: more) { :root { --ink-quiet: var(--ink); --muted: var(--ink); --rule: #52606b; } }
 +
 +* { box-sizing: border-box; }
 +html, body { margin: 0; background: var(--bg); }
 +body {
-+  color: var(--ink); font: 15px/1.5 var(--font);
++  color: var(--ink); font: 400 15px/22px var(--font);
 +  min-height: 100vh; display: flex; flex-direction: column;
++  -webkit-font-smoothing: antialiased;
 +}
 +:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 +button { font: inherit; color: inherit; cursor: pointer; }
++sup.tm { font-size: .42em; vertical-align: super; line-height: 0; margin-left: .06em; font-weight: 400; opacity: .55; letter-spacing: 0; }
 +
 +/* ---- top bar -------------------------------------------------------- */
 +.topbar {
 +  display: flex; align-items: center; flex-wrap: wrap; gap: 0 12px;
-+  min-height: 52px; padding: 0 14px; border-bottom: 1px solid var(--rule);
++  min-height: 52px; padding: 0 14px; border-bottom: 1px solid var(--hairline);
 +}
 +/* Brand mark, top left, as the Infinitum logo sits on the site. */
 +.brand {
 +  display: inline-flex; align-items: center; height: 52px; flex: none;
-+  font-size: 19px; letter-spacing: -0.04em; color: var(--ink); white-space: nowrap;
++  font-size: 19px; font-weight: 400; letter-spacing: -0.04em; color: var(--ink); white-space: nowrap;
++}
++.brand::after {
++  content: "™";
++  font-size: .42em; font-weight: 400; letter-spacing: 0; line-height: 1;
++  margin-left: .08em; opacity: .55; transform: translateY(-0.7em);
 +}
 +/* Top right: Mail, Apps, Sign In — words in the site's navigation style. */
 +.top-links { display: flex; align-items: center; gap: 22px; }
 +.nav-link {
-+  position: relative; padding: 8px 0; font: inherit; font-size: 13px; color: var(--ink);
++  position: relative; padding: 8px 0; font: inherit; font-size: 13px; font-weight: 400; color: var(--ink);
 +  text-decoration: none; white-space: nowrap; background: none; border: 0; cursor: pointer;
 +}
 +.nav-link::after {
@@ -1957,19 +2011,19 @@ index 0000000000000000000000000000000000000000..1bdad7f7b6f025e927d9113e9f9132c6
 +.apps-panel {
 +  position: absolute; top: 40px; right: -12px; z-index: 10; width: 300px;
 +  display: flex; flex-direction: column; padding: 8px;
-+  background: #fff; border: 1px solid var(--rule); border-radius: 4px;
-+  box-shadow: 0 8px 28px rgba(17, 24, 32, .12);
++  background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg);
++  box-shadow: var(--shadow);
 +}
 +.apps-panel[hidden] { display: none; }
-+.menu-app { display: flex; flex-direction: column; gap: 1px; padding: 9px 12px; border-radius: 3px; color: var(--ink); text-decoration: none; }
++.menu-app { display: flex; flex-direction: column; gap: 1px; padding: 9px 12px; border-radius: var(--r-sm); color: var(--ink); text-decoration: none; }
 +.menu-app:hover, .menu-app:focus-visible { background: var(--hover); }
-+.menu-app-name { font-size: 14px; }
++.menu-app-name { font-size: 14px; font-weight: 400; letter-spacing: -0.02em; }
 +.menu-app-summary { font-size: 12px; color: var(--ink-quiet); }
 +
 +/* "Sign In", top right: a word in the site's navigation style, darker
 +   than the app names so it reads as the page's one action. */
 +.signin {
-+  position: relative; padding: 8px 0; font-size: 13px; color: var(--ink);
++  position: relative; padding: 8px 0; font-size: 13px; font-weight: 400; color: var(--ink);
 +  text-decoration: none; white-space: nowrap; flex: none; cursor: pointer;
 +}
 +.signin::after {
@@ -1991,14 +2045,14 @@ index 0000000000000000000000000000000000000000..1bdad7f7b6f025e927d9113e9f9132c6
 +.spacer { flex: 1; }
 +
 +/* App names along the bottom, above the footer, styled like the Infinitum
-+   site navigation: 13px regular words in muted slate, darkening with a 2px
++   site navigation: 13px regular words in muted grey, darkening with a 2px
 +   underline on hover. */
 +.apps {
 +  display: flex; align-items: center; justify-content: center; flex-wrap: wrap;
 +  gap: 4px 22px; padding: 0 14px 14px;
 +}
 +.app-link {
-+  position: relative; padding: 8px 0; font-size: 13px; color: #49545e;
++  position: relative; padding: 8px 0; font-size: 13px; font-weight: 400; color: var(--muted);
 +  text-decoration: none; white-space: nowrap; flex: none;
 +}
 +.app-link::after {
@@ -2009,16 +2063,16 @@ index 0000000000000000000000000000000000000000..1bdad7f7b6f025e927d9113e9f9132c6
 +.app-link:hover::after, .app-link:focus-visible::after { transform: scaleX(1); }
 +
 +.text-button {
-+  border: 0; background: none; padding: 6px 10px; border-radius: 2px;
++  border: 0; background: none; padding: 6px 10px; border-radius: var(--r-sm);
 +  font-size: 12px; color: var(--ink-quiet); white-space: nowrap; flex: none;
 +}
 +.text-button:hover { background: var(--hover); color: var(--ink); }
-+/* Outlined button, as in the site's "Let's talk". */
++/* Outlined button, as in the site's secondary control: white, 1px ink. */
 +.outline-button {
-+  border: 1px solid var(--ink); background: #fff; padding: 7px 14px; border-radius: 2px;
-+  font-size: 12px; color: var(--ink); white-space: nowrap; flex: none;
++  border: 1px solid var(--ink); background: var(--paper); padding: 7px 14px; border-radius: var(--r-md);
++  font-size: 12px; font-weight: 700; color: var(--ink); white-space: nowrap; flex: none;
 +}
-+.outline-button:hover { background: var(--ink); color: #fff; }
++.outline-button:hover { background: var(--ink); color: var(--on-accent); }
 +
 +/* ---- centre --------------------------------------------------------- */
 +main {
@@ -2026,24 +2080,25 @@ index 0000000000000000000000000000000000000000..1bdad7f7b6f025e927d9113e9f9132c6
 +  display: flex; flex-direction: column; justify-content: center; padding: 48px 0 80px;
 +}
 +.search input {
-+  width: 100%; font: inherit; font-size: 16px; padding: 14px 16px;
-+  border: 1px solid var(--rule); border-radius: 2px; background: #fff; color: var(--ink);
++  width: 100%; font: inherit; font-size: 16px; font-weight: 400; padding: 14px 20px;
++  border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--paper); color: var(--ink);
 +}
-+.search input:focus { outline: none; border-color: var(--ink); }
++.search input:focus { outline: none; border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
 +
 +.status {
 +  display: flex; align-items: center; justify-content: center; flex-wrap: wrap;
 +  gap: 6px 14px; margin-top: 8px; font-size: 12px; color: var(--ink-quiet);
 +}
 +.status-line { display: inline-flex; align-items: center; gap: 7px; }
-+.dot { width: 7px; height: 7px; border-radius: 50%; background: #b5b5bd; }
-+.status[data-state="connected"] .dot { background: #1f9d55; }
-+.status[data-state="connecting"] .dot { background: #d29a00; }
-+.status[data-state="error"] .dot, .status[data-state="blocked"] .dot { background: #d1342f; }
++/* Status is grey, told apart by fill and stroke, never by hue. */
++.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line); box-shadow: inset 0 0 0 1px var(--muted); }
++.status[data-state="connected"] .dot { background: var(--ink); box-shadow: none; }
++.status[data-state="connecting"] .dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
++.status[data-state="error"] .dot, .status[data-state="blocked"] .dot { background: var(--fail); box-shadow: 0 0 0 1.5px var(--ink); }
 +
 +.bookmarks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 32px; }
 +.bookmark {
-+  font-size: 12px; padding: 6px 12px; border-radius: 2px; border: 1px solid var(--rule);
++  font-size: 12px; padding: 6px 12px; border-radius: var(--r-pill); border: 1px solid var(--line);
 +  color: var(--ink); text-decoration: none; max-width: 200px;
 +  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 +}
@@ -2051,7 +2106,7 @@ index 0000000000000000000000000000000000000000..1bdad7f7b6f025e927d9113e9f9132c6
 +
 +footer {
 +  display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px;
-+  margin: 0 14px; padding: 14px 0; border-top: 1px solid var(--rule);
++  margin: 0 14px; padding: 14px 0; border-top: 1px solid var(--hairline);
 +  font-size: 12px; color: var(--ink);
 +}
 +footer .quiet { color: var(--ink-quiet); }

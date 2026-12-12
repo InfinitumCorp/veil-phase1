@@ -34,7 +34,14 @@ def _start_demo(root, data_dir, env):
               '.then(() => console.log("ready"))')
     proc = subprocess.Popen(["node", "-e", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             encoding="utf-8", env=env)
-    return proc, ports, proc.stdout.readline()
+    # Services may log a line first (the inf512 "no master key" warning), so
+    # read until "ready" or the end of the output, never just one line.
+    seen = []
+    for line in proc.stdout:
+        seen.append(line)
+        if "ready" in line:
+            break
+    return proc, ports, "".join(seen)
 
 
 # A geosite list with one entry: category-ads, domain ads.example.
@@ -51,10 +58,10 @@ def _run_demo(root, tmp_path, extra_env=None):
         proc, ports, line = _start_demo(root, tmp_path, env)
         if "ready" in line:
             break
-        rest = proc.stdout.read()
+        # The output has ended, so the demo has stopped or is about to.
         proc.wait(timeout=10)
-        if "EADDRINUSE" not in line + rest or attempt == 2:
-            pytest.fail(line + rest)
+        if "EADDRINUSE" not in line or attempt == 2:
+            pytest.fail(line)
     return proc, f"http://localhost:{ports['veil']}"
 
 

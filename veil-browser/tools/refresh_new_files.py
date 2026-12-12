@@ -74,7 +74,9 @@ def rewrite(section: str, body: bytes) -> str:
     ends_with_newline = lines[-1] == ""
     if ends_with_newline:
         lines.pop()
-    hunk = f"@@ -0,0 +1,{len(lines)} @@\n" + "".join(f"+{line}\n" for line in lines)
+    # git writes a one-line range without its length ("+1", not "+1,1").
+    count = "" if len(lines) == 1 else f",{len(lines)}"
+    hunk = f"@@ -0,0 +1{count} @@\n" + "".join(f"+{line}\n" for line in lines)
     if not ends_with_newline:
         hunk += "\\ No newline at end of file\n"
     return head + hunk + footer

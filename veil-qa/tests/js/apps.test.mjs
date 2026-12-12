@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import os from "node:os";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -404,7 +405,7 @@ test("a task whose account's notes can't be written doesn't lose other accounts'
   other.tz = "UTC";
   await c.run(acct, "in 1 minute note broken");
   await c.run(other, "in 1 minute remind me to drink water");
-  acct.notes = "not a list";                                    // hand-edited store
+  acct.notes = Object.freeze([]);                               // notes that cannot be written
   clock.t += 60_000;
   const errors = [];
   const original = console.error;
@@ -541,6 +542,43 @@ test("a hand-edited /CNDCTR/ store: a missing table is created, a broken one sto
   await c.tick();                                               // a null account doesn't stop the scheduler
   assert.deepEqual(c.account("user-1").tasks, []);
   assert.equal(await c.run(c.account("user-1"), "remind me to stretch"), "Reminder: stretch");
+});
+
+test("/CNDCTR/ under the wrong INF512_MASTER_KEY keeps sealed tasks instead of dropping them as damaged", async () => {
+  const dir = tmp();
+  const clock = { t: Date.UTC(2026, 10, 5, 18, 0) };
+  const keyA = crypto.randomBytes(64).toString("hex"), keyB = crypto.randomBytes(64).toString("hex");
+  const start = key => createConductor({ publicUrl: "http://localhost:1", issuer: "http://localhost:2", clientSecret: "x",
+    dataDir: dir, tickMs: 0, now: () => clock.t, env: k => (k === "INF512_MASTER_KEY" ? key : undefined), inf512Log: { warn() {} } });
+  const a = start(keyA);
+  await a.run(a.account("user-1"), "in 10 minutes note buy milk");
+  await a.run(a.account("user-1"), "every day at 9 remind me to plan the day");
+  // run() alone doesn't write the store (the HTTP handler does); a due task makes the pass save it.
+  await a.run(a.account("user-1"), "in 1 minute remind me to stretch");
+  clock.t += 60_000;
+  await a.tick();
+  assert.equal(a.account("user-1").tasks.length, 2);
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, "accounts.json"), "utf8"), /buy milk/);
+  const errors = [];
+  const original = console.error;
+  console.error = (...args) => errors.push(args.join(" "));
+  try {
+    // Another key, then no key at all (unset or lost): neither may run the
+    // tasks with ciphertext for text or drop them.
+    for (const [key, refused] of [[keyB, /cannot open sealed value/], [undefined, /INF512_MASTER_KEY is not set/]]) {
+      const b = start(key);
+      assert.throws(() => b.account("user-1"), refused);
+      clock.t += 24 * 3600_000;
+      await b.tick();
+    }
+  } finally { console.error = original; }
+  assert.ok(errors.some(e => /skipped a due task/.test(e)));
+  assert.ok(!errors.some(e => /dropped a damaged task/.test(e)), errors.join("\n"));
+  const again = start(keyA);
+  const acct = again.account("user-1");
+  assert.equal(acct.tasks.length, 2);
+  await again.tick();
+  assert.equal(acct.notes.length, 1);
 });
 
 test("\"cancel 2\" cancels the task shown as 2, even if a one-off task ran and left the list since", async () => {
