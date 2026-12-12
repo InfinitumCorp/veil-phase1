@@ -456,3 +456,67 @@ def test_a_build_for_another_channel_or_platform_is_not_signed(env, built_channe
         stamp(art / "pin.lock", built_channel, built_target)
     with pytest.raises(rm.ManifestError, match="these artifacts were built for"):
         rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
+
+
+def _set_key(tmp, channel, rel):
+    cfg = json.loads((tmp / "channels.json").read_text(encoding="utf-8"))
+    cfg["channels"][channel]["manifest_key"] = rel
+    (tmp / "channels.json").write_text(json.dumps(cfg), encoding="utf-8")
+
+
+@pytest.mark.parametrize("rel", ["/etc/release.pub", "../keys/release.pub", "keys/../keys/release.pub",
+                                 "./keys/release.pub", "keys//release.pub", "keys\\release.pub",
+                                 "C:/keys/release.pub", ""])
+def test_channel_key_paths_stay_inside_the_channels_directory(env, rel):
+    # An edited channels.json must not point a client at a key elsewhere on disk.
+    tmp, _, _ = env
+    m = make(env)
+    _set_key(tmp, "release", rel)
+    with pytest.raises(rm.ManifestError, match="manifest_key"):
+        rm.verify(m, tmp / "channels.json")
+
+
+def test_a_symlinked_key_leading_outside_the_channels_directory_is_refused(env, tmp_path_factory):
+    tmp, keys, _ = env
+    m = make(env)
+    outside = tmp_path_factory.mktemp("outside") / "release.pub"
+    shutil.copy(tmp / "keys" / "release.pub", outside)
+    (tmp / "keys" / "release.pub").unlink()
+    try:
+        (tmp / "keys" / "release.pub").symlink_to(outside)
+    except OSError:
+        pytest.skip("no symlinks here")
+    with pytest.raises(rm.ManifestError, match="resolves outside"):
+        rm.verify(m, tmp / "channels.json")
+
+
+def test_two_channels_may_not_share_a_manifest_key(env):
+    # Same file named twice, or the same key under two names: either way an
+    # alpha signature would pass as a release one.
+    tmp, keys, _ = env
+    alpha_signed_release = rm.sign(make(env, "release"), keys["alpha"])
+    _set_key(tmp, "release", "keys/alpha.pub")
+    with pytest.raises(rm.ManifestError, match="share one manifest key"):
+        rm.verify(alpha_signed_release, tmp / "channels.json")
+    _set_key(tmp, "release", "keys/release.pub")
+    shutil.copy(tmp / "keys" / "alpha.pub", tmp / "keys" / "release.pub")
+    with pytest.raises(rm.ManifestError, match="share one manifest key"):
+        rm.verify(alpha_signed_release, tmp / "channels.json")
+
+
+def test_a_channels_file_naming_a_channel_twice_is_refused(env):
+    tmp, _, _ = env
+    m = make(env)
+    text = (tmp / "channels.json").read_text(encoding="utf-8")
+    text = text.replace('"channels": {', '"channels": {"release": {"manifest_key": "keys/alpha.pub"}, ', 1)
+    (tmp / "channels.json").write_text(text, encoding="utf-8")
+    with pytest.raises(rm.ManifestError, match="more than once"):
+        rm.verify(m, tmp / "channels.json")
+
+
+def test_the_shipped_channels_file_uses_safe_distinct_key_paths(root):
+    cfg = rm.load_manifest((root / "veil-update" / "channels.json").read_text(encoding="utf-8"))
+    rels = [spec["manifest_key"] for spec in cfg["channels"].values()]
+    assert len(set(rels)) == len(rels)
+    for ch, rel in zip(cfg["channels"], rels):
+        rm._channel_key_path(root / "veil-update" / "channels.json", ch, rel)

@@ -232,24 +232,64 @@ def load_private_key(data: bytes) -> Ed25519PrivateKey:
     return key
 
 
-def load_channel_key(channels_path: Path, channel: str) -> Ed25519PublicKey:
-    cfg = json.loads(channels_path.read_text(encoding="utf-8"))
-    try:
-        rel = cfg["channels"][channel]["manifest_key"]
-    except (KeyError, TypeError):                     # TypeError: wrong shape (a list, a string)
-        raise ManifestError(f"channel '{channel}' not defined in {channels_path.name}")
-    if not isinstance(rel, str):
+def _channel_key_path(channels_path: Path, channel: str, rel) -> Path:
+    """manifest_key is a relative path inside the channels file's directory.
+    An absolute path or '..' would let an edited channels.json point a client
+    at any key on the machine (one an attacker dropped in /tmp, say)."""
+    if not isinstance(rel, str) or not rel or "\0" in rel or "\\" in rel:
         raise ManifestError(f"channel '{channel}' manifest_key is not a file name")
+    parts = rel.split("/")
+    if rel.startswith("/") or re.match(r"^[A-Za-z]:", rel) or any(p in ("", ".", "..") for p in parts):
+        raise ManifestError(f"channel '{channel}' manifest_key must be a relative path "
+                            f"inside {channels_path.parent.name or '.'}/ (got {rel!r})")
+    base = channels_path.parent.resolve()
     path = channels_path.parent / rel
-    if not path.is_file():
-        # No channel key is committed until the HSM generates it (see README).
-        raise ManifestError(f"channel '{channel}' has no manifest key yet: {rel} is missing")
+    # A symlinked keys/ (or key file) must not lead outside either.
+    if path.exists() and not path.resolve().is_relative_to(base):
+        raise ManifestError(f"channel '{channel}' manifest_key {rel} resolves outside {base}")
+    return path
+
+
+def _read_public_key(path: Path, rel: str) -> Ed25519PublicKey:
     try:
         key = serialization.load_pem_public_key(path.read_bytes())
     except ValueError:
         raise ManifestError(f"{rel} is not a PEM public key")
     if not isinstance(key, Ed25519PublicKey):
         raise ManifestError(f"{rel} is not an Ed25519 key")
+    return key
+
+
+def _raw(key: Ed25519PublicKey) -> bytes:
+    return key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+
+
+def load_channel_key(channels_path: Path, channel: str) -> Ed25519PublicKey:
+    cfg = load_manifest(channels_path.read_text(encoding="utf-8"))   # no repeated keys either
+    try:
+        channels = cfg["channels"]
+        rel = channels[channel]["manifest_key"]
+    except (KeyError, TypeError):                     # TypeError: wrong shape (a list, a string)
+        raise ManifestError(f"channel '{channel}' not defined in {channels_path.name}")
+    path = _channel_key_path(channels_path, channel, rel)
+    if not path.is_file():
+        # No channel key is committed until the HSM generates it (see README).
+        raise ManifestError(f"channel '{channel}' has no manifest key yet: {rel} is missing")
+    key = _read_public_key(path, rel)
+    # Separate keys per channel are what stop an alpha key signing a release:
+    # a channels.json naming one key (or one key file) twice undoes that.
+    for other, spec in channels.items():
+        if other == channel or not isinstance(spec, dict):
+            continue
+        orel = spec.get("manifest_key")
+        if not isinstance(orel, str):
+            continue
+        opath = _channel_key_path(channels_path, other, orel)
+        if not opath.is_file():
+            continue
+        if _raw(_read_public_key(opath, orel)) == _raw(key):
+            raise ManifestError(f"channels '{channel}' and '{other}' share one manifest key; "
+                                "each channel needs its own")
     return key
 
 

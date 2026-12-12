@@ -9,7 +9,10 @@ own servers. Two separate signatures protect every update:
 | Release manifest | Channel Ed25519 key (`keys/`), via `tools/release_manifest.py` | Independent builders and anyone, before rollout |
 
 Each channel (release, alpha, nightly) has its own keys, so a key from one
-channel can never sign another's updates. All private keys live in the HSM;
+channel can never sign another's updates. `release_manifest.py verify` enforces
+this: it refuses a `channels.json` where two channels name the same key (or one
+key file twice), a repeated JSON key, or a `manifest_key` that is absolute, uses
+`..`, or resolves (via symlinks) outside this directory. All private keys live in the HSM;
 only public keys and certificates are committed.
 
 No channel key or certificate is committed yet: `keys/` and `certs/` are
