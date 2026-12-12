@@ -380,6 +380,8 @@ final class BrowserModel: ObservableObject {
         guard let app = registry.app(id: command.id) else {
             toast = "That app is not in this build."
             suggestions = []
+            menuOpen = false
+            appsMenuOpen = false
             return
         }
         guard let url = URL(string: AppCommands.panelURL(base: app.url.absoluteString, prompt: command.prompt)) else { return }
@@ -389,8 +391,9 @@ final class BrowserModel: ObservableObject {
         } else {
             panel = PanelState(appID: app.id, title: app.name, url: url, generation: 1)
         }
-        addressText = ""
-        suggestions = []
+        // The tab still shows its page: put its address back (a blank field
+        // read as if the page had gone, and "@scalvs ..." stayed nowhere).
+        syncAddressToSelected()
         menuOpen = false
         appsMenuOpen = false
     }

@@ -322,6 +322,28 @@ final class AddressInterpreterTests: XCTestCase {
     }
 
     @MainActor
+    func testOpeningAPanelAppKeepsThePageAddress() throws {
+        let (registry, json) = try fixtureRegistry()
+        let model = makeModel(registry: registry, json: json)
+        model.openURL(URL(string: "https://example.com/a")!, newTab: false)
+        model.addressText = "@scalvs what is this"
+        model.submitAddress()
+        XCTAssertEqual(model.panel?.appID, "scalvs")
+        XCTAssertEqual(model.addressText, "https://example.com/a", "the tab still shows its page")
+        XCTAssertTrue(model.suggestions.isEmpty)
+        model.menuOpen = true
+        model.openCommand(AppCommands.Command(id: "cndctr", prompt: ""))
+        XCTAssertEqual(model.addressText, "https://example.com/a")
+        XCTAssertFalse(model.menuOpen)
+        model.menuOpen = true
+        model.openCommand(AppCommands.Command(id: "nope", prompt: ""))
+        XCTAssertFalse(model.menuOpen, "the menu closes even when the app is missing")
+        model.newTab()
+        model.openCommand(AppCommands.Command(id: "scalvs", prompt: ""))
+        XCTAssertEqual(model.addressText, "", "the start page has no address")
+    }
+
+    @MainActor
     func testArrowKeysMoveSuggestionsOnlyWhenThereAreSome() throws {
         let (registry, json) = try fixtureRegistry()
         let model = makeModel(registry: registry, json: json)
