@@ -37,14 +37,23 @@ export function parseMasterKey(raw) {
   return new Uint8Array(k);
 }
 
-/** True when bytes look like an INF5 envelope ("INF5" magic). */
+// What seal() writes: the GCM header (INF5, v1, AES-256-GCM, HKDF-SHA-512,
+// no flags), then salt, nonce and tag around at least an empty ciphertext.
+const GCM_HEADER = [0x49, 0x4e, 0x46, 0x35, 0x01, 0x01, 0x01, 0x00];
+const GCM_MIN_LEN = 8 + 32 + 12 + 16;
+
+/** True when text is an envelope seal() could have written: canonical base64
+ * (or base64url) of a whole GCM envelope. Anything looser (any text whose
+ * bytes start "INF5", which Buffer's lenient base64 finds in more than one
+ * might expect) would treat plaintext stored before a key was set as sealed,
+ * and that value could never be read again. */
 export function looksEnvelope(value) {
-  if (typeof value !== "string" || value.length < 12) return false;
-  let b;
-  try {
-    b = Buffer.from(value.replace(/-/g, "+").replace(/_/g, "/"), "base64");
-  } catch { return false; }
-  return b.length >= 8 && b[0] === 0x49 && b[1] === 0x4e && b[2] === 0x46 && b[3] === 0x35;
+  if (typeof value !== "string") return false;
+  const norm = value.replace(/-/g, "+").replace(/_/g, "/");
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(norm)) return false;
+  const b = Buffer.from(norm, "base64");
+  if (b.toString("base64").replace(/=+$/, "") !== norm.replace(/=+$/, "")) return false;
+  return b.length >= GCM_MIN_LEN && GCM_HEADER.every((x, i) => b[i] === x);
 }
 
 /**

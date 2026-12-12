@@ -43,15 +43,30 @@ test("a sealed value opens only for its own record and purpose, and never under 
 });
 
 test("text a person typed that looks like an envelope is sealed too, so it opens again", () => {
-  // "INF5" + 8 bytes in base64: what looksEnvelope takes for a sealed value.
-  // Stored as plaintext, it could never be opened: the note, task or name
-  // would break its owner's account.
+  // A GCM header plus room for salt, nonce and tag, in base64: what
+  // looksEnvelope takes for a sealed value. Stored as plaintext, it could
+  // never be opened: the note, task or name would break its owner's account.
   const r = withKey();
-  const typed = Buffer.from("INF5\x01\x01\x01\x00hello world").toString("base64");
+  const typed = Buffer.concat([Buffer.from("INF5\x01\x01\x01\x00", "latin1"), Buffer.alloc(60, 7)]).toString("base64");
   assert.ok(looksEnvelope(typed));
   const sealed = r.seal("note-text", "n1", typed);
   assert.notEqual(sealed, typed);
   assert.equal(r.open("note-text", "n1", sealed), typed);
+});
+
+test("plaintext stored before a key was set is read as it is, even if its bytes start with INF5", () => {
+  const r = withKey();
+  for (const legacy of [
+    Buffer.from("INF5 hello world").toString("base64"),          // too short for an envelope
+    Buffer.concat([Buffer.from("INF5\x02\x01\x01\x00", "latin1"), Buffer.alloc(60)]).toString("base64"), // not GCM
+    "SU5GNQEBAQ any words after it",                               // lenient base64 would find the magic
+  ]) {
+    assert.equal(looksEnvelope(legacy), false, legacy);
+    assert.equal(r.open("note-text", "n1", legacy), legacy);
+  }
+  const sealed = r.seal("note-text", "n1", "x");
+  const url = sealed.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  assert.equal(r.open("note-text", "n1", url), "x");
 });
 
 test("info parts with '|' are refused, so one record cannot claim another's info string", () => {
