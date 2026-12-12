@@ -14,8 +14,9 @@
 // Master key: INF512_MASTER_KEY, 64 bytes as hex (128 chars) or base64/base64url,
 // one per environment (per user/org/device once deployed on hosts). Never logged,
 // never committed. Without the variable NOTHING changes: values persist exactly
-// as before, and one warning is logged. Legacy plaintext values migrate to
-// envelopes automatically when they are next saved under a configured key.
+// as before, and one warning is logged. Values written before a key was set
+// stay plaintext and are read as they are; only values written under a key
+// are sealed.
 import { sealGcm, openGcm } from "../third_party/inf512-v1/dist/index.js";
 
 const HEX = /^[0-9a-fA-F]{128}$/;
@@ -50,8 +51,9 @@ export function looksEnvelope(value) {
  * A value codec that seals strings as GCM envelopes and opens them again.
  *   purpose      free label, e.g. "account-name" — goes into the info string
  *   recordId(v)  id the value belongs to, bound into the info string
- * Plaintext written by older versions passes through unchanged on open and is
- * re-sealed on the next save. With no master key everything is identity.
+ * Plaintext written by older versions passes through unchanged on open
+ * (unless it happens to look like an envelope). With no master key everything
+ * is identity.
  */
 export function createAtRest({ env = k => process.env[k], product, log = console } = {}) {
   const MASTER = (() => {
@@ -77,7 +79,9 @@ export function createAtRest({ env = k => process.env[k], product, log = console
 
     seal(purpose, recordId, value) {
       if (!MASTER || value == null) return value;
-      if (looksEnvelope(value)) return value; // already migrated
+      // Always sealed, even text that merely looks like an envelope: callers
+      // pass the plaintext a person typed, and a lookalike stored as-is could
+      // never be opened again (its owner's note, task or name would break).
       return Buffer.from(
         sealGcm(MASTER, infoOf(purpose, recordId),
           new TextEncoder().encode(String(value)))).toString("base64");
