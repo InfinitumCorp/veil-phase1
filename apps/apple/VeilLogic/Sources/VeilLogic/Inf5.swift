@@ -1,6 +1,8 @@
+// CryptoKit exists on Apple platforms only; on Linux (the VeilLogic gate
+// tests in CI) this file compiles to nothing.
+#if canImport(CryptoKit)
 import Foundation
 import CryptoKit
-import CommonCrypto
 
 /// inf512-v1 reference (Apple). Byte layout identical to the TypeScript package; see vectors/.
 public enum Inf5Error: Error { case badEnvelope, authFailed, badKey, unsupported }
@@ -36,6 +38,9 @@ public enum Inf5 {
     public static func sealGCM(master: Data, info: String, plaintext: Data,
                                salt: Data? = nil, nonce: Data? = nil) throws -> Data {
         guard master.count == masterLen else { throw Inf5Error.badKey }
+        // openGCM reads the salt as bytes 8..<40: any other length would seal
+        // an envelope nobody can open.
+        if let salt, salt.count != saltLen { throw Inf5Error.badEnvelope }
         let salt = salt ?? Data((0..<saltLen).map { _ in UInt8.random(in: 0...255) })
         let n = try nonce.map { try AES.GCM.Nonce(data: $0) } ?? AES.GCM.Nonce()
         let h = header(1)
@@ -59,3 +64,4 @@ public enum Inf5 {
         } catch { throw Inf5Error.authFailed }
     }
 }
+#endif
