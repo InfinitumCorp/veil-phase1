@@ -5,7 +5,7 @@
 //   GET  /jwks.json                          public signing keys
 //   GET  /authorize                          start sign-in (shows sign-in page if needed)
 //   POST /token                              exchange a code for tokens
-//   GET  /userinfo                           profile for an access token
+//   GET|POST /userinfo                       profile for an access token
 //   GET|POST /login, /register, /logout      account pages
 //   GET  /                                   account page
 //
@@ -310,6 +310,29 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     }
   }
 
+  // The client isn't known at preflight time: any client's allowed origin passes.
+  function preflight(req, res, methods, headers) {
+    const origin = req.headers.origin;
+    if (clients.some(c => (c.allowed_origins || []).includes(origin))) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Access-Control-Allow-Methods", methods);
+      res.setHeader("Access-Control-Allow-Headers", headers);
+      res.setHeader("Vary", "Origin");
+    }
+    send(res, 204, "");
+  }
+
+  function userinfo(req, res) {
+    const h = String(req.headers.authorization || "");
+    const t = h.startsWith("Bearer ") ? accessTokens.get(h.slice(7)) : null;
+    if (!t || t.exp < Date.now()) return json(res, 401, { error: "invalid_token" }, { "WWW-Authenticate": "Bearer" });
+    cors(req, res, clientById.get(t.clientId));
+    const u = viewUser(users()[t.sub]);
+    if (!u) return json(res, 401, { error: "invalid_token" }, { "WWW-Authenticate": "Bearer" });
+    const scopes = t.scope.split(" ");
+    json(res, 200, { sub: u.id, ...(scopes.includes("profile") ? { name: u.name } : {}), ...(scopes.includes("email") ? { email: u.email } : {}) });
+  }
+
   /** Validate an authorization request. Returns {params, client} or {error, redirectable}. */
   function checkAuthRequest(q) {
     const get = k => (typeof q.get === "function" ? q.get(k) : q[k]) ?? null;
@@ -500,17 +523,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       resume(res, ctx, body.req, { ...user, authTime: Math.floor(Date.now() / 1000) }, setCookie);
     } },
 
-    { method: "OPTIONS", path: "/token", handler: (req, res) => {
-      const origin = req.headers.origin;
-      const allowed = clients.some(c => (c.allowed_origins || []).includes(origin));
-      if (allowed) {
-        res.setHeader("Access-Control-Allow-Origin", origin);
-        res.setHeader("Access-Control-Allow-Methods", "POST");
-        res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept");
-        res.setHeader("Vary", "Origin");
-      }
-      send(res, 204, "");
-    } },
+    { method: "OPTIONS", path: "/token", handler: (req, res) => preflight(req, res, "POST", "Content-Type, Accept") },
     { method: "POST", path: "/token", handler: async (req, res) => {
       // RFC 6749 5.2: errors are JSON. The client isn't known yet, so CORS
       // follows the preflight's rule (any client's allowed origin).
@@ -563,16 +576,11 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       json(res, 200, { access_token: accessToken, token_type: "Bearer", expires_in: TOKEN_TTL_S, id_token: idToken, scope: entry.scope });
     } },
 
-    { method: "GET", path: "/userinfo", handler: (req, res) => {
-      const h = String(req.headers.authorization || "");
-      const t = h.startsWith("Bearer ") ? accessTokens.get(h.slice(7)) : null;
-      if (!t || t.exp < Date.now()) return json(res, 401, { error: "invalid_token" }, { "WWW-Authenticate": "Bearer" });
-      cors(req, res, clientById.get(t.clientId));
-      const u = viewUser(users()[t.sub]);
-      if (!u) return json(res, 401, { error: "invalid_token" }, { "WWW-Authenticate": "Bearer" });
-      const scopes = t.scope.split(" ");
-      json(res, 200, { sub: u.id, ...(scopes.includes("profile") ? { name: u.name } : {}), ...(scopes.includes("email") ? { email: u.email } : {}) });
-    } },
+    // A browser preflights the Authorization header before a cross-origin call.
+    { method: "OPTIONS", path: "/userinfo", handler: (req, res) => preflight(req, res, "GET, POST", "Authorization, Content-Type, Accept") },
+    // OIDC Core 5.3: both GET and POST. The token is read from the header only.
+    { method: "GET", path: "/userinfo", handler: userinfo },
+    { method: "POST", path: "/userinfo", handler: userinfo },
 
     { method: "GET", path: "/logout", handler: (req, res, ctx) => {
       sessions.delete(ctx.cookies.cid_sid);
