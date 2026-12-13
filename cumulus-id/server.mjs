@@ -7,6 +7,7 @@
 //   POST /token                              exchange a code for tokens
 //   GET|POST /userinfo                       profile for an access token
 //   GET|POST /login, /register, /logout      account pages
+//   GET|POST /password                       change the password
 //   GET  /                                   account page
 //
 // Security choices:
@@ -18,6 +19,8 @@
 //  - An app can require a recent sign-in (max_age or prompt=login).
 //  - Forms carry a CSRF token (double-submit cookie); failed sign-ins are
 //    rate-limited per email address.
+//  - Changing the password needs the current one (rate-limited like sign-in)
+//    and ends the account's other sessions, codes and access tokens.
 //  - At most MAX_PASSWORD_WORK password checks and hashes queue at once;
 //    past that, sign-in and sign-up answer 503 (busy) instead of waiting.
 //  - Pages cannot be framed, except by origins listed in frameAncestors
@@ -129,11 +132,18 @@ export function validateRegistration({ name, email, password, confirm }) {
   // Length first: the pattern backtracks for seconds on a long run of dots,
   // and the whole service waits for it.
   if (email.length > MAX_EMAIL || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.push("Enter a valid email address.");
+  errors.push(...passwordErrors(password, email, confirm));
+  return { errors, name, email, password };
+}
+
+/** The rules a new password must meet, at sign-up and when it is changed. */
+function passwordErrors(password, email, confirm) {
+  const errors = [];
   if (password.length < 10) errors.push("Use a password of at least 10 characters.");
   if (password.length > 200) errors.push("Use a password of at most 200 characters.");
   if (password && password.toLowerCase() === email) errors.push("Your password can't be your email address.");
   if (confirm !== undefined && password !== confirm) errors.push("The two passwords don't match.");
-  return { errors, name, email, password };
+  return errors;
 }
 
 // ---- the service -----------------------------------------------------------
@@ -424,6 +434,31 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     html(res, status, body, c.setCookie ? { "Set-Cookie": c.setCookie } : {});
   }
 
+  function passwordPage(res, ctx, { errors = [], status = 200 } = {}) {
+    const c = csrf(ctx);
+    const [body] = layout("Change password", `
+      <h1>Change password</h1>
+      <p class="lede">You'll be signed out of Cumulus://ID everywhere else.</p>
+      ${errors.length ? `<ul class="error" role="alert">${errors.map(e => `<li>${escapeHtml(e)}</li>`).join("")}</ul>` : ""}
+      <form method="post" action="/password">
+        <input type="hidden" name="csrf" value="${c.token}">
+        <label>Current password<input name="current" type="password" autocomplete="current-password" required></label>
+        <label>New password <span class="hint">at least 10 characters</span><input name="password" type="password" autocomplete="new-password" required minlength="10"></label>
+        <label>Confirm new password<input name="confirm" type="password" autocomplete="new-password" required minlength="10"></label>
+        <button type="submit">Change password</button>
+      </form>
+      <p class="alt"><a href="/">Back to your account</a></p>`);
+    html(res, status, body, c.setCookie ? { "Set-Cookie": c.setCookie } : {});
+  }
+
+  // Whoever had the old password may hold a session, an unused code or an
+  // access token: all of them end with it.
+  function revokeAccount(sub) {
+    for (const m of [sessions, codes, accessTokens]) {
+      for (const [k, v] of m) if (v.sub === sub) m.delete(k);
+    }
+  }
+
   /** After sign-in or registration: resume the app's request, or show the account page. */
   function resume(res, ctx, reqBlob, user, setCookie) {
     const pending = reqBlob ? box.verify(reqBlob) : null;
@@ -483,7 +518,10 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       failures.get(email).push(Date.now());
       const found = findByEmail(email);
       const user = viewUser(found);
-      const ok = await passwordJob(() => checkPasswordAsync(String(body.password || ""), found ? found.password : DUMMY_HASH)) && found;
+      const hash = found ? found.password : DUMMY_HASH;
+      // The record is compared again afterwards: a password changed while this
+      // one was being checked must not still open a session.
+      const ok = await passwordJob(() => checkPasswordAsync(String(body.password || ""), hash)) && found?.password === hash;
       if (!ok) {
         return signInPage(res, ctx, { req: body.req, email, appName, status: 401, error: "That email and password don't match." });
       }
@@ -524,6 +562,44 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       }
       const setCookie = startSession(res, user.id, ctx);
       resume(res, ctx, body.req, { ...user, authTime: Math.floor(Date.now() / 1000) }, setCookie);
+    } },
+
+    { method: "GET", path: "/password", handler: (req, res, ctx) => currentUser(ctx) ? passwordPage(res, ctx) : redirect(res, "/login") },
+    { method: "POST", path: "/password", handler: async (req, res, ctx) => {
+      const body = textFields(await readBody(req));
+      checkCsrf(ctx, body);
+      const user = currentUser(ctx);
+      if (!user) return redirect(res, "/login");
+      const current = String(body.current || "");
+      const next = String(body.password || "");
+      const errors = passwordErrors(next, user.email, String(body.confirm || ""));
+      if (next && next === current) errors.push("Choose a password different from your current one.");
+      if (errors.length) return passwordPage(res, ctx, { errors, status: 400 });
+      // Shares the sign-in limit: a borrowed session must not be a way to
+      // guess the password without it.
+      if (tooManyFailures(user.email)) {
+        return passwordPage(res, ctx, { errors: ["Too many attempts for this account. Wait 15 minutes and try again."], status: 429 });
+      }
+      if (passwordBusy()) return passwordPage(res, ctx, { errors: [BUSY], status: 503 });
+      failures.get(user.email).push(Date.now());
+      const record = users()[user.id];
+      const old = record.password;
+      const hash = await passwordJob(async () => await checkPasswordAsync(current, old) ? hashPasswordAsync(next) : null);
+      // record.password moved on: another change finished first.
+      if (!hash || record.password !== old) {
+        return passwordPage(res, ctx, { errors: ["Your current password isn't right."], status: 401 });
+      }
+      record.password = hash;
+      try {
+        store.save();
+      } catch (err) {
+        record.password = old;                      // not on disk, so unchanged
+        throw err;
+      }
+      failures.delete(user.email);
+      revokeAccount(user.id);
+      const [page] = layout("Password changed", `<h1>Password changed</h1><p>Use the new password the next time you sign in.</p><p><a class="button" href="/">Your account</a></p>`);
+      html(res, 200, page, { "Set-Cookie": startSession(res, user.id, ctx) });
     } },
 
     { method: "OPTIONS", path: "/token", handler: (req, res) => preflight(req, res, "POST", "Content-Type, Accept") },
@@ -602,7 +678,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       const [body] = user
         ? layout("Your account", `<h1>${escapeHtml(user.name)}</h1><p class="lede">${escapeHtml(user.email)}</p>
             <p>You're signed in to Cumulus://ID. VEIL, SCALVS.ai and /CNDCTR/ use this account.</p>
-            <p><a class="button" href="/logout">Sign out</a></p>`)
+            <p><a class="button" href="/logout">Sign out</a> <a class="button quiet" href="/password">Change password</a></p>`)
         : layout("Cumulus://ID", `<h1>Cumulus://ID</h1><p class="lede">One account for everything Infinitum.</p>
             <p><a class="button" href="/login">Sign in</a> <a class="button quiet" href="/register">Create account</a></p>`);
       html(res, 200, body);

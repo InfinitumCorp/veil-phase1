@@ -673,3 +673,59 @@ test("a code_verifier for a code issued without a challenge is refused (PKCE dow
   // A confidential client that never used PKCE still gets its tokens.
   assert.equal((await exchange({})).status, 200);
 });
+
+const changePassword = async (b, fields) => {
+  const page = await (await b.go(`${issuer}/password`)).text();
+  return b.post(`${issuer}/password`, { csrf: b.field(page, "csrf"), confirm: fields.password, ...fields });
+};
+const signIn = async (email, password) => {
+  const b = browser();
+  const page = await (await b.go(`${issuer}/login`)).text();
+  const r = await b.post(`${issuer}/login`, { csrf: b.field(page, "csrf"), email, password });
+  return { b, status: r.status };
+};
+
+test("changing the password replaces it and ends every other session and token", async () => {
+  const email = "rotate@example.com";
+  const mine = browser();
+  await register(mine, { email });
+  const other = (await signIn(email, "correct horse battery")).b;
+  const sub = _internal.sessions.get(mine.jar.get("cid_sid")).sub;
+  _internal.accessTokens.set("tok-rotate", { sub, clientId: "scalvs", scope: "openid", exp: Date.now() + 60000 });
+  _internal.codes.set("code-rotate", { sub, exp: Date.now() + 60000 });
+  const before = mine.jar.get("cid_sid");
+
+  const r = await changePassword(mine, { current: "correct horse battery", password: "a brand new passphrase" });
+  assert.equal(r.status, 200);
+  assert.match(await r.text(), /Password changed/);
+  assert.notEqual(mine.jar.get("cid_sid"), before);
+  assert.equal(_internal.sessions.has(before), false);
+  assert.match(await (await mine.go(`${issuer}/`)).text(), /rotate@example\.com/);
+  assert.doesNotMatch(await (await other.go(`${issuer}/`)).text(), /rotate@example\.com/);
+  assert.equal(_internal.accessTokens.has("tok-rotate"), false);
+  assert.equal(_internal.codes.has("code-rotate"), false);
+  assert.equal((await signIn(email, "correct horse battery")).status, 401);
+  assert.equal((await signIn(email, "a brand new passphrase")).status, 303);
+});
+
+test("changing the password needs a session, a CSRF token, the current password and a valid new one", async () => {
+  const email = "guarded@example.com";
+  const anon = browser();
+  const gate = await anon.go(`${issuer}/password`);
+  assert.equal(gate.status, 303);
+  assert.equal(gate.headers.get("location"), "/login");
+
+  const b = browser();
+  await register(b, { email });
+  const good = { current: "correct horse battery", password: "a brand new passphrase", confirm: "a brand new passphrase" };
+  assert.equal((await b.post(`${issuer}/password`, { ...good, csrf: "x".repeat(32) })).status, 400);
+  for (const bad of [{ password: "short" }, { confirm: "something else entirely" }, { password: good.current }, { password: email }]) {
+    assert.equal((await changePassword(b, { ...good, confirm: bad.password ?? good.password, ...bad })).status, 400, JSON.stringify(bad));
+  }
+  // Wrong guesses at the current password share the sign-in limit.
+  for (let i = 0; i < 5; i++) assert.equal((await changePassword(b, { ...good, current: "wrong password here" })).status, 401);
+  assert.equal((await changePassword(b, good)).status, 429);
+  assert.equal((await signIn(email, good.current)).status, 429);
+  _internal.failures.delete(email);
+  assert.equal((await signIn(email, good.current)).status, 303, "nothing was changed");
+});
