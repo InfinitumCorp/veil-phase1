@@ -258,22 +258,48 @@ def channel_file(channels_path: Path, channel: str, field: str, rel) -> Path:
     return path
 
 
-def load_channel_key(channels_path: Path, channel: str) -> Ed25519PublicKey:
-    cfg = json.loads(channels_path.read_text(encoding="utf-8"))
-    try:
-        rel = cfg["channels"][channel]["manifest_key"]
-    except (KeyError, TypeError):                     # TypeError: wrong shape (a list, a string)
-        raise ManifestError(f"channel '{channel}' not defined in {channels_path.name}")
-    path = channel_file(channels_path, channel, "manifest_key", rel)
-    if not path.is_file():
-        # No channel key is committed until the HSM generates it (see README).
-        raise ManifestError(f"channel '{channel}' has no manifest key yet: {rel} is missing")
+def _read_public_key(path: Path, rel: str) -> Ed25519PublicKey:
     try:
         key = serialization.load_pem_public_key(path.read_bytes())
     except ValueError:
         raise ManifestError(f"{rel} is not a PEM public key")
     if not isinstance(key, Ed25519PublicKey):
         raise ManifestError(f"{rel} is not an Ed25519 key")
+    return key
+
+
+def _raw(key: Ed25519PublicKey) -> bytes:
+    return key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+
+
+def load_channel_key(channels_path: Path, channel: str) -> Ed25519PublicKey:
+    # load_manifest refuses repeated JSON keys: with json.loads a second
+    # "release" entry would silently win over the reviewed one.
+    cfg = load_manifest(channels_path.read_text(encoding="utf-8"))
+    try:
+        channels = cfg["channels"]
+        rel = channels[channel]["manifest_key"]
+    except (KeyError, TypeError):                     # TypeError: wrong shape (a list, a string)
+        raise ManifestError(f"channel '{channel}' not defined in {channels_path.name}")
+    path = channel_file(channels_path, channel, "manifest_key", rel)
+    if not path.is_file():
+        # No channel key is committed until the HSM generates it (see README).
+        raise ManifestError(f"channel '{channel}' has no manifest key yet: {rel} is missing")
+    key = _read_public_key(path, rel)
+    # Separate keys per channel are what stop an alpha key signing a release:
+    # a channels.json naming one key (or one key file) twice undoes that.
+    for other, spec in channels.items():
+        if other == channel or not isinstance(spec, dict):
+            continue
+        orel = spec.get("manifest_key")
+        if not isinstance(orel, str):
+            continue
+        opath = channel_file(channels_path, other, "manifest_key", orel)
+        if not opath.is_file():
+            continue
+        if _raw(_read_public_key(opath, orel)) == _raw(key):
+            raise ManifestError(f"channels '{channel}' and '{other}' share one manifest key; "
+                                "each channel needs its own")
     return key
 
 
