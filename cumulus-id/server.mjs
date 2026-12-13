@@ -12,7 +12,8 @@
 // Security choices:
 //  - Passwords are hashed with scrypt; the plain password is never stored.
 //  - Redirect addresses must match a registered address exactly.
-//  - Public clients (the VEIL browser) must use PKCE with S256.
+//  - Public clients (the VEIL browser) must use PKCE with S256; a verifier
+//    for a code issued without a challenge is refused (PKCE downgrade).
 //  - Codes are single-use and expire after 60 seconds.
 //  - An app can require a recent sign-in (max_age or prompt=login).
 //  - Forms carry a CSRF token (double-submit cookie); failed sign-ins are
@@ -283,8 +284,9 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
   function clientAuth(req, body) {
     let id = body.client_id, secret = body.client_secret;
     const h = String(req.headers.authorization || "");
-    if (h.startsWith("Basic ")) {
-      const decoded = Buffer.from(h.slice(6), "base64").toString();
+    const basic = /^Basic +(.*)$/i.exec(h);           // scheme names are case-insensitive (RFC 9110 11.1)
+    if (basic) {
+      const decoded = Buffer.from(basic[1], "base64").toString();
       const i = decoded.indexOf(":");
       try {
         id = decodeURIComponent(i < 0 ? decoded : decoded.slice(0, i));
@@ -324,7 +326,8 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
 
   function userinfo(req, res) {
     const h = String(req.headers.authorization || "");
-    const t = h.startsWith("Bearer ") ? accessTokens.get(h.slice(7)) : null;
+    const bearer = /^Bearer +(.*)$/i.exec(h);
+    const t = bearer ? accessTokens.get(bearer[1]) : null;
     if (!t || t.exp < Date.now()) return json(res, 401, { error: "invalid_token" }, { "WWW-Authenticate": "Bearer" });
     cors(req, res, clientById.get(t.clientId));
     const u = viewUser(users()[t.sub]);
@@ -559,6 +562,10 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
         if (v.length < 43 || v.length > 128) return err(400, "invalid_grant");
         const challenge = crypto.createHash("sha256").update(v).digest("base64url");
         if (challenge !== entry.code_challenge) return err(400, "invalid_grant");
+      } else if (body.code_verifier) {
+        // A verifier for a code issued without a challenge: the challenge was
+        // stripped from the authorization request (RFC 9700 2.1.1).
+        return err(400, "invalid_grant");
       }
       const user = viewUser(users()[entry.sub]);
       if (!user) return err(400, "invalid_grant");
