@@ -283,8 +283,9 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
   function clientAuth(req, body) {
     let id = body.client_id, secret = body.client_secret;
     const h = String(req.headers.authorization || "");
-    if (h.startsWith("Basic ")) {
-      const decoded = Buffer.from(h.slice(6), "base64").toString();
+    const basic = /^Basic +(.*)$/i.exec(h);           // scheme names are case-insensitive (RFC 9110 11.1)
+    if (basic) {
+      const decoded = Buffer.from(basic[1], "base64").toString();
       const i = decoded.indexOf(":");
       try {
         id = decodeURIComponent(i < 0 ? decoded : decoded.slice(0, i));
@@ -324,7 +325,8 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
 
   function userinfo(req, res) {
     const h = String(req.headers.authorization || "");
-    const t = h.startsWith("Bearer ") ? accessTokens.get(h.slice(7)) : null;
+    const bearer = /^Bearer +(.*)$/i.exec(h);
+    const t = bearer ? accessTokens.get(bearer[1]) : null;
     if (!t || t.exp < Date.now()) return json(res, 401, { error: "invalid_token" }, { "WWW-Authenticate": "Bearer" });
     cors(req, res, clientById.get(t.clientId));
     const u = viewUser(users()[t.sub]);

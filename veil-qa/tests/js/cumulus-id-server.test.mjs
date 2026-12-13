@@ -639,3 +639,20 @@ test("max_age: a sign-in older than the app allows is asked again", async () => 
     assert.equal(back(await b.go(auth({ max_age }))).get("error"), "invalid_request", max_age);
   }
 });
+
+test("Authorization scheme names are matched case-insensitively (RFC 9110)", async () => {
+  _internal.accessTokens.set("scheme-case", { sub: "no-such-user", clientId: "veil-browser", scope: "openid", exp: Date.now() + 60000 });
+  // A recognised token gets past the lookup, so the CORS header for its client is set.
+  for (const scheme of ["Bearer", "bearer", "BEARER"]) {
+    const r = await fetch(`${issuer}/userinfo`, { headers: { Authorization: `${scheme} scheme-case`, Origin: ALLOWED_ORIGIN } });
+    assert.equal(r.headers.get("access-control-allow-origin"), ALLOWED_ORIGIN, scheme);
+  }
+  // Right client credentials pass authentication; the bogus code is then what is refused.
+  for (const scheme of ["basic", "BASIC"]) {
+    const r = await fetch(`${issuer}/token`, { method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded",
+        Authorization: `${scheme} ` + Buffer.from("scalvs:s3cret-for-tests-only").toString("base64") },
+      body: "grant_type=authorization_code&code=x" });
+    assert.equal((await r.json()).error, "invalid_grant", scheme);
+  }
+});
