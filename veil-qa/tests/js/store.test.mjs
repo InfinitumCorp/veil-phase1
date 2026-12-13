@@ -20,6 +20,45 @@ test("a master key is 64 bytes as hex or base64; anything else is refused, unset
   assert.throws(() => withKey("short"), /\[inf512\]/);
 });
 
+test("a master key tolerates surrounding whitespace but not inner whitespace, loose base64, zeros or non-text", () => {
+  const want = new Uint8Array(KEY);
+  for (const spelled of [KEY.toString("hex"), KEY.toString("base64"), KEY.toString("base64url")]) {
+    assert.deepEqual(parseMasterKey(`${spelled}\n`), want);
+    assert.deepEqual(parseMasterKey(`  ${spelled}\r\n`), want);
+    assert.deepEqual(parseMasterKey(`\t${spelled} `), want);
+  }
+  const hex = KEY.toString("hex");
+  const b64 = KEY.toString("base64");
+  // A base64 key whose last character carries stray low bits decodes to the
+  // same bytes as the canonical one; it is refused, not silently aliased.
+  const noPad = b64.replace(/=+$/, "");
+  const ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const last = ALPHA.indexOf(noPad.at(-1));
+  const loose = noPad.slice(0, -1) + ALPHA[last | 0b01];
+  assert.notEqual(loose, noPad);
+  assert.deepEqual(new Uint8Array(Buffer.from(loose, "base64")), want);
+  const refused = [
+    "   ", "\n",
+    `${hex.slice(0, 64)} ${hex.slice(64)}`,
+    `${b64.slice(0, 40)}\n${b64.slice(40)}`,
+    loose, `${loose}==`,
+    `${b64}=`,
+    "0".repeat(128),
+    Buffer.alloc(64).toString("base64"),
+    hex + "00",
+  ];
+  for (const bad of refused) {
+    assert.throws(() => parseMasterKey(bad), err => /INF512_MASTER_KEY/.test(err.message)
+      && !err.message.includes(hex) && !err.message.includes(b64.slice(0, 20)), JSON.stringify(bad).slice(0, 40));
+  }
+  assert.throws(() => parseMasterKey("0".repeat(128)), /all zero/);
+  for (const notText of [KEY, 42, {}, [hex]]) assert.throws(() => parseMasterKey(notText), /64 bytes/);
+  // createAtRest reads the same way: a key with a trailing newline seals and opens.
+  const sealed = withKey(`${hex}\n`).seal("p", "id", "hello");
+  assert.equal(withKey(hex).open("p", "id", sealed), "hello");
+  assert.throws(() => withKey("0".repeat(128)), /\[inf512\].*all zero/);
+});
+
 test("without a key nothing changes, and one warning says so", () => {
   const warnings = [];
   const r = createAtRest({ env: () => undefined, product: "test", log: { warn: m => warnings.push(m) } });

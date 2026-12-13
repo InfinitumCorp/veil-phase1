@@ -232,15 +232,39 @@ def load_private_key(data: bytes) -> Ed25519PrivateKey:
     return key
 
 
+_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
+def channel_file(channels_path: Path, channel: str, field: str, rel) -> Path:
+    """Resolve a file named in channels.json (manifest_key, mar_cert).
+
+    It must be a plain relative path inside the channels.json directory:
+    a key path that is absolute, climbs out with '..', or follows a symlink
+    out of the directory would let whoever edits channels.json (or plants a
+    link) swap in a public key that lives elsewhere on the builder or client.
+    """
+    if (not isinstance(rel, str) or not rel or "\0" in rel or "\\" in rel
+            or rel.startswith("/") or _DRIVE_RE.match(rel)):
+        raise ManifestError(f"channel '{channel}' {field} is not a relative file name")
+    parts = rel.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise ManifestError(f"channel '{channel}' {field} must not contain '.', '..' or empty segments")
+    base = channels_path.parent.resolve()
+    path = base.joinpath(*parts)
+    try:
+        path.resolve().relative_to(base)
+    except ValueError:
+        raise ManifestError(f"channel '{channel}' {field} points outside {base.name or base}")
+    return path
+
+
 def load_channel_key(channels_path: Path, channel: str) -> Ed25519PublicKey:
     cfg = json.loads(channels_path.read_text(encoding="utf-8"))
     try:
         rel = cfg["channels"][channel]["manifest_key"]
     except (KeyError, TypeError):                     # TypeError: wrong shape (a list, a string)
         raise ManifestError(f"channel '{channel}' not defined in {channels_path.name}")
-    if not isinstance(rel, str):
-        raise ManifestError(f"channel '{channel}' manifest_key is not a file name")
-    path = channels_path.parent / rel
+    path = channel_file(channels_path, channel, "manifest_key", rel)
     if not path.is_file():
         # No channel key is committed until the HSM generates it (see README).
         raise ManifestError(f"channel '{channel}' has no manifest key yet: {rel} is missing")
