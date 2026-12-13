@@ -17,6 +17,8 @@
 //    for a code issued without a challenge is refused (PKCE downgrade).
 //  - Codes are single-use and expire after 60 seconds.
 //  - An app can require a recent sign-in (max_age or prompt=login).
+//  - A sign-out another site sends the browser to (an app's, or anyone's) is
+//    only done after the person confirms it.
 //  - Forms carry a CSRF token (double-submit cookie); failed sign-ins are
 //    rate-limited per email address.
 //  - Changing the password needs the current one (rate-limited like sign-in)
@@ -459,6 +461,31 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     }
   }
 
+  // Only an address the named client registered; anything else goes home.
+  function logoutTarget(clientId, target) {
+    const client = clientById.get(clientId);
+    return target && client && (client.post_logout_redirect_uris || []).includes(target) ? target : "/";
+  }
+
+  function signOut(res, ctx, location) {
+    sessions.delete(ctx.cookies.cid_sid);
+    redirect(res, location, { "Set-Cookie": cookie("cid_sid", "", { maxAge: 0, secure }) });
+  }
+
+  function logoutPage(res, ctx, clientId, target) {
+    const c = csrf(ctx);
+    const back = target === "/" ? "" : `<input type="hidden" name="client_id" value="${escapeHtml(clientId)}"><input type="hidden" name="post_logout_redirect_uri" value="${escapeHtml(target)}">`;
+    const [body] = layout("Sign out", `
+      <h1>Sign out?</h1>
+      <p class="lede">You were sent here from another site.</p>
+      <form method="post" action="/logout">
+        <input type="hidden" name="csrf" value="${c.token}">${back}
+        <button type="submit">Sign out</button>
+      </form>
+      <p class="alt"><a href="/">Stay signed in</a></p>`);
+    html(res, 200, body, c.setCookie ? { "Set-Cookie": c.setCookie } : {});
+  }
+
   /** After sign-in or registration: resume the app's request, or show the account page. */
   function resume(res, ctx, reqBlob, user, setCookie) {
     const pending = reqBlob ? box.verify(reqBlob) : null;
@@ -665,12 +692,21 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     { method: "GET", path: "/userinfo", handler: userinfo },
     { method: "POST", path: "/userinfo", handler: userinfo },
 
+    // A link any site can point a browser at. Apps on other sites do (RP-initiated
+    // logout), and so could anyone, so a cross-site visit with a session is
+    // confirmed first. Browsers that send no Sec-Fetch-Site are let through.
     { method: "GET", path: "/logout", handler: (req, res, ctx) => {
-      sessions.delete(ctx.cookies.cid_sid);
-      const target = ctx.query.get("post_logout_redirect_uri");
-      const client = clientById.get(ctx.query.get("client_id"));
-      const ok = target && client && (client.post_logout_redirect_uris || []).includes(target);
-      redirect(res, ok ? target : "/", { "Set-Cookie": cookie("cid_sid", "", { maxAge: 0, secure }) });
+      const clientId = ctx.query.get("client_id");
+      const target = logoutTarget(clientId, ctx.query.get("post_logout_redirect_uri"));
+      if (req.headers["sec-fetch-site"] === "cross-site" && sessions.has(ctx.cookies.cid_sid)) {
+        return logoutPage(res, ctx, clientId, target);
+      }
+      signOut(res, ctx, target);
+    } },
+    { method: "POST", path: "/logout", handler: async (req, res, ctx) => {
+      const body = textFields(await readBody(req));
+      checkCsrf(ctx, body);
+      signOut(res, ctx, logoutTarget(body.client_id, body.post_logout_redirect_uri));
     } },
 
     { method: "GET", path: "/", handler: (req, res, ctx) => {
@@ -685,10 +721,11 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     } },
   ];
 
-  // Sign-in forms end in a redirect back to the app, and browsers apply
-  // form-action to that redirect too, so allow exactly the registered
+  // Sign-in and sign-out forms end in a redirect back to the app, and browsers
+  // apply form-action to that redirect too, so allow exactly the registered
   // return origins (and nothing else).
-  const returnOrigins = [...new Set(clients.flatMap(c => c.redirect_uris.map(u => new URL(u).origin)))];
+  const returnOrigins = [...new Set(clients.flatMap(c =>
+    [...c.redirect_uris, ...(c.post_logout_redirect_uris || [])].map(u => new URL(u).origin)))];
   const csp = DEFAULT_CSP.replace("form-action 'self'", `form-action 'self' ${returnOrigins.join(" ")}`);
   const server = createApp({ name: "cumulus-id", routes, csp, staticDir: path.join(HERE, "static"), frameAncestors });
   server.prependListener("request", () => sweep());

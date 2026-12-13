@@ -48,6 +48,7 @@ Needs Node 22 or newer and nothing else. In the prototype:
   `@conductor` followed by a command ("every weekday at 9 remind me to …").
   Commands are never sent to a search engine or saved.
 - **Sign In:** creates or uses a Cumulus://ID; the apps then sign in with one click.
+- **Sign out:** Cumulus://ID asks for confirmation when another site sends the browser to `/logout`.
 - **Change password:** on the Cumulus://ID account page; it ends that account's other Cumulus://ID sessions and tokens (apps already signed in keep their own session for up to 12 hours).
 - **SCALVS.ai** needs a model to answer: set `ANTHROPIC_API_KEY` before `make demo`.
   Without one it says so instead of answering. Anonymous questions are limited

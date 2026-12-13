@@ -729,3 +729,50 @@ test("changing the password needs a session, a CSRF token, the current password 
   _internal.failures.delete(email);
   assert.equal((await signIn(email, good.current)).status, 303, "nothing was changed");
 });
+
+test("sign-out sent by another site asks first, and the confirmation needs the CSRF token", async () => {
+  const b = browser();
+  await register(b, { email: "logout-csrf@example.com" });
+  const sid = b.jar.get("cid_sid");
+  const target = "http://localhost:9998/";
+  const link = `${issuer}/logout?post_logout_redirect_uri=${encodeURIComponent(target)}&client_id=scalvs`;
+  const cross = { headers: { "sec-fetch-site": "cross-site" } };
+
+  const asked = await b.go(link, cross);
+  assert.equal(asked.status, 200);
+  assert.ok(_internal.sessions.has(sid), "another site must not end the session");
+  assert.equal(b.jar.get("cid_sid"), sid);
+  const page = await asked.text();
+  assert.match(page, /<form method="post" action="\/logout">/);
+  // The redirect after the form is subject to form-action.
+  assert.match(asked.headers.get("content-security-policy"), /form-action [^;]*http:\/\/localhost:9998/);
+
+  const fields = { csrf: b.field(page, "csrf"), client_id: b.field(page, "client_id"),
+                   post_logout_redirect_uri: b.field(page, "post_logout_redirect_uri") };
+  const forged = await b.post(`${issuer}/logout`, { ...fields, csrf: "x".repeat(32) });
+  assert.equal(forged.status, 400);
+  assert.ok(_internal.sessions.has(sid));
+
+  const done = await b.post(`${issuer}/logout`, fields);
+  assert.equal(done.status, 303);
+  assert.equal(done.headers.get("location"), target);
+  assert.ok(!_internal.sessions.has(sid));
+  assert.equal(b.jar.get("cid_sid"), undefined);
+
+  // With nothing to sign out, the app gets its visitor straight back.
+  const none = await b.go(link, cross);
+  assert.equal(none.status, 303);
+  assert.equal(none.headers.get("location"), target);
+});
+
+test("a confirmed sign-out still returns only to a registered address", async () => {
+  const b = browser();
+  await register(b, { email: "logout-evil@example.com" });
+  const asked = await b.go(`${issuer}/logout?post_logout_redirect_uri=https%3A%2F%2Fevil.example%2F&client_id=scalvs`,
+    { headers: { "sec-fetch-site": "cross-site" } });
+  const page = await asked.text();
+  assert.doesNotMatch(page, /evil\.example/);
+  const done = await b.post(`${issuer}/logout`, { csrf: b.field(page, "csrf"), client_id: "scalvs",
+                                                  post_logout_redirect_uri: "https://evil.example/" });
+  assert.equal(done.headers.get("location"), "/");
+});
