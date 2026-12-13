@@ -94,12 +94,17 @@ def test_a_dirty_tree_is_refused_and_left_alone(tmp_path):
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 def test_cutting_outside_a_git_checkout_is_a_message_not_a_traceback(tmp_path):
+    import os
     import sys
     from pathlib import Path
     root = Path(__file__).resolve().parents[2]
+    # pytest's temp dir may itself sit inside some git checkout (a CI workspace,
+    # a home directory under git); stop git's upward search above tmp_path so
+    # the test really runs outside one.
+    env = {**os.environ, "GIT_CEILING_DIRECTORIES": str(tmp_path.parent)}
     for tool in ("veil-browser/tools/cut_patches.py", "veil-build/tools/cut_build_patches.py"):
         r = subprocess.run([sys.executable, "-I", str(root / tool), str(tmp_path), str(tmp_path / "out")],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, env=env)
         assert r.returncode == 1
         assert "Traceback" not in r.stderr
         assert "git status --porcelain failed" in r.stderr
