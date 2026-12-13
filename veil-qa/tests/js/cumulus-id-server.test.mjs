@@ -656,3 +656,20 @@ test("Authorization scheme names are matched case-insensitively (RFC 9110)", asy
     assert.equal((await r.json()).error, "invalid_grant", scheme);
   }
 });
+
+test("a code_verifier for a code issued without a challenge is refused (PKCE downgrade)", async () => {
+  const b = browser();
+  await register(b, { email: "downgrade@example.com" });
+  const q = new URLSearchParams({ response_type: "code", client_id: "scalvs", redirect_uri: APP_CB, scope: "openid" });
+  const exchange = async extra => {
+    const code = new URL((await b.go(`${issuer}/authorize?${q}`)).headers.get("location")).searchParams.get("code");
+    return fetch(`${issuer}/token`, { method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Authorization: "Basic " + Buffer.from("scalvs:s3cret-for-tests-only").toString("base64") },
+      body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: APP_CB, ...extra }) });
+  };
+  const downgraded = await exchange({ code_verifier: "a".repeat(43) });
+  assert.equal(downgraded.status, 400);
+  assert.equal((await downgraded.json()).error, "invalid_grant");
+  // A confidential client that never used PKCE still gets its tokens.
+  assert.equal((await exchange({})).status, 200);
+});

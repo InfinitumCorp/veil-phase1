@@ -12,7 +12,8 @@
 // Security choices:
 //  - Passwords are hashed with scrypt; the plain password is never stored.
 //  - Redirect addresses must match a registered address exactly.
-//  - Public clients (the VEIL browser) must use PKCE with S256.
+//  - Public clients (the VEIL browser) must use PKCE with S256; a verifier
+//    for a code issued without a challenge is refused (PKCE downgrade).
 //  - Codes are single-use and expire after 60 seconds.
 //  - An app can require a recent sign-in (max_age or prompt=login).
 //  - Forms carry a CSRF token (double-submit cookie); failed sign-ins are
@@ -561,6 +562,10 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
         if (v.length < 43 || v.length > 128) return err(400, "invalid_grant");
         const challenge = crypto.createHash("sha256").update(v).digest("base64url");
         if (challenge !== entry.code_challenge) return err(400, "invalid_grant");
+      } else if (body.code_verifier) {
+        // A verifier for a code issued without a challenge: the challenge was
+        // stripped from the authorization request (RFC 9700 2.1.1).
+        return err(400, "invalid_grant");
       }
       const user = viewUser(users()[entry.sub]);
       if (!user) return err(400, "invalid_grant");
