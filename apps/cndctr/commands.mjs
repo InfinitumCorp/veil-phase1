@@ -3,8 +3,9 @@
 //   help · list · notes · cancel 2
 //   [when] <action>
 //
-// when:   now · in 10 minutes · in 2 hours · in 3 days · at 9 · at 9:30pm · at noon
-//         tomorrow [at 8am] · every day|daily [at 9] · every weekday [at 9]
+// when:   now · in 10 minutes · in 2 hours · in 3 days · in 2 weeks · at 9 · at 9:30pm
+//         at noon · today at 6pm · tomorrow [at 8am] · on friday [at 5pm]
+//         next monday [at 9] · every day|daily [at 9] · every weekday [at 9]
 //         every monday [at 9] · every hour|hourly
 // action: remind me to <text> · note <text> · ask scalvs|scalus <question>
 //
@@ -141,15 +142,15 @@ export function parseCommand(input, now, tz) {
 
   if ((m = /^now,? (.+)$/i.exec(text))) {
     schedule = once(now); rest = m[1];
-  } else if ((m = /^in (\d{1,4}) ?(minutes?|mins?|m|hours?|hrs?|h|days?|d),? (.+)$/i.exec(text))) {
+  } else if ((m = /^in (\d{1,4}) ?(minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|wks?|w),? (.+)$/i.exec(text))) {
     const u = m[2][0].toLowerCase();
     const n = +m[1];
     if (n < 1) return { kind: "error", message: "Use a time at least 1 minute from now." };
-    if (u === "d") {
+    if (u === "d" || u === "w") {
       // Days are calendar days in the user's zone: "in 1 day" at 9:00 is 9:00
       // tomorrow, also across a daylight-saving change (24 h would be 8:00 or 10:00).
       const p = zonedParts(now, tz);
-      const day = new Date(Date.UTC(p.y, p.m - 1, p.d + n));
+      const day = new Date(Date.UTC(p.y, p.m - 1, p.d + (u === "w" ? 7 * n : n)));
       const at = zonedToUtc(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), p.h, p.mi, tz)
         + (now % MS.minute + MS.minute) % MS.minute;
       schedule = once(at);
@@ -169,6 +170,30 @@ export function parseCommand(input, now, tz) {
     const day = new Date(Date.UTC(p.y, p.m - 1, p.d + 1));
     const [hh, mm] = time.split(":").map(Number);
     schedule = once(zonedToUtc(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), hh, mm, tz)); rest = t[2];
+  } else if ((m = /^today,? (.+)$/i.exec(text))) {
+    const t = AT_TAIL.exec(m[1]);
+    let at = now;                                     // "today remind me ..." is now
+    if (t[1]) {
+      const time = parseTime(t[1]);
+      if (!time) return { kind: "error", message: `I don't understand the time "${t[1]}".` };
+      const p = zonedParts(now, tz);
+      const [hh, mm] = time.split(":").map(Number);
+      at = zonedToUtc(p.y, p.m, p.d, hh, mm, tz);
+      // Not run at once, and not moved to another day without being asked.
+      if (at <= now) return { kind: "error", message: `${time} has already passed today. Try "tomorrow at ${time} …".` };
+    }
+    schedule = once(at); rest = t[2];
+  } else if ((m = /^(on|next) (sunday|monday|tuesday|wednesday|thursday|friday|saturday),? (.+)$/i.exec(text))) {
+    const t = AT_TAIL.exec(m[3]);
+    const time = t[1] ? parseTime(t[1]) : "09:00";
+    if (!time) return { kind: "error", message: `I don't understand the time "${t[1]}".` };
+    // "on friday" may be later today; "next friday" never is.
+    let after = now;
+    if (m[1].toLowerCase() === "next") {
+      const p = zonedParts(now, tz);
+      after = zonedToUtc(p.y, p.m, p.d, 23, 59, tz);
+    }
+    schedule = once(nextRun({ type: "weekly", day: DAYS.indexOf(m[2].toLowerCase()), time }, after, tz)); rest = t[2];
   } else if ((m = /^(?:every hour|hourly),? (.+)$/i.exec(text))) {
     schedule = { type: "hourly", minute: 0 }; rest = m[1];
   } else if ((m = /^(?:every day|daily|every weekday|every (sunday|monday|tuesday|wednesday|thursday|friday|saturday)),? (.+)$/i.exec(text))) {
@@ -208,6 +233,8 @@ export const HELP = [
   "  in 20 minutes remind me to stretch",
   "  at 6pm note pick up the drive",
   "  tomorrow at 8am ask scalvs what happened in markets overnight",
+  "  today at 5pm remind me to send the report",
+  "  on friday at 4pm remind me to back up the drive",
   "  every weekday at 9 remind me to check the board",
   "  every monday at 10 ask scalus summarize this week's AI news",
   "Manage them with: list · notes · cancel 2 · help",
