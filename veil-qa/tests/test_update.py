@@ -494,3 +494,48 @@ def test_committed_channel_paths_pass_the_confinement_rules(root):
     for name, ch in cfg["channels"].items():
         for field in ("manifest_key", "mar_cert"):
             rm.channel_file(channels, name, field, ch[field])
+
+
+def _set_channel_key(tmp, channel, rel):
+    cfg = json.loads((tmp / "channels.json").read_text(encoding="utf-8"))
+    cfg["channels"][channel]["manifest_key"] = rel
+    (tmp / "channels.json").write_text(json.dumps(cfg), encoding="utf-8")
+
+
+def test_two_channels_may_not_share_a_manifest_key(env):
+    # Same file named twice, or the same key under two names: either way an
+    # alpha signature would pass as a release one.
+    tmp, keys, _ = env
+    alpha_signed_release = rm.sign(make(env, "release"), keys["alpha"])
+    _set_channel_key(tmp, "release", "keys/alpha.pub")
+    with pytest.raises(rm.ManifestError, match="share one manifest key"):
+        rm.verify(alpha_signed_release, tmp / "channels.json")
+    _set_channel_key(tmp, "release", "keys/release.pub")
+    shutil.copy(tmp / "keys" / "alpha.pub", tmp / "keys" / "release.pub")
+    with pytest.raises(rm.ManifestError, match="share one manifest key"):
+        rm.verify(alpha_signed_release, tmp / "channels.json")
+
+
+def test_distinct_channel_keys_still_verify(env):
+    # The shared-key check must not refuse a normal channels.json.
+    tmp, _, _ = env
+    rm.verify(make(env), tmp / "channels.json")
+
+
+def test_a_channels_file_naming_a_channel_twice_is_refused(env):
+    # json.loads keeps the last of two "release" entries, so an appended one
+    # could swap the reviewed key; repeated keys are refused instead.
+    tmp, _, _ = env
+    m = make(env)
+    text = (tmp / "channels.json").read_text(encoding="utf-8")
+    text = text.replace('"channels": {', '"channels": {"release": {"manifest_key": "keys/alpha.pub"}, ', 1)
+    assert text != (tmp / "channels.json").read_text(encoding="utf-8")
+    (tmp / "channels.json").write_text(text, encoding="utf-8")
+    with pytest.raises(rm.ManifestError, match="more than once"):
+        rm.verify(m, tmp / "channels.json")
+
+
+def test_the_shipped_channels_file_has_distinct_key_paths(root):
+    cfg = rm.load_manifest((root / "veil-update" / "channels.json").read_text(encoding="utf-8"))
+    rels = [spec["manifest_key"] for spec in cfg["channels"].values()]
+    assert len(set(rels)) == len(rels)
