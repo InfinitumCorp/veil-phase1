@@ -21,18 +21,31 @@ import { sealGcm, openGcm } from "../third_party/inf512-v1/dist/index.js";
 
 const HEX = /^[0-9a-fA-F]{128}$/;
 
-/** Reads a 64-byte master key from hex or base64/base64url text. null = unset. */
+/** Reads a 64-byte master key from hex or base64/base64url text. null = unset.
+ *
+ * Surrounding whitespace is ignored (keys read from files or secret mounts
+ * usually end in a newline). Refused, without ever echoing the value:
+ * non-text, whitespace-only or internal whitespace, non-canonical base64
+ * (stray low bits: two spellings would name one key), wrong length, and an
+ * all-zero key (a placeholder, not a secret). */
 export function parseMasterKey(raw) {
   if (raw == null || raw === "") return null;
-  let k;
-  if (HEX.test(raw)) {
-    k = Buffer.from(raw, "hex");
+  const bad = () => new Error("INF512_MASTER_KEY must be 64 bytes as hex (128 chars) or base64");
+  if (typeof raw !== "string") throw bad();
+  const text = raw.trim();
+  let k = null;
+  if (HEX.test(text)) {
+    k = Buffer.from(text, "hex");
   } else {
-    const norm = raw.replace(/-/g, "+").replace(/_/g, "/");
-    k = /^[A-Za-z0-9+/]+={0,2}$/.test(norm) ? Buffer.from(norm, "base64") : null;
+    const norm = text.replace(/-/g, "+").replace(/_/g, "/");
+    if (/^[A-Za-z0-9+/]+={0,2}$/.test(norm)) {
+      const b = Buffer.from(norm, "base64");
+      if (b.toString("base64").replace(/=+$/, "") === norm.replace(/=+$/, "")) k = b;
+    }
   }
-  if (!k || k.length !== 64) {
-    throw new Error("INF512_MASTER_KEY must be 64 bytes as hex (128 chars) or base64");
+  if (!k || k.length !== 64) throw bad();
+  if (k.every(x => x === 0)) {
+    throw new Error("INF512_MASTER_KEY is all zero bytes: generate a random key");
   }
   return new Uint8Array(k);
 }
