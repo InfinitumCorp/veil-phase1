@@ -456,3 +456,41 @@ def test_a_build_for_another_channel_or_platform_is_not_signed(env, built_channe
         stamp(art / "pin.lock", built_channel, built_target)
     with pytest.raises(rm.ManifestError, match="these artifacts were built for"):
         rm.create("release", "1.1.0", "linux-x86_64", art, tmp / "pin.lock")
+
+
+@pytest.mark.parametrize("rel", ["", "/etc/veil/release.pub", "../keys/release.pub", "keys/../keys/release.pub",
+                                 "./keys/release.pub", "keys//release.pub", "keys\\release.pub",
+                                 "C:keys/release.pub", "c:/keys/release.pub", "keys/release.pub\0", 7, None])
+def test_manifest_key_must_be_a_plain_path_inside_the_channels_directory(env, rel):
+    # Whoever can edit channels.json must not be able to point a channel at
+    # a public key elsewhere on the machine (or one they planted outside).
+    tmp, keys, art = env
+    m = make(env)
+    cfg = json.loads((tmp / "channels.json").read_text(encoding="utf-8"))
+    cfg["channels"]["release"]["manifest_key"] = rel
+    (tmp / "channels.json").write_text(json.dumps(cfg), encoding="utf-8")
+    with pytest.raises(rm.ManifestError, match="manifest_key"):
+        rm.verify(m, tmp / "channels.json")
+
+
+def test_manifest_key_cannot_escape_through_a_symlink(env, tmp_path_factory):
+    tmp, keys, art = env
+    m = make(env)
+    outside = tmp_path_factory.mktemp("outside")
+    (tmp / "keys" / "release.pub").replace(outside / "release.pub")
+    (tmp / "keys" / "release.pub").symlink_to(outside / "release.pub")
+    with pytest.raises(rm.ManifestError, match="points outside"):
+        rm.verify(m, tmp / "channels.json")
+    # A link that stays inside the directory is still fine.
+    (tmp / "keys" / "release.pub").unlink()
+    (outside / "release.pub").replace(tmp / "release-real.pub")
+    (tmp / "keys" / "release.pub").symlink_to(tmp / "release-real.pub")
+    rm.verify(m, tmp / "channels.json")
+
+
+def test_committed_channel_paths_pass_the_confinement_rules(root):
+    channels = root / "veil-update" / "channels.json"
+    cfg = json.loads(channels.read_text(encoding="utf-8"))
+    for name, ch in cfg["channels"].items():
+        for field in ("manifest_key", "mar_cert"):
+            rm.channel_file(channels, name, field, ch[field])
