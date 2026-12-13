@@ -5,7 +5,7 @@
 //   GET  /jwks.json                          public signing keys
 //   GET  /authorize                          start sign-in (shows sign-in page if needed)
 //   POST /token                              exchange a code for tokens
-//   GET  /userinfo                           profile for an access token
+//   GET|POST /userinfo                       profile for an access token
 //   GET|POST /login, /register, /logout      account pages
 //   GET  /                                   account page
 //
@@ -14,6 +14,7 @@
 //  - Redirect addresses must match a registered address exactly.
 //  - Public clients (the VEIL browser) must use PKCE with S256.
 //  - Codes are single-use and expire after 60 seconds.
+//  - An app can require a recent sign-in (max_age or prompt=login).
 //  - Forms carry a CSRF token (double-submit cookie); failed sign-ins are
 //    rate-limited per email address.
 //  - At most MAX_PASSWORD_WORK password checks and hashes queue at once;
@@ -309,6 +310,29 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     }
   }
 
+  // The client isn't known at preflight time: any client's allowed origin passes.
+  function preflight(req, res, methods, headers) {
+    const origin = req.headers.origin;
+    if (clients.some(c => (c.allowed_origins || []).includes(origin))) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Access-Control-Allow-Methods", methods);
+      res.setHeader("Access-Control-Allow-Headers", headers);
+      res.setHeader("Vary", "Origin");
+    }
+    send(res, 204, "");
+  }
+
+  function userinfo(req, res) {
+    const h = String(req.headers.authorization || "");
+    const t = h.startsWith("Bearer ") ? accessTokens.get(h.slice(7)) : null;
+    if (!t || t.exp < Date.now()) return json(res, 401, { error: "invalid_token" }, { "WWW-Authenticate": "Bearer" });
+    cors(req, res, clientById.get(t.clientId));
+    const u = viewUser(users()[t.sub]);
+    if (!u) return json(res, 401, { error: "invalid_token" }, { "WWW-Authenticate": "Bearer" });
+    const scopes = t.scope.split(" ");
+    json(res, 200, { sub: u.id, ...(scopes.includes("profile") ? { name: u.name } : {}), ...(scopes.includes("email") ? { email: u.email } : {}) });
+  }
+
   /** Validate an authorization request. Returns {params, client} or {error, redirectable}. */
   function checkAuthRequest(q) {
     const get = k => (typeof q.get === "function" ? q.get(k) : q[k]) ?? null;
@@ -319,7 +343,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     const params = {
       response_type: get("response_type"), client_id: client.client_id, redirect_uri: redirectUri, state: get("state"), nonce: get("nonce"),
       scope: get("scope") || "", code_challenge: get("code_challenge"), code_challenge_method: get("code_challenge_method"),
-      prompt: get("prompt"),
+      prompt: get("prompt"), max_age: get("max_age") || null,
     };
     const back = error => ({ error, redirectable: true, params, client });
     if (get("response_type") !== "code") return back("unsupported_response_type");
@@ -330,7 +354,16 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     // prompt is a space-separated list (OIDC Core 3.1.2.1); "none" may not be combined.
     const prompts = String(params.prompt || "").split(" ").filter(Boolean);
     if (prompts.includes("none") && prompts.length > 1) return back("invalid_request");
+    if (params.max_age !== null && !/^\d{1,10}$/.test(params.max_age)) return back("invalid_request");
     return { params, client };
+  }
+
+  // max_age (OIDC Core 3.1.2.1): the most seconds since the person last typed
+  // their password that the app accepts. 0 means "ask again now".
+  function signInTooOld(params, user) {
+    if (params.max_age === null) return false;
+    const maxAge = Number(params.max_age);
+    return maxAge === 0 || Math.floor(Date.now() / 1000) - user.authTime > maxAge;
   }
 
   function errorRedirect(res, params, error) {
@@ -415,7 +448,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       if (checked.error) return errorRedirect(res, checked.params, checked.error);
       const user = currentUser(ctx);
       const prompts = String(checked.params.prompt || "").split(" ");
-      if (user && !prompts.includes("login")) return issueCode(res, checked.params, user);
+      if (user && !prompts.includes("login") && !signInTooOld(checked.params, user)) return issueCode(res, checked.params, user);
       // prompt=none: the app is checking silently and no page may be shown.
       if (prompts.includes("none")) return errorRedirect(res, checked.params, "login_required");
       const reqBlob = box.sign({ params: checked.params, exp: Date.now() + REQUEST_TTL_MS });
@@ -490,17 +523,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       resume(res, ctx, body.req, { ...user, authTime: Math.floor(Date.now() / 1000) }, setCookie);
     } },
 
-    { method: "OPTIONS", path: "/token", handler: (req, res) => {
-      const origin = req.headers.origin;
-      const allowed = clients.some(c => (c.allowed_origins || []).includes(origin));
-      if (allowed) {
-        res.setHeader("Access-Control-Allow-Origin", origin);
-        res.setHeader("Access-Control-Allow-Methods", "POST");
-        res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept");
-        res.setHeader("Vary", "Origin");
-      }
-      send(res, 204, "");
-    } },
+    { method: "OPTIONS", path: "/token", handler: (req, res) => preflight(req, res, "POST", "Content-Type, Accept") },
     { method: "POST", path: "/token", handler: async (req, res) => {
       // RFC 6749 5.2: errors are JSON. The client isn't known yet, so CORS
       // follows the preflight's rule (any client's allowed origin).
@@ -553,16 +576,11 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       json(res, 200, { access_token: accessToken, token_type: "Bearer", expires_in: TOKEN_TTL_S, id_token: idToken, scope: entry.scope });
     } },
 
-    { method: "GET", path: "/userinfo", handler: (req, res) => {
-      const h = String(req.headers.authorization || "");
-      const t = h.startsWith("Bearer ") ? accessTokens.get(h.slice(7)) : null;
-      if (!t || t.exp < Date.now()) return json(res, 401, { error: "invalid_token" }, { "WWW-Authenticate": "Bearer" });
-      cors(req, res, clientById.get(t.clientId));
-      const u = viewUser(users()[t.sub]);
-      if (!u) return json(res, 401, { error: "invalid_token" }, { "WWW-Authenticate": "Bearer" });
-      const scopes = t.scope.split(" ");
-      json(res, 200, { sub: u.id, ...(scopes.includes("profile") ? { name: u.name } : {}), ...(scopes.includes("email") ? { email: u.email } : {}) });
-    } },
+    // A browser preflights the Authorization header before a cross-origin call.
+    { method: "OPTIONS", path: "/userinfo", handler: (req, res) => preflight(req, res, "GET, POST", "Authorization, Content-Type, Accept") },
+    // OIDC Core 5.3: both GET and POST. The token is read from the header only.
+    { method: "GET", path: "/userinfo", handler: userinfo },
+    { method: "POST", path: "/userinfo", handler: userinfo },
 
     { method: "GET", path: "/logout", handler: (req, res, ctx) => {
       sessions.delete(ctx.cookies.cid_sid);

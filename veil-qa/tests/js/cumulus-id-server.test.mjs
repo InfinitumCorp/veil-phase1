@@ -21,6 +21,7 @@ const freePort = () => new Promise(r => { const s = net.createServer().listen(0,
 const port = await freePort();
 const issuer = `http://localhost:${port}`;
 const VEIL_CB = "http://localhost:9999/veil/callback";
+const ALLOWED_ORIGIN = "http://localhost:9999";
 const APP_CB = "http://localhost:9998/auth/callback";
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "cid-"));
 const { server, _internal } = createCumulusID({ issuer, dataDir, clients: [
@@ -118,6 +119,10 @@ test("a second app signs in without a password (single sign-on)", async () => {
   const jwks = await (await fetch(`${issuer}/jwks.json`)).json();
   const claims = verifyJwt(id_token, jwks, { issuer, audience: "scalvs", nonce: "nn" });
   assert.equal(claims.email, "sso@example.com");
+
+  const posted = await fetch(`${issuer}/userinfo`, { method: "POST", headers: { Authorization: `Bearer ${access_token}` } });
+  assert.equal(posted.status, 200);
+  assert.equal((await posted.json()).sub, claims.sub);
 
   // Codes are single use.
   const again = await fetch(`${issuer}/token`, { method: "POST",
@@ -306,6 +311,26 @@ test("userinfo for a token whose account is gone is invalid_token, not a crash",
   const r = await fetch(`${issuer}/userinfo`, { headers: { Authorization: "Bearer orphan-token" } });
   assert.equal(r.status, 401);
   assert.equal((await r.json()).error, "invalid_token");
+});
+
+test("userinfo takes GET and POST, and answers the browser preflight of an allowed origin only", async () => {
+  _internal.accessTokens.set("gone-soon", { sub: "no-such-user", clientId: "scalvs", scope: "openid", exp: Date.now() + 60000 });
+  // POST is required by OIDC Core 5.3; without a valid token it is a 401, not a 404.
+  const post = await fetch(`${issuer}/userinfo`, { method: "POST" });
+  assert.equal(post.status, 401);
+  assert.equal(post.headers.get("www-authenticate"), "Bearer");
+
+  // Sending Authorization cross-origin makes the browser ask first.
+  const preflight = origin => fetch(`${issuer}/userinfo`, { method: "OPTIONS",
+    headers: { Origin: origin, "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "authorization" } });
+  const ok = await preflight(ALLOWED_ORIGIN);
+  assert.equal(ok.status, 204);
+  assert.equal(ok.headers.get("access-control-allow-origin"), ALLOWED_ORIGIN);
+  assert.equal(ok.headers.get("access-control-allow-methods"), "GET, POST");
+  assert.match(ok.headers.get("access-control-allow-headers"), /\bAuthorization\b/);
+  const no = await preflight("https://evil.example");
+  assert.equal(no.headers.get("access-control-allow-origin"), null);
+  assert.equal(no.headers.get("access-control-allow-headers"), null);
 });
 
 test("expired sessions, codes, tokens and old failures are swept", () => {
@@ -577,5 +602,40 @@ test("password work past the cap is refused with 503 and not counted; it frees u
   } finally {
     small.server.close();
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("max_age: a sign-in older than the app allows is asked again", async () => {
+  const b = browser();
+  const email = "max-age@example.com";
+  await register(b, { email });
+  const auth = extra => `${issuer}/authorize?${new URLSearchParams({ response_type: "code", client_id: "scalvs", redirect_uri: APP_CB,
+    scope: "openid", state: "st", ...extra })}`;
+  const back = r => new URL(r.headers.get("location")).searchParams;
+
+  // Fresh enough: single sign-on still works. An empty value counts as absent.
+  for (const max_age of ["3600", ""]) {
+    const r = await b.go(auth({ max_age }));
+    assert.equal(r.status, 303, `max_age=${max_age}`);
+    assert.ok(back(r).get("code"));
+  }
+  // max_age=0 always means "sign in again".
+  assert.equal((await b.go(auth({ max_age: "0" }))).status, 200);
+
+  _internal.sessions.get(b.jar.get("cid_sid")).authTime -= 600;
+  assert.equal(back(await b.go(auth({ max_age: "300", prompt: "none" }))).get("error"), "login_required");
+  const page = await b.go(auth({ max_age: "300" }));
+  assert.equal(page.status, 200);
+  const html = await page.text();
+
+  // Signing in on that page finishes the request with a new authentication time.
+  const r = await b.post(`${issuer}/login`, { csrf: b.field(html, "csrf"), req: b.field(html, "req"), email, password: "correct horse battery" });
+  assert.equal(r.status, 303);
+  const code = back(r).get("code");
+  assert.ok(code);
+  assert.ok(Math.floor(Date.now() / 1000) - _internal.codes.get(code).authTime < 60);
+
+  for (const max_age of ["-1", "1.5", "soon", "99999999999"]) {
+    assert.equal(back(await b.go(auth({ max_age }))).get("error"), "invalid_request", max_age);
   }
 });
