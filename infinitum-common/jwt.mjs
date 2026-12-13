@@ -8,11 +8,16 @@ const b64 = obj => Buffer.from(JSON.stringify(obj)).toString("base64url");
 
 /** Load the signing key from dataDir, creating a 2048-bit RSA key the first time. */
 export function loadSigningKey(dataDir) {
-  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const file = path.join(dataDir, "signing-key.pem");
   let pem;
   try {
     pem = fs.readFileSync(file, "utf8");
+    // A key restored from a backup may be group/world readable: tighten it to
+    // 0600 (best effort; a read-only or foreign-owned file must still load).
+    try {
+      if (process.platform !== "win32" && (fs.statSync(file).mode & 0o077)) fs.chmodSync(file, 0o600);
+    } catch { /* keep running with the existing key */ }
   } catch (err) {
     // Only a missing key is created. Any other read error (permissions, a
     // disk fault) must stop start-up: replacing the key would sign everyone
@@ -23,7 +28,10 @@ export function loadSigningKey(dataDir) {
     // half key that stops Cumulus://ID from starting. Linked into place, not
     // renamed, so a key another process created meanwhile is kept and used.
     const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, privateKey.export({ type: "pkcs8", format: "pem" }), { mode: 0o600 });
+    // Fresh tmp only: `mode` applies on creation, so a stale 0644 tmp left by
+    // a crashed process with the same pid must not receive the private key.
+    fs.rmSync(tmp, { force: true });
+    fs.writeFileSync(tmp, privateKey.export({ type: "pkcs8", format: "pem" }), { mode: 0o600, flag: "wx" });
     try {
       try {
         fs.linkSync(tmp, file);

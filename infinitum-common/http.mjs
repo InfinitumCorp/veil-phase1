@@ -52,7 +52,9 @@ export async function readBody(req) {
     chunks.push(chunk);
   }
   const raw = Buffer.concat(chunks).toString("utf8");
-  const type = String(req.headers["content-type"] || "").split(";")[0].trim();
+  // Media types are case-insensitive (RFC 9110 §8.3.1): "Application/JSON"
+  // is JSON, not an empty body the handler then reads as missing fields.
+  const type = String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
   if (type === "application/json") {
     let parsed;
     try { parsed = JSON.parse(raw || "{}"); } catch { throw Object.assign(new Error("bad JSON"), { status: 400 }); }
@@ -148,6 +150,13 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", "
   ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/json" };
 
 export function serveStatic(res, root, rel) {
+  // Dotfiles and dot-folders (.env, .git/, editor swap files) are never
+  // served, even when someone leaves one in a static folder. A NUL byte would
+  // make fs throw synchronously (a 500); it is simply not a file here.
+  const segments = String(rel).split(/[\\/]+/);
+  if (String(rel).includes("\0") || segments.some(s => s.startsWith(".") && s !== ".." && s !== ".")) {
+    return send(res, 404, "Not found");
+  }
   const base = path.resolve(root);
   const file = path.resolve(base, rel);
   if (file !== base && !file.startsWith(base + path.sep)) return send(res, 404, "Not found");
@@ -183,9 +192,35 @@ export function signer(secret) {
   };
 }
 
+/**
+ * Create a data folder readable only by the service user (0700 when new).
+ * An existing folder keeps the mode the operator gave it.
+ */
+export function privateDir(dir) {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+}
+
+/**
+ * Atomically write `text` to `file` with mode 0600. The temporary file is
+ * always created fresh: `mode` only applies on creation, so a stale tmp left
+ * by a crashed process with the same pid (possibly 0644) must not be reused.
+ * The tmp is removed if anything fails, so secrets never linger beside it.
+ */
+export function writePrivateFile(file, text) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.rmSync(tmp, { force: true });
+  try {
+    fs.writeFileSync(tmp, text, { mode: 0o600, flag: "wx" });
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    throw e;
+  }
+}
+
 /** A secret kept in the service's data folder so sessions survive restarts. */
 export function persistentSecret(dataDir, name) {
-  fs.mkdirSync(dataDir, { recursive: true });
+  privateDir(dataDir);
   const file = path.join(dataDir, name);
   let existing = "";
   try {
@@ -197,17 +232,23 @@ export function persistentSecret(dataDir, name) {
   }
   // A file cut short by a crash or a full disk must not become the key:
   // an empty or short secret would let anyone sign sessions.
-  if (existing.length >= 32) return existing;
+  if (existing.length >= 32) {
+    // A secret restored from a backup or copied in with a loose umask may be
+    // group/world readable: tighten it to 0600 (best effort; read-only media
+    // or a foreign owner must not stop start-up).
+    try {
+      if (process.platform !== "win32" && (fs.statSync(file).mode & 0o077)) fs.chmodSync(file, 0o600);
+    } catch { /* keep running with the existing secret */ }
+    return existing;
+  }
   const s = crypto.randomBytes(32).toString("base64url");
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, s, { mode: 0o600 });
-  fs.renameSync(tmp, file);
+  writePrivateFile(file, s);
   return s;
 }
 
 /** Small JSON file store with atomic writes. */
 export function jsonStore(file, initial) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+  privateDir(path.dirname(file));
   let data;
   let text = null;
   try {
@@ -228,9 +269,7 @@ export function jsonStore(file, initial) {
   return {
     get: () => data,
     save() {
-      const tmp = `${file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
-      fs.renameSync(tmp, file);
+      writePrivateFile(file, JSON.stringify(data, null, 2));
     },
   };
 }

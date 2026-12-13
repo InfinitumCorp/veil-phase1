@@ -232,3 +232,111 @@ test("a page another site navigated to is marked and cut off from its opener; fr
     server.close();
   }
 });
+
+test("/static/ never serves dotfiles or dot-folders left in the static folder", async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "static-dot-"));
+  const dir = path.join(base, "static");
+  fs.mkdirSync(path.join(dir, ".git"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "css"));
+  fs.writeFileSync(path.join(dir, ".env"), "SECRET_ENV");
+  fs.writeFileSync(path.join(dir, ".git", "config"), "SECRET_GIT");
+  fs.writeFileSync(path.join(dir, "css", ".app.css.swp"), "SECRET_SWP");
+  fs.writeFileSync(path.join(dir, "css", "app.css"), "body{}");
+  fs.writeFileSync(path.join(dir, "v1.2.js"), "dotted();");
+  const server = createApp({ name: "t", routes: [], staticDir: dir, log: false });
+  const port = await listen(server, 0);
+  try {
+    assert.match(await rawRequest(port, "/static/css/app.css"), /^HTTP\/1\.1 200[\s\S]*body\{\}/);
+    assert.match(await rawRequest(port, "/static/v1.2.js"), /^HTTP\/1\.1 200[\s\S]*dotted\(\);/);
+    for (const target of ["/static/.env", "/static/.git/config", "/static/css/.app.css.swp",
+                          "/static/css/../.env", "/static/./.env", "/static//.env", "/static/css\\.app.css.swp"]) {
+      const out = await rawRequest(port, target);
+      assert.doesNotMatch(out, /SECRET/, target);
+      assert.match(out, /^HTTP\/1\.1 (400|404)/, target);
+    }
+  } finally {
+    server.close();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("serveStatic answers 404 for a name with a NUL byte instead of throwing", async () => {
+  const { serveStatic } = await import(url.pathToFileURL(path.join(root, "infinitum-common/http.mjs")).href);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "static-nul-"));
+  const server = http.createServer((req, res) => serveStatic(res, dir, "a\0b.js"));
+  const port = await listen(server, 0);
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/`);
+    assert.equal(r.status, 404);
+  } finally {
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("readBody treats the content type case-insensitively", async () => {
+  const server = createApp({ name: "t", log: false, routes: [
+    { method: "POST", path: "/echo", handler: async (req, res) => json(res, 200, await readBody(req)) },
+  ] });
+  const port = await listen(server, 0);
+  try {
+    const post = (type, body) => fetch(`http://127.0.0.1:${port}/echo`, { method: "POST", headers: { "Content-Type": type }, body });
+    assert.deepEqual(await (await post("Application/JSON; charset=UTF-8", '{"a":1}')).json(), { a: 1 });
+    assert.equal((await post("APPLICATION/JSON", "[1]")).status, 400);
+    assert.deepEqual(await (await post("Application/X-WWW-Form-URLEncoded", "b=2")).json(), { b: "2" });
+  } finally { await new Promise(r => server.close(r)); }
+});
+
+test("data folders, secrets and stores are private to the service user", { skip: process.platform === "win32" }, () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "veil-private-"));
+  const oldMask = process.umask(0o022);
+  try {
+    const dir = path.join(base, "data");
+    persistentSecret(dir, "cookie.key");
+    assert.equal(fs.statSync(dir).mode & 0o777, 0o700, "new data folder is 0700");
+    assert.equal(fs.statSync(path.join(dir, "cookie.key")).mode & 0o777, 0o600);
+
+    // A stale 0644 tmp from a crashed process with our pid is not reused.
+    const store = path.join(base, "store", "users.json");
+    fs.mkdirSync(path.dirname(store));
+    const tmp = `${store}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, "stale", { mode: 0o644 });
+    fs.chmodSync(tmp, 0o644);
+    const s = jsonStore(store, { users: {} });
+    s.get().users.a = 1;
+    s.save();
+    assert.equal(fs.statSync(store).mode & 0o777, 0o600, "store saved as 0600 despite stale tmp");
+    assert.equal(fs.existsSync(tmp), false);
+    assert.deepEqual(JSON.parse(fs.readFileSync(store, "utf8")), { users: { a: 1 } });
+
+    // A secret restored world-readable is tightened, and its value kept.
+    const key = path.join(dir, "restored.key");
+    const value = "x".repeat(40);
+    fs.writeFileSync(key, value);
+    fs.chmodSync(key, 0o644);
+    assert.equal(persistentSecret(dir, "restored.key"), value);
+    assert.equal(fs.statSync(key).mode & 0o777, 0o600);
+  } finally {
+    process.umask(oldMask);
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("a failed save leaves the old store intact and no tmp file behind", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "veil-store-"));
+  const file = path.join(dir, "users.json");
+  const realRename = fs.renameSync;
+  try {
+    const s = jsonStore(file, { users: {} });
+    s.save();
+    s.get().users.b = 2;
+    fs.renameSync = () => { throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" }); };
+    assert.throws(() => s.save(), /ENOSPC/);
+    fs.renameSync = realRename;
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { users: {} });
+    assert.deepEqual(fs.readdirSync(dir), ["users.json"]);
+  } finally {
+    fs.renameSync = realRename;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
