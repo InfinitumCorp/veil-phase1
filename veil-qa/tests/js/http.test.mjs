@@ -232,3 +232,57 @@ test("a page another site navigated to is marked and cut off from its opener; fr
     server.close();
   }
 });
+
+test("/static/ never serves dotfiles or dot-folders left in the static folder", async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "static-dot-"));
+  const dir = path.join(base, "static");
+  fs.mkdirSync(path.join(dir, ".git"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "css"));
+  fs.writeFileSync(path.join(dir, ".env"), "SECRET_ENV");
+  fs.writeFileSync(path.join(dir, ".git", "config"), "SECRET_GIT");
+  fs.writeFileSync(path.join(dir, "css", ".app.css.swp"), "SECRET_SWP");
+  fs.writeFileSync(path.join(dir, "css", "app.css"), "body{}");
+  fs.writeFileSync(path.join(dir, "v1.2.js"), "dotted();");
+  const server = createApp({ name: "t", routes: [], staticDir: dir, log: false });
+  const port = await listen(server, 0);
+  try {
+    assert.match(await rawRequest(port, "/static/css/app.css"), /^HTTP\/1\.1 200[\s\S]*body\{\}/);
+    assert.match(await rawRequest(port, "/static/v1.2.js"), /^HTTP\/1\.1 200[\s\S]*dotted\(\);/);
+    for (const target of ["/static/.env", "/static/.git/config", "/static/css/.app.css.swp",
+                          "/static/css/../.env", "/static/./.env", "/static//.env", "/static/css\\.app.css.swp"]) {
+      const out = await rawRequest(port, target);
+      assert.doesNotMatch(out, /SECRET/, target);
+      assert.match(out, /^HTTP\/1\.1 (400|404)/, target);
+    }
+  } finally {
+    server.close();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("serveStatic answers 404 for a name with a NUL byte instead of throwing", async () => {
+  const { serveStatic } = await import(url.pathToFileURL(path.join(root, "infinitum-common/http.mjs")).href);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "static-nul-"));
+  const server = http.createServer((req, res) => serveStatic(res, dir, "a\0b.js"));
+  const port = await listen(server, 0);
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/`);
+    assert.equal(r.status, 404);
+  } finally {
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("readBody treats the content type case-insensitively", async () => {
+  const server = createApp({ name: "t", log: false, routes: [
+    { method: "POST", path: "/echo", handler: async (req, res) => json(res, 200, await readBody(req)) },
+  ] });
+  const port = await listen(server, 0);
+  try {
+    const post = (type, body) => fetch(`http://127.0.0.1:${port}/echo`, { method: "POST", headers: { "Content-Type": type }, body });
+    assert.deepEqual(await (await post("Application/JSON; charset=UTF-8", '{"a":1}')).json(), { a: 1 });
+    assert.equal((await post("APPLICATION/JSON", "[1]")).status, 400);
+    assert.deepEqual(await (await post("Application/X-WWW-Form-URLEncoded", "b=2")).json(), { b: "2" });
+  } finally { await new Promise(r => server.close(r)); }
+});

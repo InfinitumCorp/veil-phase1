@@ -52,7 +52,9 @@ export async function readBody(req) {
     chunks.push(chunk);
   }
   const raw = Buffer.concat(chunks).toString("utf8");
-  const type = String(req.headers["content-type"] || "").split(";")[0].trim();
+  // Media types are case-insensitive (RFC 9110 §8.3.1): "Application/JSON"
+  // is JSON, not an empty body the handler then reads as missing fields.
+  const type = String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
   if (type === "application/json") {
     let parsed;
     try { parsed = JSON.parse(raw || "{}"); } catch { throw Object.assign(new Error("bad JSON"), { status: 400 }); }
@@ -148,6 +150,13 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", "
   ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/json" };
 
 export function serveStatic(res, root, rel) {
+  // Dotfiles and dot-folders (.env, .git/, editor swap files) are never
+  // served, even when someone leaves one in a static folder. A NUL byte would
+  // make fs throw synchronously (a 500); it is simply not a file here.
+  const segments = String(rel).split(/[\\/]+/);
+  if (String(rel).includes("\0") || segments.some(s => s.startsWith(".") && s !== ".." && s !== ".")) {
+    return send(res, 404, "Not found");
+  }
   const base = path.resolve(root);
   const file = path.resolve(base, rel);
   if (file !== base && !file.startsWith(base + path.sep)) return send(res, 404, "Not found");
