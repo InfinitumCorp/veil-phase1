@@ -579,3 +579,38 @@ test("password work past the cap is refused with 503 and not counted; it frees u
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("max_age: a sign-in older than the app allows is asked again", async () => {
+  const b = browser();
+  const email = "max-age@example.com";
+  await register(b, { email });
+  const auth = extra => `${issuer}/authorize?${new URLSearchParams({ response_type: "code", client_id: "scalvs", redirect_uri: APP_CB,
+    scope: "openid", state: "st", ...extra })}`;
+  const back = r => new URL(r.headers.get("location")).searchParams;
+
+  // Fresh enough: single sign-on still works. An empty value counts as absent.
+  for (const max_age of ["3600", ""]) {
+    const r = await b.go(auth({ max_age }));
+    assert.equal(r.status, 303, `max_age=${max_age}`);
+    assert.ok(back(r).get("code"));
+  }
+  // max_age=0 always means "sign in again".
+  assert.equal((await b.go(auth({ max_age: "0" }))).status, 200);
+
+  _internal.sessions.get(b.jar.get("cid_sid")).authTime -= 600;
+  assert.equal(back(await b.go(auth({ max_age: "300", prompt: "none" }))).get("error"), "login_required");
+  const page = await b.go(auth({ max_age: "300" }));
+  assert.equal(page.status, 200);
+  const html = await page.text();
+
+  // Signing in on that page finishes the request with a new authentication time.
+  const r = await b.post(`${issuer}/login`, { csrf: b.field(html, "csrf"), req: b.field(html, "req"), email, password: "correct horse battery" });
+  assert.equal(r.status, 303);
+  const code = back(r).get("code");
+  assert.ok(code);
+  assert.ok(Math.floor(Date.now() / 1000) - _internal.codes.get(code).authTime < 60);
+
+  for (const max_age of ["-1", "1.5", "soon", "99999999999"]) {
+    assert.equal(back(await b.go(auth({ max_age }))).get("error"), "invalid_request", max_age);
+  }
+});

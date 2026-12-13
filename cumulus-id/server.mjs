@@ -14,6 +14,7 @@
 //  - Redirect addresses must match a registered address exactly.
 //  - Public clients (the VEIL browser) must use PKCE with S256.
 //  - Codes are single-use and expire after 60 seconds.
+//  - An app can require a recent sign-in (max_age or prompt=login).
 //  - Forms carry a CSRF token (double-submit cookie); failed sign-ins are
 //    rate-limited per email address.
 //  - At most MAX_PASSWORD_WORK password checks and hashes queue at once;
@@ -319,7 +320,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     const params = {
       response_type: get("response_type"), client_id: client.client_id, redirect_uri: redirectUri, state: get("state"), nonce: get("nonce"),
       scope: get("scope") || "", code_challenge: get("code_challenge"), code_challenge_method: get("code_challenge_method"),
-      prompt: get("prompt"),
+      prompt: get("prompt"), max_age: get("max_age") || null,
     };
     const back = error => ({ error, redirectable: true, params, client });
     if (get("response_type") !== "code") return back("unsupported_response_type");
@@ -330,7 +331,16 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     // prompt is a space-separated list (OIDC Core 3.1.2.1); "none" may not be combined.
     const prompts = String(params.prompt || "").split(" ").filter(Boolean);
     if (prompts.includes("none") && prompts.length > 1) return back("invalid_request");
+    if (params.max_age !== null && !/^\d{1,10}$/.test(params.max_age)) return back("invalid_request");
     return { params, client };
+  }
+
+  // max_age (OIDC Core 3.1.2.1): the most seconds since the person last typed
+  // their password that the app accepts. 0 means "ask again now".
+  function signInTooOld(params, user) {
+    if (params.max_age === null) return false;
+    const maxAge = Number(params.max_age);
+    return maxAge === 0 || Math.floor(Date.now() / 1000) - user.authTime > maxAge;
   }
 
   function errorRedirect(res, params, error) {
@@ -415,7 +425,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       if (checked.error) return errorRedirect(res, checked.params, checked.error);
       const user = currentUser(ctx);
       const prompts = String(checked.params.prompt || "").split(" ");
-      if (user && !prompts.includes("login")) return issueCode(res, checked.params, user);
+      if (user && !prompts.includes("login") && !signInTooOld(checked.params, user)) return issueCode(res, checked.params, user);
       // prompt=none: the app is checking silently and no page may be shown.
       if (prompts.includes("none")) return errorRedirect(res, checked.params, "login_required");
       const reqBlob = box.sign({ params: checked.params, exp: Date.now() + REQUEST_TTL_MS });
