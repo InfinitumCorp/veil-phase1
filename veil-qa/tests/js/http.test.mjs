@@ -286,3 +286,57 @@ test("readBody treats the content type case-insensitively", async () => {
     assert.deepEqual(await (await post("Application/X-WWW-Form-URLEncoded", "b=2")).json(), { b: "2" });
   } finally { await new Promise(r => server.close(r)); }
 });
+
+test("data folders, secrets and stores are private to the service user", { skip: process.platform === "win32" }, () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "veil-private-"));
+  const oldMask = process.umask(0o022);
+  try {
+    const dir = path.join(base, "data");
+    persistentSecret(dir, "cookie.key");
+    assert.equal(fs.statSync(dir).mode & 0o777, 0o700, "new data folder is 0700");
+    assert.equal(fs.statSync(path.join(dir, "cookie.key")).mode & 0o777, 0o600);
+
+    // A stale 0644 tmp from a crashed process with our pid is not reused.
+    const store = path.join(base, "store", "users.json");
+    fs.mkdirSync(path.dirname(store));
+    const tmp = `${store}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, "stale", { mode: 0o644 });
+    fs.chmodSync(tmp, 0o644);
+    const s = jsonStore(store, { users: {} });
+    s.get().users.a = 1;
+    s.save();
+    assert.equal(fs.statSync(store).mode & 0o777, 0o600, "store saved as 0600 despite stale tmp");
+    assert.equal(fs.existsSync(tmp), false);
+    assert.deepEqual(JSON.parse(fs.readFileSync(store, "utf8")), { users: { a: 1 } });
+
+    // A secret restored world-readable is tightened, and its value kept.
+    const key = path.join(dir, "restored.key");
+    const value = "x".repeat(40);
+    fs.writeFileSync(key, value);
+    fs.chmodSync(key, 0o644);
+    assert.equal(persistentSecret(dir, "restored.key"), value);
+    assert.equal(fs.statSync(key).mode & 0o777, 0o600);
+  } finally {
+    process.umask(oldMask);
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("a failed save leaves the old store intact and no tmp file behind", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "veil-store-"));
+  const file = path.join(dir, "users.json");
+  const realRename = fs.renameSync;
+  try {
+    const s = jsonStore(file, { users: {} });
+    s.save();
+    s.get().users.b = 2;
+    fs.renameSync = () => { throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" }); };
+    assert.throws(() => s.save(), /ENOSPC/);
+    fs.renameSync = realRename;
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { users: {} });
+    assert.deepEqual(fs.readdirSync(dir), ["users.json"]);
+  } finally {
+    fs.renameSync = realRename;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -121,3 +121,17 @@ test("a header or claims part that is not a JSON object, or a damaged key set, i
   assert.throws(() => verifyJwt(t, { keys: [{ ...key.jwk, use: "enc" }] }, opts), { message: "unusable signing key" });
   assert.equal(verifyJwt(t, { keys: [null, key.jwk] }, opts).sub, "u1");
 });
+
+test("an existing signing key readable by others is tightened to 0600 and kept", { skip: process.platform === "win32" }, () => {
+  const keyDir = fs.mkdtempSync(path.join(os.tmpdir(), "jwt-mode-"));
+  try {
+    const first = loadSigningKey(keyDir);
+    const file = path.join(keyDir, "signing-key.pem");
+    fs.chmodSync(file, 0o644);
+    const again = loadSigningKey(keyDir);
+    assert.equal(again.kid, first.kid);
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  } finally {
+    fs.rmSync(keyDir, { recursive: true, force: true });
+  }
+});
