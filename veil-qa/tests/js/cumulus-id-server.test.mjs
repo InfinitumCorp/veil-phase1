@@ -776,3 +776,41 @@ test("a confirmed sign-out still returns only to a registered address", async ()
                                                   post_logout_redirect_uri: "https://evil.example/" });
   assert.equal(done.headers.get("location"), "/");
 });
+
+// A sibling subdomain can plant a CSRF cookie for the parent domain, so it can
+// know both halves of the double-submit token. The browser still says where the
+// form was sent from.
+test("a form sent from another site is refused even with a matching CSRF token", async () => {
+  const b = browser();
+  const email = "planted@example.com", password = "correct horse battery";
+  await register(b, { email });
+  b.jar.clear();
+  const token = "planted-token-planted-token";
+  b.jar.set("cid_csrf", token);
+  const send = (where, fields, site) => b.go(`${issuer}${where}`, { method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", ...(site ? { "sec-fetch-site": site } : {}) },
+    body: new URLSearchParams({ csrf: token, ...fields }).toString() });
+
+  const before = Object.keys(_internal.users()).length;
+  for (const site of ["same-site", "cross-site"]) {
+    const signIn = await send("/login", { email, password }, site);
+    assert.equal(signIn.status, 400, `/login from ${site}`);
+    assert.equal(b.jar.get("cid_sid"), undefined, "no session may be opened");
+    const signUp = await send("/register", { name: "Mallory", email: `mallory-${site}@example.com`, password, confirm: password }, site);
+    assert.equal(signUp.status, 400, `/register from ${site}`);
+  }
+  assert.equal(Object.keys(_internal.users()).length, before, "no account may be created");
+
+  // The form's own page, and browsers that send no header, still work.
+  for (const site of ["same-origin", "none", undefined]) {
+    b.jar.delete("cid_sid");
+    assert.equal((await send("/login", { email, password }, site)).status, 303, `/login from ${site}`);
+  }
+  const sid = b.jar.get("cid_sid");
+  for (const site of ["same-site", "cross-site"]) {
+    const change = await send("/password", { current: password, password: "another long password", confirm: "another long password" }, site);
+    assert.equal(change.status, 400, `/password from ${site}`);
+    assert.equal((await send("/logout", {}, site)).status, 400, `/logout from ${site}`);
+    assert.ok(_internal.sessions.has(sid), "the session must stay");
+  }
+});

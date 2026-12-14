@@ -19,8 +19,9 @@
 //  - An app can require a recent sign-in (max_age or prompt=login).
 //  - A sign-out another site sends the browser to (an app's, or anyone's) is
 //    only done after the person confirms it.
-//  - Forms carry a CSRF token (double-submit cookie); failed sign-ins are
-//    rate-limited per email address.
+//  - Forms carry a CSRF token (double-submit cookie) and are refused when the
+//    browser says another site or a sibling subdomain sent them; failed
+//    sign-ins are rate-limited per email address.
 //  - Changing the password needs the current one (rate-limited like sign-in)
 //    and ends the account's other sessions, codes and access tokens.
 //  - At most MAX_PASSWORD_WORK password checks and hashes queue at once;
@@ -278,7 +279,15 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     const token = existing && /^[A-Za-z0-9_-]{20,}$/.test(existing) ? existing : randomToken(24);
     return { token, setCookie: existing === token ? null : cookie("cid_csrf", token, { secure }) };
   }
-  function checkCsrf(ctx, body) {
+  // The token must match, and the browser must not say the form came from
+  // somewhere else: a sibling subdomain can plant the cookie half for the
+  // parent domain. "same-site" is such a sibling; no header (an older browser,
+  // or plain http off this machine) leaves the token as the check.
+  function checkCsrf(req, ctx, body) {
+    const site = req.headers["sec-fetch-site"];
+    if (site === "same-site" || site === "cross-site") {
+      throw Object.assign(new Error("This form was sent from another site. Open the page again and retry."), { status: 400 });
+    }
     const a = Buffer.from(String(ctx.cookies.cid_csrf || ""));
     const b = Buffer.from(String(body.csrf || ""));
     if (!a.length || a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
@@ -523,7 +532,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     { method: "GET", path: "/login", handler: (req, res, ctx) => signInPage(res, ctx, { req: ctx.query.get("req") || "" }) },
     { method: "POST", path: "/login", handler: async (req, res, ctx) => {
       const body = textFields(await readBody(req));
-      checkCsrf(ctx, body);
+      checkCsrf(req, ctx, body);
       const email = String(body.email || "").trim().toLowerCase();
       const appName = (() => { const p = box.verify(body.req); return p ? clientById.get(p.params.client_id)?.name : ""; })();
       // No account has an address this long. Refused before it becomes a key
@@ -560,7 +569,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     { method: "GET", path: "/register", handler: (req, res, ctx) => registerPage(res, ctx, { req: ctx.query.get("req") || "" }) },
     { method: "POST", path: "/register", handler: async (req, res, ctx) => {
       const body = textFields(await readBody(req));
-      checkCsrf(ctx, body);
+      checkCsrf(req, ctx, body);
       const v = validateRegistration(body);
       if (!v.errors.length && findByEmail(v.email)) v.errors.push("There's already a Cumulus://ID for that email. Sign in instead.");
       if (v.errors.length) return registerPage(res, ctx, { req: body.req, values: { name: v.name, email: v.email }, errors: v.errors, status: 400 });
@@ -594,7 +603,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     { method: "GET", path: "/password", handler: (req, res, ctx) => currentUser(ctx) ? passwordPage(res, ctx) : redirect(res, "/login") },
     { method: "POST", path: "/password", handler: async (req, res, ctx) => {
       const body = textFields(await readBody(req));
-      checkCsrf(ctx, body);
+      checkCsrf(req, ctx, body);
       const user = currentUser(ctx);
       if (!user) return redirect(res, "/login");
       const current = String(body.current || "");
@@ -705,7 +714,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     } },
     { method: "POST", path: "/logout", handler: async (req, res, ctx) => {
       const body = textFields(await readBody(req));
-      checkCsrf(ctx, body);
+      checkCsrf(req, ctx, body);
       signOut(res, ctx, logoutTarget(body.client_id, body.post_logout_redirect_uri));
     } },
 
