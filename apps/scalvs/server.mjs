@@ -8,10 +8,9 @@
 // (SCALVS_MODEL picks the model). Without a key, SCALVS.ai says so plainly
 // instead of making answers up.
 import crypto from "node:crypto";
-import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { json, readBody, listen, runMain } from "../../infinitum-common/http.mjs";
+import { json, readBody, listen, runMain, clientAddress, addressBucket } from "../../infinitum-common/http.mjs";
 import { createInfinitumApp } from "../../infinitum-common/app-server.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -125,29 +124,7 @@ export function clientKey(req, { user, fromService, trustProxy = false }) {
     return typeof onBehalfOf === "string" && onBehalfOf && onBehalfOf.length <= 256 ? `user:${onBehalfOf}` : "service";
   }
   if (user && typeof user.sub === "string" && user.sub) return `user:${user.sub}`;
-  let addr = req.socket?.remoteAddress || "";
-  if (trustProxy) {
-    const forwarded = String(req.headers?.["x-forwarded-for"] || "").split(",").map(s => s.trim()).filter(Boolean);
-    if (forwarded.length) addr = forwarded.at(-1);
-  }
-  return `addr:${addressBucket(addr) || "unknown"}`;
-}
-
-/**
- * One bucket per IPv4 address, and per /64 for IPv6: a single IPv6 host is
- * usually handed a whole /64, so per-address buckets would let it rotate
- * through fresh ones and ask without limit. "::ffff:1.2.3.4" is 1.2.3.4.
- */
-export function addressBucket(addr) {
-  const text = String(addr || "").split("%")[0];
-  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(text);
-  if (mapped) return mapped[1];
-  if (!net.isIPv6(text) || text.includes(".")) return String(addr || "");
-  const halves = text.split("::");
-  const head = halves[0] ? halves[0].split(":") : [];
-  const tail = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
-  const groups = halves.length === 2 ? [...head, ...Array(8 - head.length - tail.length).fill("0"), ...tail] : head;
-  return groups.slice(0, 4).map(g => parseInt(g, 16).toString(16)).join(":") + "::/64";
+  return `addr:${addressBucket(clientAddress(req, trustProxy)) || "unknown"}`;
 }
 
 export function createScalvs({ publicUrl, issuer, clientSecret, dataDir, frameAncestors,

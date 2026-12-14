@@ -1,5 +1,6 @@
 // Minimal HTTP toolkit for Infinitum services. Node built-ins only.
 import http from "node:http";
+import net from "node:net";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -275,6 +276,38 @@ export function jsonStore(file, initial) {
 }
 
 export const randomToken = (bytes = 32) => crypto.randomBytes(bytes).toString("base64url");
+
+/**
+ * The address a request came from. Behind a reverse proxy every connection
+ * comes from the proxy, so with `trustProxy` the address the proxy appended to
+ * X-Forwarded-For (the last entry; earlier ones are whatever the client sent)
+ * is used instead. Never set it without a proxy: the header is then the
+ * client's own claim.
+ */
+export function clientAddress(req, trustProxy = false) {
+  if (trustProxy) {
+    const forwarded = String(req.headers?.["x-forwarded-for"] || "").split(",").map(s => s.trim()).filter(Boolean);
+    if (forwarded.length) return forwarded.at(-1);
+  }
+  return req.socket?.remoteAddress || "";
+}
+
+/**
+ * One bucket per IPv4 address, and per /64 for IPv6: a single IPv6 host is
+ * usually handed a whole /64, so per-address buckets would let it rotate
+ * through fresh ones and ask without limit. "::ffff:1.2.3.4" is 1.2.3.4.
+ */
+export function addressBucket(addr) {
+  const text = String(addr || "").split("%")[0];
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(text);
+  if (mapped) return mapped[1];
+  if (!net.isIPv6(text) || text.includes(".")) return String(addr || "");
+  const halves = text.split("::");
+  const head = halves[0] ? halves[0].split(":") : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  const groups = halves.length === 2 ? [...head, ...Array(8 - head.length - tail.length).fill("0"), ...tail] : head;
+  return groups.slice(0, 4).map(g => parseInt(g, 16).toString(16)).join(":") + "::/64";
+}
 
 export function listen(server, port, host = process.env.INFINITUM_LISTEN_HOST || "127.0.0.1") {
   // A port already in use (EADDRINUSE) rejects, instead of an unhandled

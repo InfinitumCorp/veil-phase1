@@ -50,6 +50,8 @@ Needs Node 22 or newer and nothing else. In the prototype:
 - **Sign In:** creates or uses a Cumulus://ID; the apps then sign in with one click.
 - **Sign out:** Cumulus://ID asks for confirmation when another site sends the browser to `/logout`.
 - **Forms:** Cumulus://ID refuses a sign-in, sign-up, password or sign-out form that the browser says came from another site or a sibling subdomain.
+- **Sign-up limit:** 20 sign-ups an hour per address. Behind a reverse proxy set
+  `CID_TRUST_PROXY=1` (only then), or everyone shares the proxy's limit.
 - **Change password:** on the Cumulus://ID account page; it ends that account's other Cumulus://ID sessions and tokens (apps already signed in keep their own session for up to 12 hours).
 - **/CNDCTR/ notes:** `notes` lists them with numbers and `delete note 2` removes one (the activity feed's earlier "Saved note" line stays until it ages out).
 - **SCALVS.ai** needs a model to answer: set `ANTHROPIC_API_KEY` before `make demo`.

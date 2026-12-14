@@ -22,6 +22,8 @@
 //  - Forms carry a CSRF token (double-submit cookie) and are refused when the
 //    browser says another site or a sibling subdomain sent them; failed
 //    sign-ins are rate-limited per email address.
+//  - Sign-ups are limited per client address (per /64 for IPv6). Behind a
+//    reverse proxy set CID_TRUST_PROXY=1, or everyone shares the proxy's limit.
 //  - Changing the password needs the current one (rate-limited like sign-in)
 //    and ends the account's other sessions, codes and access tokens.
 //  - At most MAX_PASSWORD_WORK password checks and hashes queue at once;
@@ -33,7 +35,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   createApp, html, json, redirect, send, cookie, readBody, escapeHtml, DEFAULT_CSP,
-  signer, persistentSecret, jsonStore, randomToken, listen, runMain,
+  signer, persistentSecret, jsonStore, randomToken, listen, runMain, clientAddress, addressBucket,
 } from "../infinitum-common/http.mjs";
 import { loadSigningKey, signJwt } from "../infinitum-common/jwt.mjs";
 import { createAtRest } from "../infinitum-common/store.mjs";
@@ -51,6 +53,10 @@ const MAX_EMAIL = 254;          // registration refuses longer addresses
 // waited behind it. Past this many, new ones are told to try again (503).
 const MAX_PASSWORD_WORK = 64;
 const FAILURE_WINDOW_MS = 15 * 60 * 1000;
+// Sign-ups one address may make in the window. Without a limit a script could
+// fill the account store, or ask which addresses have an account, without end.
+const MAX_SIGNUPS = 20;
+const SIGNUP_WINDOW_MS = 60 * 60 * 1000;
 const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 32 };
 const SWEEP_INTERVAL_MS = 60 * 1000;
 
@@ -195,7 +201,8 @@ export function checkClients(clients) {
  *             allowed_origins?: [...] }]   // CORS for the token endpoint
  */
 export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'none'", secure = issuer.startsWith("https:"), demoBanner = false,
-                                  maxPasswordWork = MAX_PASSWORD_WORK, env = k => process.env[k], log = console }) {
+                                  maxPasswordWork = MAX_PASSWORD_WORK, maxSignups = MAX_SIGNUPS,
+                                  trustProxy = false, env = k => process.env[k], log = console }) {
   checkClients(clients);                       // before anything is written to dataDir
   const key = loadSigningKey(dataDir);
   const box = signer(persistentSecret(dataDir, "cookie-secret"));
@@ -218,6 +225,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
   const codes = new Map();        // code -> { ... }
   const accessTokens = new Map(); // token -> { sub, clientId, scope, exp }
   const failures = new Map();     // email -> [timestamps]
+  const signups = new Map();      // client address -> [timestamps]
   let passwordWork = 0;           // scrypt calls queued or running
 
   const BUSY = "Cumulus://ID is busy right now. Wait a moment and try again.";
@@ -239,6 +247,9 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     }
     for (const [email, list] of failures) {
       if (!list.some(t => now - t < FAILURE_WINDOW_MS)) failures.delete(email);
+    }
+    for (const [address, list] of signups) {
+      if (!list.some(t => now - t < SIGNUP_WINDOW_MS)) signups.delete(address);
     }
   }
 
@@ -571,18 +582,20 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       const body = textFields(await readBody(req));
       checkCsrf(req, ctx, body);
       const v = validateRegistration(body);
-      if (!v.errors.length && findByEmail(v.email)) v.errors.push("There's already a Cumulus://ID for that email. Sign in instead.");
-      if (v.errors.length) return registerPage(res, ctx, { req: body.req, values: { name: v.name, email: v.email }, errors: v.errors, status: 400 });
-      if (passwordBusy()) {
-        return registerPage(res, ctx, { req: body.req, values: { name: v.name, email: v.email }, errors: [BUSY], status: 503 });
-      }
+      const refuse = (errors, status) => registerPage(res, ctx, { req: body.req, values: { name: v.name, email: v.email }, errors, status });
+      if (v.errors.length) return refuse(v.errors, 400);
+      // Before the look-up, so a limited address learns nothing about which
+      // emails have an account. A form with mistakes in it is not counted.
+      const address = addressBucket(clientAddress(req, trustProxy)) || "unknown";
+      const recent = (signups.get(address) || []).filter(t => Date.now() - t < SIGNUP_WINDOW_MS);
+      if (recent.length >= maxSignups) return refuse(["Too many sign-ups from this network. Wait an hour and try again."], 429);
+      if (passwordBusy()) return refuse([BUSY], 503);
+      signups.set(address, [...recent, Date.now()]);
+      if (findByEmail(v.email)) return refuse(["There's already a Cumulus://ID for that email. Sign in instead."], 400);
       const password = await passwordJob(() => hashPasswordAsync(v.password));
       // Checked again after the hash: two sign-ups for one email in flight
       // together both passed the check above while scrypt ran.
-      if (findByEmail(v.email)) {
-        return registerPage(res, ctx, { req: body.req, values: { name: v.name, email: v.email },
-          errors: ["There's already a Cumulus://ID for that email. Sign in instead."], status: 400 });
-      }
+      if (findByEmail(v.email)) return refuse(["There's already a Cumulus://ID for that email. Sign in instead."], 400);
       const user = { id: randomToken(16), email: v.email, name: v.name, password, created: new Date().toISOString() };
       // Seal before persisting; the in-memory copy keeps plaintext for the response.
       users()[user.id] = { ...user,
@@ -738,7 +751,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
   const csp = DEFAULT_CSP.replace("form-action 'self'", `form-action 'self' ${returnOrigins.join(" ")}`);
   const server = createApp({ name: "cumulus-id", routes, csp, staticDir: path.join(HERE, "static"), frameAncestors });
   server.prependListener("request", () => sweep());
-  return { server, issuer, _internal: { sessions, codes, accessTokens, users, failures, sweep } };
+  return { server, issuer, _internal: { sessions, codes, accessTokens, users, failures, signups, sweep } };
 }
 
 // Run directly: node cumulus-id/server.mjs  (configure with CID_* environment variables)
@@ -751,7 +764,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       throw new Error("CID_CLIENTS is not valid JSON");
     }
     const { server } = createCumulusID({ issuer, dataDir: process.env.CID_DATA || path.join(HERE, "data"), clients,
-      frameAncestors: process.env.CID_FRAME_ANCESTORS || "'none'" });
+      frameAncestors: process.env.CID_FRAME_ANCESTORS || "'none'",
+      trustProxy: process.env.CID_TRUST_PROXY === "1" });
     console.log(`Cumulus://ID on ${issuer} (port ${await listen(server, port)})`);
   });
 }

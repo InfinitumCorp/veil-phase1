@@ -24,7 +24,9 @@ const VEIL_CB = "http://localhost:9999/veil/callback";
 const ALLOWED_ORIGIN = "http://localhost:9999";
 const APP_CB = "http://localhost:9998/auth/callback";
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "cid-"));
-const { server, _internal } = createCumulusID({ issuer, dataDir, clients: [
+// This server signs up far more people from 127.0.0.1 than the hourly limit
+// allows; the limit has its own test below.
+const { server, _internal } = createCumulusID({ issuer, dataDir, maxSignups: 1000, clients: [
   { client_id: "veil-browser", name: "VEIL", type: "public", redirect_uris: [VEIL_CB], allowed_origins: ["http://localhost:9999"] },
   { client_id: "scalvs", name: "SCALVS.ai", type: "confidential", secret: "s3cret-for-tests-only", redirect_uris: [APP_CB],
     post_logout_redirect_uris: ["http://localhost:9998/"] },
@@ -813,4 +815,62 @@ test("a form sent from another site is refused even with a matching CSRF token",
     assert.equal((await send("/logout", {}, site)).status, 400, `/logout from ${site}`);
     assert.ok(_internal.sessions.has(sid), "the session must stay");
   }
+});
+
+// A server of its own on a free port, for tests that need other settings.
+async function ownServer(options = {}) {
+  const p = await freePort();
+  const base = `http://localhost:${p}`;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cid-own-"));
+  const own = createCumulusID({ issuer: base, dataDir: dir, clients: [], ...options });
+  await new Promise(r => own.server.listen(p, "127.0.0.1", r));
+  const signUp = async (email, headers = {}, password = "long enough password") => {
+    const b = browser();
+    const page = await (await b.go(`${base}/register`)).text();
+    return b.go(`${base}/register`, { method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", ...headers },
+      body: new URLSearchParams({ csrf: b.field(page, "csrf"), name: "N", email, password, confirm: password }).toString() });
+  };
+  const close = () => { own.server.close(); fs.rmSync(dir, { recursive: true, force: true }); };
+  return { ...own, signUp, close };
+}
+
+test("sign-ups from one address are limited, without saying which emails exist", async (t) => {
+  const s = await ownServer();
+  t.after(s.close);
+  // A form with mistakes is not counted.
+  assert.equal((await s.signUp("short@example.com", {}, "short")).status, 400);
+  assert.equal((await s.signUp("first@example.com")).status, 303);
+  // Asking about a taken address counts, like any other sign-up.
+  assert.equal((await s.signUp("first@example.com")).status, 400);
+  for (let i = 0; i < 18; i++) assert.equal((await s.signUp(`n${i}@example.com`)).status, 303);
+  for (const email of ["one-more@example.com", "first@example.com"]) {
+    // Without trustProxy a made-up X-Forwarded-For earns no fresh limit.
+    const r = await s.signUp(email, { "X-Forwarded-For": "203.0.113.9" });
+    assert.equal(r.status, 429);
+    const page = await r.text();
+    assert.match(page, /Too many sign-ups/);
+    assert.doesNotMatch(page, /already a Cumulus/);
+  }
+  assert.equal(Object.keys(s._internal.users()).length, 19);
+  s._internal.sweep(Date.now() + 61 * 60 * 1000);
+  assert.equal(s._internal.signups.size, 0);
+});
+
+test("behind a trusted proxy each forwarded address has its own sign-up limit", async (t) => {
+  const s = await ownServer({ trustProxy: true, maxSignups: 1 });
+  t.after(s.close);
+  const from = a => ({ "X-Forwarded-For": a });
+  assert.equal((await s.signUp("a@example.com", from("198.51.100.1"))).status, 303);
+  assert.equal((await s.signUp("b@example.com", from("198.51.100.1"))).status, 429);
+  // Only the last entry, the one the proxy added, counts.
+  assert.equal((await s.signUp("c@example.com", from("9.9.9.9, 198.51.100.1"))).status, 429);
+  assert.equal((await s.signUp("d@example.com", from("198.51.100.2"))).status, 303);
+});
+
+test("sign-ups sent all at once cannot pass the limit", async (t) => {
+  const s = await ownServer({ maxSignups: 3 });
+  t.after(s.close);
+  const rs = await Promise.all(Array.from({ length: 8 }, (_, i) => s.signUp(`burst${i}@example.com`)));
+  assert.deepEqual(rs.map(r => r.status).sort(), [303, 303, 303, 429, 429, 429, 429, 429]);
 });
