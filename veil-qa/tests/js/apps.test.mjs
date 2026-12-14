@@ -699,3 +699,23 @@ test("a question that stays rate-limited is retried a few times, then reported",
   assert.equal(calls, 4);
   assert.match(acct.activity[0].text, /couldn't answer: Too many questions/);
 });
+
+test("\"delete note 2\" deletes the note listed as 2, even after newer notes arrived", async () => {
+  const c = createConductor({ publicUrl: "http://localhost:1", issuer: "http://localhost:2", clientSecret: "x", dataDir: tmp(), tickMs: 0 });
+  const acct = c.account("ada");
+  for (const text of ["first", "second", "third"]) await c.run(acct, `note ${text}`);
+
+  // Nothing is deleted by position before the person has seen the numbers.
+  assert.match(await c.run(acct, "delete note 1"), /Type "notes" first/);
+  assert.equal(acct.notes.length, 3);
+
+  assert.equal(await c.run(acct, "notes"), "1. third\n2. second\n3. first");
+  await c.run(acct, "note fourth");                       // shifts every position by one
+  assert.equal(await c.run(acct, "delete note 2"), "Deleted the note: second");
+  // The numbers on screen still mean the same notes after a deletion.
+  assert.equal(await c.run(acct, "delete note 3"), "Deleted the note: first");
+  assert.match(await c.run(acct, "delete note 2"), /There's no note 2/);
+  assert.match(await c.run(acct, "delete note 9"), /There's no note 9/);
+  assert.match(await c.run(acct, "delete note 0"), /There's no note 0/);
+  assert.equal(await c.run(acct, "notes"), "1. fourth\n2. third");
+});

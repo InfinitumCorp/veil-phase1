@@ -193,3 +193,18 @@ test("a missing client secret is refused at startup", () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("an https app reads and writes only host-only cookies", async t => {
+  const { get, session } = await startApp(t, { publicUrl: "https://app.example.test" });
+  const login = await get("/auth/login");
+  assert.match(login.headers.get("set-cookie"), /^__Host-cid_tx_testapp=[^;]+; Path=\/;.*; Secure/);
+
+  const signed = session({ sub: "u1", name: "Ada", email: "ada@example.com" });
+  const me = async cookie => (await (await get("/api/me", { headers: { Cookie: cookie } })).json()).user;
+  // A sibling subdomain can plant the plain name (with a session of its own).
+  assert.equal(await me(signed), null);
+  assert.equal((await me(`__Host-${signed}`)).sub, "u1");
+
+  const out = await get("/auth/logout", { headers: { "sec-fetch-site": "same-origin" } });
+  assert.match(out.headers.get("set-cookie"), /^__Host-app_session_testapp=;.*Max-Age=0.*; Secure/);
+});

@@ -7,6 +7,7 @@
 //   POST /token                              exchange a code for tokens
 //   GET|POST /userinfo                       profile for an access token
 //   GET|POST /login, /register, /logout      account pages
+//   GET|POST /password                       change the password
 //   GET  /                                   account page
 //
 // Security choices:
@@ -16,8 +17,18 @@
 //    for a code issued without a challenge is refused (PKCE downgrade).
 //  - Codes are single-use and expire after 60 seconds.
 //  - An app can require a recent sign-in (max_age or prompt=login).
-//  - Forms carry a CSRF token (double-submit cookie); failed sign-ins are
-//    rate-limited per email address.
+//  - A sign-out another site sends the browser to (an app's, or anyone's) is
+//    only done after the person confirms it.
+//  - Forms carry a CSRF token (double-submit cookie) and are refused when the
+//    browser says another site or a sibling subdomain sent them; failed
+//    sign-ins are rate-limited per email address and per client address.
+//  - On an https issuer the cookies are named "__Host-…", so a sibling
+//    subdomain can't plant them.
+//  - Sign-ups are limited per client address (per /64 for IPv6).
+//  - Behind a reverse proxy set CID_TRUST_PROXY=1, or everyone shares the
+//    proxy's address limits.
+//  - Changing the password needs the current one (rate-limited like sign-in)
+//    and ends the account's other sessions, codes and access tokens.
 //  - At most MAX_PASSWORD_WORK password checks and hashes queue at once;
 //    past that, sign-in and sign-up answer 503 (busy) instead of waiting.
 //  - Pages cannot be framed, except by origins listed in frameAncestors
@@ -27,7 +38,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   createApp, html, json, redirect, send, cookie, readBody, escapeHtml, DEFAULT_CSP,
-  signer, persistentSecret, jsonStore, randomToken, listen, runMain,
+  signer, persistentSecret, jsonStore, randomToken, listen, runMain, clientAddress, addressBucket, hostCookieName,
 } from "../infinitum-common/http.mjs";
 import { loadSigningKey, signJwt } from "../infinitum-common/jwt.mjs";
 import { createAtRest } from "../infinitum-common/store.mjs";
@@ -45,6 +56,14 @@ const MAX_EMAIL = 254;          // registration refuses longer addresses
 // waited behind it. Past this many, new ones are told to try again (503).
 const MAX_PASSWORD_WORK = 64;
 const FAILURE_WINDOW_MS = 15 * 60 * 1000;
+// Failed sign-ins one address may make in that window, across all emails: the
+// per-email limit alone lets one client try a common password on every account.
+// High, because many people can share an address (a Tor exit, an office).
+const MAX_ADDRESS_FAILURES = 100;
+// Sign-ups one address may make in the window. Without a limit a script could
+// fill the account store, or ask which addresses have an account, without end.
+const MAX_SIGNUPS = 20;
+const SIGNUP_WINDOW_MS = 60 * 60 * 1000;
 const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 32 };
 const SWEEP_INTERVAL_MS = 60 * 1000;
 
@@ -129,11 +148,18 @@ export function validateRegistration({ name, email, password, confirm }) {
   // Length first: the pattern backtracks for seconds on a long run of dots,
   // and the whole service waits for it.
   if (email.length > MAX_EMAIL || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.push("Enter a valid email address.");
+  errors.push(...passwordErrors(password, email, confirm));
+  return { errors, name, email, password };
+}
+
+/** The rules a new password must meet, at sign-up and when it is changed. */
+function passwordErrors(password, email, confirm) {
+  const errors = [];
   if (password.length < 10) errors.push("Use a password of at least 10 characters.");
   if (password.length > 200) errors.push("Use a password of at most 200 characters.");
   if (password && password.toLowerCase() === email) errors.push("Your password can't be your email address.");
   if (confirm !== undefined && password !== confirm) errors.push("The two passwords don't match.");
-  return { errors, name, email, password };
+  return errors;
 }
 
 // ---- the service -----------------------------------------------------------
@@ -182,7 +208,9 @@ export function checkClients(clients) {
  *             allowed_origins?: [...] }]   // CORS for the token endpoint
  */
 export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'none'", secure = issuer.startsWith("https:"), demoBanner = false,
-                                  maxPasswordWork = MAX_PASSWORD_WORK, env = k => process.env[k], log = console }) {
+                                  maxPasswordWork = MAX_PASSWORD_WORK, maxSignups = MAX_SIGNUPS,
+                                  maxAddressFailures = MAX_ADDRESS_FAILURES,
+                                  trustProxy = false, env = k => process.env[k], log = console }) {
   checkClients(clients);                       // before anything is written to dataDir
   const key = loadSigningKey(dataDir);
   const box = signer(persistentSecret(dataDir, "cookie-secret"));
@@ -200,11 +228,15 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     throw new Error(`${path.join(dataDir, "users.json")}: "users" is not an object; restore it from backup`);
   }
   const clientById = new Map(clients.map(c => [c.client_id, c]));
+  const SID_COOKIE = hostCookieName("cid_sid", secure);
+  const CSRF_COOKIE = hostCookieName("cid_csrf", secure);
 
   const sessions = new Map();     // sid -> { sub, exp, authTime }
   const codes = new Map();        // code -> { ... }
   const accessTokens = new Map(); // token -> { sub, clientId, scope, exp }
   const failures = new Map();     // email -> [timestamps]
+  const signups = new Map();      // client address -> [timestamps]
+  const addressFailures = new Map(); // client address -> [timestamps]
   let passwordWork = 0;           // scrypt calls queued or running
 
   const BUSY = "Cumulus://ID is busy right now. Wait a moment and try again.";
@@ -227,6 +259,12 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     for (const [email, list] of failures) {
       if (!list.some(t => now - t < FAILURE_WINDOW_MS)) failures.delete(email);
     }
+    for (const [address, list] of signups) {
+      if (!list.some(t => now - t < SIGNUP_WINDOW_MS)) signups.delete(address);
+    }
+    for (const [address, list] of addressFailures) {
+      if (!list.some(t => now - t < FAILURE_WINDOW_MS)) addressFailures.delete(address);
+    }
   }
 
   const users = () => store.get().users;
@@ -245,7 +283,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
 
   // ---- helpers ----
   function currentUser(ctx) {
-    const s = sessions.get(ctx.cookies.cid_sid);
+    const s = sessions.get(ctx.cookies[SID_COOKIE]);
     if (!s || s.exp < Date.now()) return null;
     const u = Object.hasOwn(users(), s.sub) ? users()[s.sub] : null;
     return u && typeof u === "object" ? { ...viewUser(u), authTime: s.authTime } : null;
@@ -255,19 +293,27 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
   // on the server too (signing in as someone else, or again, must not leave
   // the previous session valid for its whole lifetime to whoever holds it).
   function startSession(res, sub, ctx) {
-    if (typeof ctx?.cookies?.cid_sid === "string") sessions.delete(ctx.cookies.cid_sid);
+    if (typeof ctx?.cookies?.[SID_COOKIE] === "string") sessions.delete(ctx.cookies[SID_COOKIE]);
     const sid = randomToken();
     sessions.set(sid, { sub, exp: Date.now() + SESSION_TTL_MS, authTime: Math.floor(Date.now() / 1000) });
-    return cookie("cid_sid", sid, { maxAge: SESSION_TTL_MS / 1000, secure });
+    return cookie(SID_COOKIE, sid, { maxAge: SESSION_TTL_MS / 1000, secure });
   }
 
   function csrf(ctx) {
-    const existing = ctx.cookies.cid_csrf;
+    const existing = ctx.cookies[CSRF_COOKIE];
     const token = existing && /^[A-Za-z0-9_-]{20,}$/.test(existing) ? existing : randomToken(24);
-    return { token, setCookie: existing === token ? null : cookie("cid_csrf", token, { secure }) };
+    return { token, setCookie: existing === token ? null : cookie(CSRF_COOKIE, token, { secure }) };
   }
-  function checkCsrf(ctx, body) {
-    const a = Buffer.from(String(ctx.cookies.cid_csrf || ""));
+  // The token must match, and the browser must not say the form came from
+  // somewhere else: a sibling subdomain can plant the cookie half for the
+  // parent domain. "same-site" is such a sibling; no header (an older browser,
+  // or plain http off this machine) leaves the token as the check.
+  function checkCsrf(req, ctx, body) {
+    const site = req.headers["sec-fetch-site"];
+    if (site === "same-site" || site === "cross-site") {
+      throw Object.assign(new Error("This form was sent from another site. Open the page again and retry."), { status: 400 });
+    }
+    const a = Buffer.from(String(ctx.cookies[CSRF_COOKIE] || ""));
     const b = Buffer.from(String(body.csrf || ""));
     if (!a.length || a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
       throw Object.assign(new Error("This form expired. Go back and try again."), { status: 400 });
@@ -280,6 +326,9 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     failures.set(email, list);
     return list.length >= MAX_FAILURES;
   }
+
+  const addressOf = req => addressBucket(clientAddress(req, trustProxy)) || "unknown";
+  const recentAddressFailures = address => (addressFailures.get(address) || []).filter(t => Date.now() - t < FAILURE_WINDOW_MS);
 
   function clientAuth(req, body) {
     let id = body.client_id, secret = body.client_secret;
@@ -424,6 +473,56 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     html(res, status, body, c.setCookie ? { "Set-Cookie": c.setCookie } : {});
   }
 
+  function passwordPage(res, ctx, { errors = [], status = 200 } = {}) {
+    const c = csrf(ctx);
+    const [body] = layout("Change password", `
+      <h1>Change password</h1>
+      <p class="lede">You'll be signed out of Cumulus://ID everywhere else.</p>
+      ${errors.length ? `<ul class="error" role="alert">${errors.map(e => `<li>${escapeHtml(e)}</li>`).join("")}</ul>` : ""}
+      <form method="post" action="/password">
+        <input type="hidden" name="csrf" value="${c.token}">
+        <label>Current password<input name="current" type="password" autocomplete="current-password" required></label>
+        <label>New password <span class="hint">at least 10 characters</span><input name="password" type="password" autocomplete="new-password" required minlength="10"></label>
+        <label>Confirm new password<input name="confirm" type="password" autocomplete="new-password" required minlength="10"></label>
+        <button type="submit">Change password</button>
+      </form>
+      <p class="alt"><a href="/">Back to your account</a></p>`);
+    html(res, status, body, c.setCookie ? { "Set-Cookie": c.setCookie } : {});
+  }
+
+  // Whoever had the old password may hold a session, an unused code or an
+  // access token: all of them end with it.
+  function revokeAccount(sub) {
+    for (const m of [sessions, codes, accessTokens]) {
+      for (const [k, v] of m) if (v.sub === sub) m.delete(k);
+    }
+  }
+
+  // Only an address the named client registered; anything else goes home.
+  function logoutTarget(clientId, target) {
+    const client = clientById.get(clientId);
+    return target && client && (client.post_logout_redirect_uris || []).includes(target) ? target : "/";
+  }
+
+  function signOut(res, ctx, location) {
+    sessions.delete(ctx.cookies[SID_COOKIE]);
+    redirect(res, location, { "Set-Cookie": cookie(SID_COOKIE, "", { maxAge: 0, secure }) });
+  }
+
+  function logoutPage(res, ctx, clientId, target) {
+    const c = csrf(ctx);
+    const back = target === "/" ? "" : `<input type="hidden" name="client_id" value="${escapeHtml(clientId)}"><input type="hidden" name="post_logout_redirect_uri" value="${escapeHtml(target)}">`;
+    const [body] = layout("Sign out", `
+      <h1>Sign out?</h1>
+      <p class="lede">You were sent here from another site.</p>
+      <form method="post" action="/logout">
+        <input type="hidden" name="csrf" value="${c.token}">${back}
+        <button type="submit">Sign out</button>
+      </form>
+      <p class="alt"><a href="/">Stay signed in</a></p>`);
+    html(res, 200, body, c.setCookie ? { "Set-Cookie": c.setCookie } : {});
+  }
+
   /** After sign-in or registration: resume the app's request, or show the account page. */
   function resume(res, ctx, reqBlob, user, setCookie) {
     const pending = reqBlob ? box.verify(reqBlob) : null;
@@ -461,7 +560,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     { method: "GET", path: "/login", handler: (req, res, ctx) => signInPage(res, ctx, { req: ctx.query.get("req") || "" }) },
     { method: "POST", path: "/login", handler: async (req, res, ctx) => {
       const body = textFields(await readBody(req));
-      checkCsrf(ctx, body);
+      checkCsrf(req, ctx, body);
       const email = String(body.email || "").trim().toLowerCase();
       const appName = (() => { const p = box.verify(body.req); return p ? clientById.get(p.params.client_id)?.name : ""; })();
       // No account has an address this long. Refused before it becomes a key
@@ -469,6 +568,12 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       // would otherwise grow by gigabytes for the 15-minute window.
       if (email.length > MAX_EMAIL) {
         return signInPage(res, ctx, { req: body.req, appName, status: 401, error: "That email and password don't match." });
+      }
+      // Before the per-email record, so a limited address adds nothing to it.
+      const address = addressOf(req);
+      if (recentAddressFailures(address).length >= maxAddressFailures) {
+        return signInPage(res, ctx, { req: body.req, email, appName, status: 429,
+          error: "Too many failed sign-ins from this network. Wait 15 minutes and try again." });
       }
       if (tooManyFailures(email)) {
         return signInPage(res, ctx, { req: body.req, email, appName, status: 429,
@@ -481,13 +586,23 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       // all pass the limit above before the first one was recorded. A correct
       // password clears the record.
       failures.get(email).push(Date.now());
+      const attempt = Date.now();
+      addressFailures.set(address, [...recentAddressFailures(address), attempt]);
       const found = findByEmail(email);
       const user = viewUser(found);
-      const ok = await passwordJob(() => checkPasswordAsync(String(body.password || ""), found ? found.password : DUMMY_HASH)) && found;
+      const hash = found ? found.password : DUMMY_HASH;
+      // The record is compared again afterwards: a password changed while this
+      // one was being checked must not still open a session.
+      const ok = await passwordJob(() => checkPasswordAsync(String(body.password || ""), hash)) && found?.password === hash;
       if (!ok) {
         return signInPage(res, ctx, { req: body.req, email, appName, status: 401, error: "That email and password don't match." });
       }
       failures.delete(email);
+      // Only this attempt is taken back: signing in to one's own account must
+      // not wipe the address's record of guesses at others.
+      const list = addressFailures.get(address) || [];
+      const at = list.indexOf(attempt);
+      if (at >= 0) list.splice(at, 1);
       const setCookie = startSession(res, user.id, ctx);
       resume(res, ctx, body.req, { ...user, authTime: Math.floor(Date.now() / 1000) }, setCookie);
     } },
@@ -495,20 +610,22 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     { method: "GET", path: "/register", handler: (req, res, ctx) => registerPage(res, ctx, { req: ctx.query.get("req") || "" }) },
     { method: "POST", path: "/register", handler: async (req, res, ctx) => {
       const body = textFields(await readBody(req));
-      checkCsrf(ctx, body);
+      checkCsrf(req, ctx, body);
       const v = validateRegistration(body);
-      if (!v.errors.length && findByEmail(v.email)) v.errors.push("There's already a Cumulus://ID for that email. Sign in instead.");
-      if (v.errors.length) return registerPage(res, ctx, { req: body.req, values: { name: v.name, email: v.email }, errors: v.errors, status: 400 });
-      if (passwordBusy()) {
-        return registerPage(res, ctx, { req: body.req, values: { name: v.name, email: v.email }, errors: [BUSY], status: 503 });
-      }
+      const refuse = (errors, status) => registerPage(res, ctx, { req: body.req, values: { name: v.name, email: v.email }, errors, status });
+      if (v.errors.length) return refuse(v.errors, 400);
+      // Before the look-up, so a limited address learns nothing about which
+      // emails have an account. A form with mistakes in it is not counted.
+      const address = addressOf(req);
+      const recent = (signups.get(address) || []).filter(t => Date.now() - t < SIGNUP_WINDOW_MS);
+      if (recent.length >= maxSignups) return refuse(["Too many sign-ups from this network. Wait an hour and try again."], 429);
+      if (passwordBusy()) return refuse([BUSY], 503);
+      signups.set(address, [...recent, Date.now()]);
+      if (findByEmail(v.email)) return refuse(["There's already a Cumulus://ID for that email. Sign in instead."], 400);
       const password = await passwordJob(() => hashPasswordAsync(v.password));
       // Checked again after the hash: two sign-ups for one email in flight
       // together both passed the check above while scrypt ran.
-      if (findByEmail(v.email)) {
-        return registerPage(res, ctx, { req: body.req, values: { name: v.name, email: v.email },
-          errors: ["There's already a Cumulus://ID for that email. Sign in instead."], status: 400 });
-      }
+      if (findByEmail(v.email)) return refuse(["There's already a Cumulus://ID for that email. Sign in instead."], 400);
       const user = { id: randomToken(16), email: v.email, name: v.name, password, created: new Date().toISOString() };
       // Seal before persisting; the in-memory copy keeps plaintext for the response.
       users()[user.id] = { ...user,
@@ -524,6 +641,44 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       }
       const setCookie = startSession(res, user.id, ctx);
       resume(res, ctx, body.req, { ...user, authTime: Math.floor(Date.now() / 1000) }, setCookie);
+    } },
+
+    { method: "GET", path: "/password", handler: (req, res, ctx) => currentUser(ctx) ? passwordPage(res, ctx) : redirect(res, "/login") },
+    { method: "POST", path: "/password", handler: async (req, res, ctx) => {
+      const body = textFields(await readBody(req));
+      checkCsrf(req, ctx, body);
+      const user = currentUser(ctx);
+      if (!user) return redirect(res, "/login");
+      const current = String(body.current || "");
+      const next = String(body.password || "");
+      const errors = passwordErrors(next, user.email, String(body.confirm || ""));
+      if (next && next === current) errors.push("Choose a password different from your current one.");
+      if (errors.length) return passwordPage(res, ctx, { errors, status: 400 });
+      // Shares the sign-in limit: a borrowed session must not be a way to
+      // guess the password without it.
+      if (tooManyFailures(user.email)) {
+        return passwordPage(res, ctx, { errors: ["Too many attempts for this account. Wait 15 minutes and try again."], status: 429 });
+      }
+      if (passwordBusy()) return passwordPage(res, ctx, { errors: [BUSY], status: 503 });
+      failures.get(user.email).push(Date.now());
+      const record = users()[user.id];
+      const old = record.password;
+      const hash = await passwordJob(async () => await checkPasswordAsync(current, old) ? hashPasswordAsync(next) : null);
+      // record.password moved on: another change finished first.
+      if (!hash || record.password !== old) {
+        return passwordPage(res, ctx, { errors: ["Your current password isn't right."], status: 401 });
+      }
+      record.password = hash;
+      try {
+        store.save();
+      } catch (err) {
+        record.password = old;                      // not on disk, so unchanged
+        throw err;
+      }
+      failures.delete(user.email);
+      revokeAccount(user.id);
+      const [page] = layout("Password changed", `<h1>Password changed</h1><p>Use the new password the next time you sign in.</p><p><a class="button" href="/">Your account</a></p>`);
+      html(res, 200, page, { "Set-Cookie": startSession(res, user.id, ctx) });
     } },
 
     { method: "OPTIONS", path: "/token", handler: (req, res) => preflight(req, res, "POST", "Content-Type, Accept") },
@@ -589,12 +744,21 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     { method: "GET", path: "/userinfo", handler: userinfo },
     { method: "POST", path: "/userinfo", handler: userinfo },
 
+    // A link any site can point a browser at. Apps on other sites do (RP-initiated
+    // logout), and so could anyone, so a cross-site visit with a session is
+    // confirmed first. Browsers that send no Sec-Fetch-Site are let through.
     { method: "GET", path: "/logout", handler: (req, res, ctx) => {
-      sessions.delete(ctx.cookies.cid_sid);
-      const target = ctx.query.get("post_logout_redirect_uri");
-      const client = clientById.get(ctx.query.get("client_id"));
-      const ok = target && client && (client.post_logout_redirect_uris || []).includes(target);
-      redirect(res, ok ? target : "/", { "Set-Cookie": cookie("cid_sid", "", { maxAge: 0, secure }) });
+      const clientId = ctx.query.get("client_id");
+      const target = logoutTarget(clientId, ctx.query.get("post_logout_redirect_uri"));
+      if (req.headers["sec-fetch-site"] === "cross-site" && sessions.has(ctx.cookies[SID_COOKIE])) {
+        return logoutPage(res, ctx, clientId, target);
+      }
+      signOut(res, ctx, target);
+    } },
+    { method: "POST", path: "/logout", handler: async (req, res, ctx) => {
+      const body = textFields(await readBody(req));
+      checkCsrf(req, ctx, body);
+      signOut(res, ctx, logoutTarget(body.client_id, body.post_logout_redirect_uri));
     } },
 
     { method: "GET", path: "/", handler: (req, res, ctx) => {
@@ -602,21 +766,23 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       const [body] = user
         ? layout("Your account", `<h1>${escapeHtml(user.name)}</h1><p class="lede">${escapeHtml(user.email)}</p>
             <p>You're signed in to Cumulus://ID. VEIL, SCALVS.ai and /CNDCTR/ use this account.</p>
-            <p><a class="button" href="/logout">Sign out</a></p>`)
+            <p><a class="button" href="/logout">Sign out</a> <a class="button quiet" href="/password">Change password</a></p>`)
         : layout("Cumulus://ID", `<h1>Cumulus://ID</h1><p class="lede">One account for everything Infinitum.</p>
             <p><a class="button" href="/login">Sign in</a> <a class="button quiet" href="/register">Create account</a></p>`);
       html(res, 200, body);
     } },
   ];
 
-  // Sign-in forms end in a redirect back to the app, and browsers apply
-  // form-action to that redirect too, so allow exactly the registered
+  // Sign-in and sign-out forms end in a redirect back to the app, and browsers
+  // apply form-action to that redirect too, so allow exactly the registered
   // return origins (and nothing else).
-  const returnOrigins = [...new Set(clients.flatMap(c => c.redirect_uris.map(u => new URL(u).origin)))];
+  const returnOrigins = [...new Set(clients.flatMap(c =>
+    [...c.redirect_uris, ...(c.post_logout_redirect_uris || [])].map(u => new URL(u).origin)))];
   const csp = DEFAULT_CSP.replace("form-action 'self'", `form-action 'self' ${returnOrigins.join(" ")}`);
-  const server = createApp({ name: "cumulus-id", routes, csp, staticDir: path.join(HERE, "static"), frameAncestors });
+  const server = createApp({ name: "cumulus-id", routes, csp, staticDir: path.join(HERE, "static"), frameAncestors,
+                             https: issuer.startsWith("https:") });
   server.prependListener("request", () => sweep());
-  return { server, issuer, _internal: { sessions, codes, accessTokens, users, failures, sweep } };
+  return { server, issuer, _internal: { sessions, codes, accessTokens, users, failures, signups, addressFailures, sweep } };
 }
 
 // Run directly: node cumulus-id/server.mjs  (configure with CID_* environment variables)
@@ -629,7 +795,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       throw new Error("CID_CLIENTS is not valid JSON");
     }
     const { server } = createCumulusID({ issuer, dataDir: process.env.CID_DATA || path.join(HERE, "data"), clients,
-      frameAncestors: process.env.CID_FRAME_ANCESTORS || "'none'" });
+      frameAncestors: process.env.CID_FRAME_ANCESTORS || "'none'",
+      trustProxy: process.env.CID_TRUST_PROXY === "1" });
     console.log(`Cumulus://ID on ${issuer} (port ${await listen(server, port)})`);
   });
 }

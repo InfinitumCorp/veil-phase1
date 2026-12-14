@@ -24,7 +24,9 @@ const VEIL_CB = "http://localhost:9999/veil/callback";
 const ALLOWED_ORIGIN = "http://localhost:9999";
 const APP_CB = "http://localhost:9998/auth/callback";
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "cid-"));
-const { server, _internal } = createCumulusID({ issuer, dataDir, clients: [
+// This server signs up far more people from 127.0.0.1 than the hourly limit
+// allows; the limit has its own test below.
+const { server, _internal } = createCumulusID({ issuer, dataDir, maxSignups: 1000, clients: [
   { client_id: "veil-browser", name: "VEIL", type: "public", redirect_uris: [VEIL_CB], allowed_origins: ["http://localhost:9999"] },
   { client_id: "scalvs", name: "SCALVS.ai", type: "confidential", secret: "s3cret-for-tests-only", redirect_uris: [APP_CB],
     post_logout_redirect_uris: ["http://localhost:9998/"] },
@@ -672,4 +674,277 @@ test("a code_verifier for a code issued without a challenge is refused (PKCE dow
   assert.equal((await downgraded.json()).error, "invalid_grant");
   // A confidential client that never used PKCE still gets its tokens.
   assert.equal((await exchange({})).status, 200);
+});
+
+const changePassword = async (b, fields) => {
+  const page = await (await b.go(`${issuer}/password`)).text();
+  return b.post(`${issuer}/password`, { csrf: b.field(page, "csrf"), confirm: fields.password, ...fields });
+};
+const signIn = async (email, password) => {
+  const b = browser();
+  const page = await (await b.go(`${issuer}/login`)).text();
+  const r = await b.post(`${issuer}/login`, { csrf: b.field(page, "csrf"), email, password });
+  return { b, status: r.status };
+};
+
+test("changing the password replaces it and ends every other session and token", async () => {
+  const email = "rotate@example.com";
+  const mine = browser();
+  await register(mine, { email });
+  const other = (await signIn(email, "correct horse battery")).b;
+  const sub = _internal.sessions.get(mine.jar.get("cid_sid")).sub;
+  _internal.accessTokens.set("tok-rotate", { sub, clientId: "scalvs", scope: "openid", exp: Date.now() + 60000 });
+  _internal.codes.set("code-rotate", { sub, exp: Date.now() + 60000 });
+  const before = mine.jar.get("cid_sid");
+
+  const r = await changePassword(mine, { current: "correct horse battery", password: "a brand new passphrase" });
+  assert.equal(r.status, 200);
+  assert.match(await r.text(), /Password changed/);
+  assert.notEqual(mine.jar.get("cid_sid"), before);
+  assert.equal(_internal.sessions.has(before), false);
+  assert.match(await (await mine.go(`${issuer}/`)).text(), /rotate@example\.com/);
+  assert.doesNotMatch(await (await other.go(`${issuer}/`)).text(), /rotate@example\.com/);
+  assert.equal(_internal.accessTokens.has("tok-rotate"), false);
+  assert.equal(_internal.codes.has("code-rotate"), false);
+  assert.equal((await signIn(email, "correct horse battery")).status, 401);
+  assert.equal((await signIn(email, "a brand new passphrase")).status, 303);
+});
+
+test("changing the password needs a session, a CSRF token, the current password and a valid new one", async () => {
+  const email = "guarded@example.com";
+  const anon = browser();
+  const gate = await anon.go(`${issuer}/password`);
+  assert.equal(gate.status, 303);
+  assert.equal(gate.headers.get("location"), "/login");
+
+  const b = browser();
+  await register(b, { email });
+  const good = { current: "correct horse battery", password: "a brand new passphrase", confirm: "a brand new passphrase" };
+  assert.equal((await b.post(`${issuer}/password`, { ...good, csrf: "x".repeat(32) })).status, 400);
+  for (const bad of [{ password: "short" }, { confirm: "something else entirely" }, { password: good.current }, { password: email }]) {
+    assert.equal((await changePassword(b, { ...good, confirm: bad.password ?? good.password, ...bad })).status, 400, JSON.stringify(bad));
+  }
+  // Wrong guesses at the current password share the sign-in limit.
+  for (let i = 0; i < 5; i++) assert.equal((await changePassword(b, { ...good, current: "wrong password here" })).status, 401);
+  assert.equal((await changePassword(b, good)).status, 429);
+  assert.equal((await signIn(email, good.current)).status, 429);
+  _internal.failures.delete(email);
+  assert.equal((await signIn(email, good.current)).status, 303, "nothing was changed");
+});
+
+test("sign-out sent by another site asks first, and the confirmation needs the CSRF token", async () => {
+  const b = browser();
+  await register(b, { email: "logout-csrf@example.com" });
+  const sid = b.jar.get("cid_sid");
+  const target = "http://localhost:9998/";
+  const link = `${issuer}/logout?post_logout_redirect_uri=${encodeURIComponent(target)}&client_id=scalvs`;
+  const cross = { headers: { "sec-fetch-site": "cross-site" } };
+
+  const asked = await b.go(link, cross);
+  assert.equal(asked.status, 200);
+  assert.ok(_internal.sessions.has(sid), "another site must not end the session");
+  assert.equal(b.jar.get("cid_sid"), sid);
+  const page = await asked.text();
+  assert.match(page, /<form method="post" action="\/logout">/);
+  // The redirect after the form is subject to form-action.
+  assert.match(asked.headers.get("content-security-policy"), /form-action [^;]*http:\/\/localhost:9998/);
+
+  const fields = { csrf: b.field(page, "csrf"), client_id: b.field(page, "client_id"),
+                   post_logout_redirect_uri: b.field(page, "post_logout_redirect_uri") };
+  const forged = await b.post(`${issuer}/logout`, { ...fields, csrf: "x".repeat(32) });
+  assert.equal(forged.status, 400);
+  assert.ok(_internal.sessions.has(sid));
+
+  const done = await b.post(`${issuer}/logout`, fields);
+  assert.equal(done.status, 303);
+  assert.equal(done.headers.get("location"), target);
+  assert.ok(!_internal.sessions.has(sid));
+  assert.equal(b.jar.get("cid_sid"), undefined);
+
+  // With nothing to sign out, the app gets its visitor straight back.
+  const none = await b.go(link, cross);
+  assert.equal(none.status, 303);
+  assert.equal(none.headers.get("location"), target);
+});
+
+test("a confirmed sign-out still returns only to a registered address", async () => {
+  const b = browser();
+  await register(b, { email: "logout-evil@example.com" });
+  const asked = await b.go(`${issuer}/logout?post_logout_redirect_uri=https%3A%2F%2Fevil.example%2F&client_id=scalvs`,
+    { headers: { "sec-fetch-site": "cross-site" } });
+  const page = await asked.text();
+  assert.doesNotMatch(page, /evil\.example/);
+  const done = await b.post(`${issuer}/logout`, { csrf: b.field(page, "csrf"), client_id: "scalvs",
+                                                  post_logout_redirect_uri: "https://evil.example/" });
+  assert.equal(done.headers.get("location"), "/");
+});
+
+// A sibling subdomain can plant a CSRF cookie for the parent domain, so it can
+// know both halves of the double-submit token. The browser still says where the
+// form was sent from.
+test("a form sent from another site is refused even with a matching CSRF token", async () => {
+  const b = browser();
+  const email = "planted@example.com", password = "correct horse battery";
+  await register(b, { email });
+  b.jar.clear();
+  const token = "planted-token-planted-token";
+  b.jar.set("cid_csrf", token);
+  const send = (where, fields, site) => b.go(`${issuer}${where}`, { method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", ...(site ? { "sec-fetch-site": site } : {}) },
+    body: new URLSearchParams({ csrf: token, ...fields }).toString() });
+
+  const before = Object.keys(_internal.users()).length;
+  for (const site of ["same-site", "cross-site"]) {
+    const signIn = await send("/login", { email, password }, site);
+    assert.equal(signIn.status, 400, `/login from ${site}`);
+    assert.equal(b.jar.get("cid_sid"), undefined, "no session may be opened");
+    const signUp = await send("/register", { name: "Mallory", email: `mallory-${site}@example.com`, password, confirm: password }, site);
+    assert.equal(signUp.status, 400, `/register from ${site}`);
+  }
+  assert.equal(Object.keys(_internal.users()).length, before, "no account may be created");
+
+  // The form's own page, and browsers that send no header, still work.
+  for (const site of ["same-origin", "none", undefined]) {
+    b.jar.delete("cid_sid");
+    assert.equal((await send("/login", { email, password }, site)).status, 303, `/login from ${site}`);
+  }
+  const sid = b.jar.get("cid_sid");
+  for (const site of ["same-site", "cross-site"]) {
+    const change = await send("/password", { current: password, password: "another long password", confirm: "another long password" }, site);
+    assert.equal(change.status, 400, `/password from ${site}`);
+    assert.equal((await send("/logout", {}, site)).status, 400, `/logout from ${site}`);
+    assert.ok(_internal.sessions.has(sid), "the session must stay");
+  }
+});
+
+// A server of its own on a free port, for tests that need other settings.
+async function ownServer(options = {}) {
+  const p = await freePort();
+  const base = `http://localhost:${p}`;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cid-own-"));
+  const own = createCumulusID({ issuer: base, dataDir: dir, clients: [], ...options });
+  await new Promise(r => own.server.listen(p, "127.0.0.1", r));
+  const signUp = async (email, headers = {}, password = "long enough password") => {
+    const b = browser();
+    const page = await (await b.go(`${base}/register`)).text();
+    return b.go(`${base}/register`, { method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", ...headers },
+      body: new URLSearchParams({ csrf: b.field(page, "csrf"), name: "N", email, password, confirm: password }).toString() });
+  };
+  const close = () => { own.server.close(); fs.rmSync(dir, { recursive: true, force: true }); };
+  return { ...own, signUp, close };
+}
+
+test("sign-ups from one address are limited, without saying which emails exist", async (t) => {
+  const s = await ownServer();
+  t.after(s.close);
+  // A form with mistakes is not counted.
+  assert.equal((await s.signUp("short@example.com", {}, "short")).status, 400);
+  assert.equal((await s.signUp("first@example.com")).status, 303);
+  // Asking about a taken address counts, like any other sign-up.
+  assert.equal((await s.signUp("first@example.com")).status, 400);
+  for (let i = 0; i < 18; i++) assert.equal((await s.signUp(`n${i}@example.com`)).status, 303);
+  for (const email of ["one-more@example.com", "first@example.com"]) {
+    // Without trustProxy a made-up X-Forwarded-For earns no fresh limit.
+    const r = await s.signUp(email, { "X-Forwarded-For": "203.0.113.9" });
+    assert.equal(r.status, 429);
+    const page = await r.text();
+    assert.match(page, /Too many sign-ups/);
+    assert.doesNotMatch(page, /already a Cumulus/);
+  }
+  assert.equal(Object.keys(s._internal.users()).length, 19);
+  s._internal.sweep(Date.now() + 61 * 60 * 1000);
+  assert.equal(s._internal.signups.size, 0);
+});
+
+test("behind a trusted proxy each forwarded address has its own sign-up limit", async (t) => {
+  const s = await ownServer({ trustProxy: true, maxSignups: 1 });
+  t.after(s.close);
+  const from = a => ({ "X-Forwarded-For": a });
+  assert.equal((await s.signUp("a@example.com", from("198.51.100.1"))).status, 303);
+  assert.equal((await s.signUp("b@example.com", from("198.51.100.1"))).status, 429);
+  // Only the last entry, the one the proxy added, counts.
+  assert.equal((await s.signUp("c@example.com", from("9.9.9.9, 198.51.100.1"))).status, 429);
+  assert.equal((await s.signUp("d@example.com", from("198.51.100.2"))).status, 303);
+});
+
+test("sign-ups sent all at once cannot pass the limit", async (t) => {
+  const s = await ownServer({ maxSignups: 3 });
+  t.after(s.close);
+  const rs = await Promise.all(Array.from({ length: 8 }, (_, i) => s.signUp(`burst${i}@example.com`)));
+  assert.deepEqual(rs.map(r => r.status).sort(), [303, 303, 303, 429, 429, 429, 429, 429]);
+});
+
+async function signInAs(s, email, password, headers = {}) {
+  const b = browser();
+  const page = await (await b.go(`${s.issuer}/login`)).text();
+  return b.go(`${s.issuer}/login`, { method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", ...headers },
+    body: new URLSearchParams({ csrf: b.field(page, "csrf"), req: "", email, password }).toString() });
+}
+
+test("failed sign-ins from one address are limited across emails", async (t) => {
+  const s = await ownServer({ maxAddressFailures: 3 });
+  t.after(s.close);
+  await s.signUp("own@example.com");
+  assert.equal((await signInAs(s, "v1@example.com", "password123")).status, 401);
+  assert.equal((await signInAs(s, "v2@example.com", "password123")).status, 401);
+  // A correct sign-in is not counted, and does not wipe the earlier guesses.
+  assert.equal((await signInAs(s, "own@example.com", "long enough password")).status, 303);
+  assert.equal((await signInAs(s, "v3@example.com", "password123")).status, 401);
+  for (const [email, password] of [["v4@example.com", "password123"], ["own@example.com", "long enough password"]]) {
+    // Without trustProxy a made-up X-Forwarded-For earns no fresh limit.
+    const r = await signInAs(s, email, password, { "X-Forwarded-For": "203.0.113.9" });
+    assert.equal(r.status, 429);
+    assert.match(await r.text(), /Too many failed sign-ins/);
+  }
+  assert.equal(s._internal.failures.has("v4@example.com"), false);
+  s._internal.sweep(Date.now() + 16 * 60 * 1000);
+  assert.equal(s._internal.addressFailures.size, 0);
+});
+
+test("failed sign-ins sent all at once cannot pass the address limit", async (t) => {
+  const s = await ownServer({ maxAddressFailures: 3 });
+  t.after(s.close);
+  const rs = await Promise.all(Array.from({ length: 8 }, (_, i) => signInAs(s, `g${i}@example.com`, "password123")));
+  assert.deepEqual(rs.map(r => r.status).sort(), [401, 401, 401, 429, 429, 429, 429, 429]);
+});
+
+// A sibling subdomain can set cookies for the parent domain, but never one
+// whose name starts with "__Host-". So an https Cumulus://ID reads only those.
+test("on an https issuer the cookies are host-only and plain-named ones are ignored", async t => {
+  const own = createCumulusID({ issuer: "https://id.example.test", dataDir: fs.mkdtempSync(path.join(os.tmpdir(), "cid-host-")), clients: [] });
+  await new Promise(r => own.server.listen(0, "127.0.0.1", r));
+  t.after(() => own.server.close());
+  const base = `http://localhost:${own.server.address().port}`;
+  const b = browser();
+
+  const first = await b.go(`${base}/register`);
+  const [csrfCookie] = first.headers.getSetCookie();
+  assert.match(csrfCookie, /^__Host-cid_csrf=[^;]+; Path=\/;/);
+  assert.match(csrfCookie, /; Secure/);
+  assert.doesNotMatch(csrfCookie, /Domain=/i);
+  const csrf = b.field(await first.text(), "csrf");
+  const password = "correct horse battery";
+  const fields = { csrf, name: "Ada", email: "host@example.com", password, confirm: password };
+
+  // A token planted under the plain name is not the form's other half.
+  const planted = browser();
+  planted.jar.set("cid_csrf", csrf);
+  assert.equal((await planted.post(`${base}/register`, fields)).status, 400);
+
+  const done = await b.post(`${base}/register`, fields);
+  assert.equal(done.status, 303);
+  assert.ok(done.headers.getSetCookie().some(c => /^__Host-cid_sid=[^;]+; Path=\/;.*; Secure/.test(c)));
+  const sid = b.jar.get("__Host-cid_sid");
+  assert.match(await (await b.go(`${base}/`)).text(), /Your account/);
+
+  // Someone else's session planted under the plain name signs nobody in.
+  const victim = browser();
+  victim.jar.set("cid_sid", sid);
+  assert.doesNotMatch(await (await victim.go(`${base}/`)).text(), /Your account/);
+
+  const out = await b.go(`${base}/logout`);
+  assert.ok(out.headers.getSetCookie().some(c => /^__Host-cid_sid=;.*Max-Age=0.*; Secure/.test(c)));
+  assert.equal(own._internal.sessions.has(sid), false);
 });

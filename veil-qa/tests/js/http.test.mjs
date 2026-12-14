@@ -340,3 +340,29 @@ test("a failed save leaves the old store intact and no tmp file behind", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("an https service tells browsers to keep using https; an http one does not", async () => {
+  const { createCumulusID } = await import(url.pathToFileURL(path.join(root, "cumulus-id/server.mjs")).href);
+  const { createInfinitumApp } = await import(url.pathToFileURL(path.join(root, "infinitum-common/app-server.mjs")).href);
+  const header = async (server, target = "/no-such-page") => {
+    const port = await listen(server, 0, "127.0.0.1");
+    try {
+      return (await fetch(`http://127.0.0.1:${port}${target}`)).headers.get("strict-transport-security");
+    } finally {
+      server.closeAllConnections();
+      await new Promise(r => server.close(r));
+    }
+  };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hsts-"));
+  try {
+    for (const [scheme, expected] of [["https", "max-age=31536000"], ["http", null]]) {
+      const cid = createCumulusID({ issuer: `${scheme}://id.example`, dataDir: path.join(dir, `id-${scheme}`), clients: [] });
+      assert.equal(await header(cid.server, "/"), expected, `Cumulus://ID over ${scheme}`);
+      const app = createInfinitumApp({ name: "t", publicUrl: `${scheme}://app.example`, issuer: "https://id.example",
+        clientId: "t", clientSecret: "s", dataDir: path.join(dir, `app-${scheme}`), staticDir: dir });
+      assert.equal(await header(app.server), expected, `app over ${scheme}`);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

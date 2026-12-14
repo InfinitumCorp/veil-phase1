@@ -160,3 +160,48 @@ test("a comma may follow the when part", () => {
   // A comma inside the action text stays in it.
   assert.equal(C.parseCommand("note milk, eggs", NOW, TZ).action.text, "milk, eggs");
 });
+
+test("today at a time, and a time already gone is refused", () => {
+  // NOW is Thursday 21:00 in Moscow.
+  const c = C.parseCommand("today at 11pm remind me to lock up", NOW, TZ);
+  assert.equal(local(c.schedule.at), "2026-11-5 23:00 thursday");
+  assert.equal(c.action.text, "lock up");
+  assert.equal(C.parseCommand("today, note x", NOW, TZ).schedule.at, NOW);
+  for (const text of ["today at 9am note x", "today at 9pm note x"]) {
+    const past = C.parseCommand(text, NOW, TZ);
+    assert.equal(past.kind, "error", text);
+    assert.match(past.message, /already passed today/);
+  }
+  assert.match(C.parseCommand("today at 25 note x", NOW, TZ).message, /understand the time/);
+});
+
+test("a named weekday runs once", () => {
+  const at = text => {
+    const c = C.parseCommand(text, NOW, TZ);
+    assert.equal(c.schedule.type, "once", text);
+    return local(c.schedule.at);
+  };
+  assert.equal(at("on friday at 5pm remind me to call"), "2026-11-6 17:00 friday");
+  assert.equal(at("On Monday, note x"), "2026-11-9 9:00 monday");
+  // Today's weekday: later today with "on", next week once it has gone by or with "next".
+  assert.equal(at("on thursday at 11pm note x"), "2026-11-5 23:00 thursday");
+  assert.equal(at("on thursday at 8pm note x"), "2026-11-12 20:00 thursday");
+  assert.equal(at("next thursday at 11pm note x"), "2026-11-12 23:00 thursday");
+  assert.equal(at("next friday at midnight note x"), "2026-11-6 0:00 friday");
+  assert.match(C.parseCommand("on friday at 13pm note x", NOW, TZ).message, /understand the time/);
+});
+
+test("weeks are calendar weeks, keeping the clock time across a DST change", () => {
+  assert.equal(C.parseCommand("in 2 weeks remind me to pay", NOW, TZ).schedule.at, NOW + 14 * 86_400_000);
+  const ny = "America/New_York";
+  const before = Date.UTC(2026, 9, 30, 13, 0);              // Fri 09:00, clocks go back 1 Nov
+  assert.equal(local(C.parseCommand("in 1w note x", before, ny).schedule.at, ny), "2026-11-6 9:00 friday");
+});
+
+test("deleting a note is its own command, apart from cancelling a task", () => {
+    assert.deepEqual(C.parseCommand("delete note 2", NOW, TZ), { kind: "delete-note", n: 2 });
+  assert.deepEqual(C.parseCommand("Remove note #3", NOW, TZ), { kind: "delete-note", n: 3 });
+  assert.deepEqual(C.parseCommand("delete 2", NOW, TZ), { kind: "cancel", n: 2 });
+  assert.equal(C.parseCommand("note delete note 2", NOW, TZ).action.type, "note");
+  assert.equal(C.parseCommand("every day delete note 1", NOW, TZ).kind, "error");
+});

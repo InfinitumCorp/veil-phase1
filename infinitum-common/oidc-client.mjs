@@ -5,7 +5,7 @@
 // panel: the popup signs in on Cumulus://ID's own page, then tells the panel
 // to reload and closes itself. The app keeps a signed session cookie.
 import crypto from "node:crypto";
-import { cookie, redirect, html, signer, randomToken, escapeHtml } from "./http.mjs";
+import { cookie, redirect, html, signer, randomToken, escapeHtml, hostCookieName } from "./http.mjs";
 import { verifyJwt } from "./jwt.mjs";
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
@@ -32,8 +32,8 @@ export function cidClient({ issuer, clientId, clientSecret, redirectUri, secret,
   const box = signer(secret);
   // Named per app: cookies ignore the port, so two apps on one host
   // overwrote each other's and signing in to one signed you out of the other.
-  const TX_COOKIE = `cid_tx_${clientId}`;
-  const SESSION_COOKIE = `app_session_${clientId}`;
+  const TX_COOKIE = hostCookieName(`cid_tx_${clientId}`, secure);
+  const SESSION_COOKIE = hostCookieName(`app_session_${clientId}`, secure);
   let jwksCache = null;
   let jwksFetchedAt = 0;
 

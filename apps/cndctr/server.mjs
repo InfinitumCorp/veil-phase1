@@ -255,6 +255,10 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
   // only: after a restart, numbers are positions again.
   const shown = new WeakMap();                       // account -> [task id]
   const remember = acct => shown.set(acct, acct.tasks.map(t => t?.id));
+  // The same for notes, newest first: a note saved since the person last typed
+  // "notes" (by a scheduled task, say) shifts every position by one, and a
+  // deletion can't be undone, so only the numbers they saw count.
+  const shownNotes = new WeakMap();                  // account -> [note id]
 
   const view = acct => (remember(acct), {
     tz: acct.tz,
@@ -285,7 +289,20 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
       if (!acct.tasks.length) return "No scheduled tasks.";
       return acct.tasks.map((t, i) => `${i + 1}. ${describeAction(openTask(t).action)}, ${describeSchedule(t.schedule, acct.tz)}`).join("\n");
     }
-    if (c.kind === "notes") return acct.notes.length ? acct.notes.slice(0, 20).map(n => `• ${openNoteEntry(n).text}`).join("\n") : "No notes yet.";
+    if (c.kind === "notes") {
+      const listed = acct.notes.slice(0, 20);
+      shownNotes.set(acct, listed.map(n => n.id));
+      return listed.length ? listed.map((n, i) => `${i + 1}. ${openNoteEntry(n).text}`).join("\n") : "No notes yet.";
+    }
+    if (c.kind === "delete-note") {
+      const ids = shownNotes.get(acct);
+      if (!ids) return `Type "notes" first, so you can see which note is ${c.n}.`;
+      const id = ids[c.n - 1];
+      const at = id === undefined ? -1 : acct.notes.findIndex(n => n.id === id);
+      if (at < 0) return `There's no note ${c.n}. Type "notes" to see them.`;
+      const [note] = acct.notes.splice(at, 1);
+      return `Deleted the note: ${openNoteEntry(note).text}`;
+    }
     if (c.kind === "cancel") {
       const ids = shown.get(acct);
       const id = ids && ids[c.n - 1];

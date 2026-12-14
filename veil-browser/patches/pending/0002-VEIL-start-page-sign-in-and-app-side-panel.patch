@@ -2125,7 +2125,7 @@ index 0000000000000000000000000000000000000000..f23fb1fdf8be249dbf39eed92daa41da
 +}
 diff --git a/browser/components/veil/content/veil-browser.css b/browser/components/veil/content/veil-browser.css
 new file mode 100644
-index 0000000000000000000000000000000000000000..7cc74fbb4f7902f7913840f56c3b957d160e7d36
+index 0000000000000000000000000000000000000000..4752b9160561a0cfd49010920a6722bb4eb37c7f
 --- /dev/null
 +++ b/browser/components/veil/content/veil-browser.css
 @@ -0,0 +1,28 @@
@@ -2150,7 +2150,7 @@ index 0000000000000000000000000000000000000000..7cc74fbb4f7902f7913840f56c3b957d
 +  display: flex; align-items: center; gap: 7px; height: 26px; margin-inline: 4px 8px; padding-inline: 9px 11px;
 +  border-radius: 13px; background: #fff; color: #111820; font: 12.5px "Helvetica Neue", Helvetica, Arial, sans-serif;
 +}
-+#veil-anonymous-chip::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #5b3fd1; }
++#veil-anonymous-chip::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #111820; }
 +
 +/* Side panel (VeilSidePanel). */
 +#veil-panel { width: 420px; min-width: 320px; max-width: 720px; border-inline-start: 1px solid #e3e4e8; background: #fff; }

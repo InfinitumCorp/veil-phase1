@@ -27,6 +27,6 @@ export function createInfinitumApp({ name, publicUrl, issuer, clientId, clientSe
     { method: "GET", path: /^\/static\/common\/(?<file>[\w.-]+)$/, handler: (req, res, ctx) => serveStatic(res, COMMON_STATIC, ctx.params.file) },
     ...routes({ auth }),
   ];
-  const server = createApp({ name, routes: all, staticDir, frameAncestors });
+  const server = createApp({ name, routes: all, staticDir, frameAncestors, https: publicUrl.startsWith("https:") });
   return { server, auth };
 }

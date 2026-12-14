@@ -1,5 +1,6 @@
 // Minimal HTTP toolkit for Infinitum services. Node built-ins only.
 import http from "node:http";
+import net from "node:net";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -43,6 +44,15 @@ export function cookie(name, value, { maxAge, path: p = "/", httpOnly = true, sa
   return c;
 }
 
+/**
+ * The name a sign-in cookie goes by. On an https service it carries the
+ * "__Host-" prefix: browsers then accept it only from this very host, with
+ * Secure, Path=/ and no Domain, so a sibling subdomain can't plant its own
+ * session (signing the visitor in as someone else) or CSRF token for the
+ * parent domain. Plain http can't use the prefix.
+ */
+export const hostCookieName = (name, secure) => (secure ? `__Host-${name}` : name);
+
 export async function readBody(req) {
   const chunks = [];
   let size = 0;
@@ -69,9 +79,18 @@ export async function readBody(req) {
   return {};
 }
 
-/** Security headers every response gets. `frameAncestors` controls who may embed pages. */
-function baseHeaders({ csp, frameAncestors }) {
+const HSTS_MAX_AGE_S = 365 * 24 * 60 * 60;
+
+/**
+ * Security headers every response gets. `frameAncestors` controls who may embed
+ * pages; `https` says the service's public address is https.
+ */
+function baseHeaders({ csp, frameAncestors, https }) {
   return {
+    // Served over https: the browser uses only https for this host from now
+    // on, so a typed name or an old http link can't be answered by someone in
+    // between. No includeSubDomains: sibling hosts are not ours to decide for.
+    ...(https ? { "Strict-Transport-Security": `max-age=${HSTS_MAX_AGE_S}` } : {}),
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "Content-Security-Policy": `${csp}; frame-ancestors ${frameAncestors}`,
@@ -81,8 +100,8 @@ function baseHeaders({ csp, frameAncestors }) {
 
 export const DEFAULT_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; object-src 'none'";
 
-export function createApp({ name, csp = DEFAULT_CSP, frameAncestors = "'none'", routes, staticDir = null, log = true }) {
-  const headers = baseHeaders({ csp, frameAncestors });
+export function createApp({ name, csp = DEFAULT_CSP, frameAncestors = "'none'", routes, staticDir = null, log = true, https = false }) {
+  const headers = baseHeaders({ csp, frameAncestors, https });
   const server = http.createServer(async (req, res) => {
     for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
     let url;
@@ -275,6 +294,38 @@ export function jsonStore(file, initial) {
 }
 
 export const randomToken = (bytes = 32) => crypto.randomBytes(bytes).toString("base64url");
+
+/**
+ * The address a request came from. Behind a reverse proxy every connection
+ * comes from the proxy, so with `trustProxy` the address the proxy appended to
+ * X-Forwarded-For (the last entry; earlier ones are whatever the client sent)
+ * is used instead. Never set it without a proxy: the header is then the
+ * client's own claim.
+ */
+export function clientAddress(req, trustProxy = false) {
+  if (trustProxy) {
+    const forwarded = String(req.headers?.["x-forwarded-for"] || "").split(",").map(s => s.trim()).filter(Boolean);
+    if (forwarded.length) return forwarded.at(-1);
+  }
+  return req.socket?.remoteAddress || "";
+}
+
+/**
+ * One bucket per IPv4 address, and per /64 for IPv6: a single IPv6 host is
+ * usually handed a whole /64, so per-address buckets would let it rotate
+ * through fresh ones and ask without limit. "::ffff:1.2.3.4" is 1.2.3.4.
+ */
+export function addressBucket(addr) {
+  const text = String(addr || "").split("%")[0];
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(text);
+  if (mapped) return mapped[1];
+  if (!net.isIPv6(text) || text.includes(".")) return String(addr || "");
+  const halves = text.split("::");
+  const head = halves[0] ? halves[0].split(":") : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  const groups = halves.length === 2 ? [...head, ...Array(8 - head.length - tail.length).fill("0"), ...tail] : head;
+  return groups.slice(0, 4).map(g => parseInt(g, 16).toString(16)).join(":") + "::/64";
+}
 
 export function listen(server, port, host = process.env.INFINITUM_LISTEN_HOST || "127.0.0.1") {
   // A port already in use (EADDRINUSE) rejects, instead of an unhandled
