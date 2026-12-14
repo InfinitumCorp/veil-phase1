@@ -220,7 +220,37 @@ export function privateDir(dir) {
 }
 
 /**
- * Atomically write `text` to `file` with mode 0600. The temporary file is
+ * Create `file` with mode 0600 (it must not exist) and wait until the data is
+ * on disk. Renaming or linking a file that is only in the page cache can leave
+ * an empty one under the final name after a power cut.
+ */
+export function createDurably(file, data) {
+  const fd = fs.openSync(file, "wx", 0o600);
+  try {
+    fs.writeFileSync(fd, data);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/**
+ * Flush a folder, so a name just created or renamed in it survives a power
+ * cut. Best effort: Windows and some file systems can't, and the file is
+ * already in place by then.
+ */
+export function syncDir(dir) {
+  let fd;
+  try {
+    fd = fs.openSync(dir, "r");
+    fs.fsyncSync(fd);
+  } catch { /* not supported here */ } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+/**
+ * Atomically and durably write `text` to `file` with mode 0600. The temporary file is
  * always created fresh: `mode` only applies on creation, so a stale tmp left
  * by a crashed process with the same pid (possibly 0644) must not be reused.
  * The tmp is removed if anything fails, so secrets never linger beside it.
@@ -229,12 +259,13 @@ export function writePrivateFile(file, text) {
   const tmp = `${file}.${process.pid}.tmp`;
   fs.rmSync(tmp, { force: true });
   try {
-    fs.writeFileSync(tmp, text, { mode: 0o600, flag: "wx" });
+    createDurably(tmp, text);
     fs.renameSync(tmp, file);
   } catch (e) {
     fs.rmSync(tmp, { force: true });
     throw e;
   }
+  syncDir(path.dirname(file));
 }
 
 /** A secret kept in the service's data folder so sessions survive restarts. */

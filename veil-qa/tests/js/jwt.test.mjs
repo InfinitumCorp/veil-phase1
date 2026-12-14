@@ -135,3 +135,14 @@ test("an existing signing key readable by others is tightened to 0600 and kept",
     fs.rmSync(keyDir, { recursive: true, force: true });
   }
 });
+
+test("a new signing key is on disk before it gets its name", t => {
+  const fresh = fs.mkdtempSync(path.join(os.tmpdir(), "inf-jwt-sync-"));
+  t.after(() => fs.rmSync(fresh, { recursive: true, force: true }));
+  const steps = [];
+  const { fsyncSync, linkSync } = fs;
+  t.mock.method(fs, "fsyncSync", fd => { steps.push(fs.fstatSync(fd).isDirectory() ? "sync folder" : "sync file"); fsyncSync(fd); });
+  t.mock.method(fs, "linkSync", (from, to) => { steps.push("link"); linkSync(from, to); });
+  loadSigningKey(fresh);
+  assert.deepEqual(steps, process.platform === "win32" ? ["sync file", "link"] : ["sync file", "link", "sync folder"]);
+});
