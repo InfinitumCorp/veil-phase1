@@ -59,8 +59,10 @@ export async function startDemo({ dataDir = path.join(HERE, ".demo-data"), ports
     frameAncestors: `${url("veil")} ${url("scalvs")} ${url("cndctr")}`,
     clients: [
       { client_id: "veil-browser", name: "VEIL", type: "public", redirect_uris: [`${url("veil")}/veil/callback`], allowed_origins: [url("veil")] },
-      { client_id: "scalvs", name: "SCALVS.ai", type: "confidential", secret: scalvsSecret, redirect_uris: [`${url("scalvs")}/auth/callback`] },
-      { client_id: "cndctr", name: "/CNDCTR/", type: "confidential", secret: cndctrSecret, redirect_uris: [`${url("cndctr")}/auth/callback`] },
+      { client_id: "scalvs", name: "SCALVS.ai", type: "confidential", secret: scalvsSecret, redirect_uris: [`${url("scalvs")}/auth/callback`],
+        backchannel_logout_uri: `${url("scalvs")}/auth/backchannel-logout` },
+      { client_id: "cndctr", name: "/CNDCTR/", type: "confidential", secret: cndctrSecret, redirect_uris: [`${url("cndctr")}/auth/callback`],
+        backchannel_logout_uri: `${url("cndctr")}/auth/backchannel-logout` },
     ],
   });
   const scalvs = createScalvs({ publicUrl: url("scalvs"), issuer: url("cid"), clientSecret: scalvsSecret,

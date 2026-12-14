@@ -5,8 +5,8 @@
 // panel: the popup signs in on Cumulus://ID's own page, then tells the panel
 // to reload and closes itself. The app keeps a signed session cookie.
 import crypto from "node:crypto";
-import { cookie, redirect, html, signer, randomToken, escapeHtml, hostCookieName } from "./http.mjs";
-import { verifyJwt } from "./jwt.mjs";
+import { cookie, redirect, html, json, readBody, signer, randomToken, escapeHtml, hostCookieName } from "./http.mjs";
+import { verifyJwt, LOGOUT_EVENT, DELETED_EVENT } from "./jwt.mjs";
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const TX_TTL_MS = 10 * 60 * 1000;
@@ -21,9 +21,13 @@ const ISSUER_TIMEOUT_MS = 15_000;
 // Signing keys are fetched again after this, so a key Cumulus://ID withdraws
 // (rotated out after a leak) stops being trusted without restarting the app.
 const JWKS_TTL_MS = 60 * 60 * 1000;
+// Logout tokens arrive without any sign-in, so made-up key ids may make the
+// app fetch the keys again only this often.
+const JWKS_REFETCH_MS = 60 * 1000;
 
 export function cidClient({ issuer, clientId, clientSecret, redirectUri, secret, secure = false, fetchImpl = fetch,
-                            timeoutMs = ISSUER_TIMEOUT_MS, jwksTtlMs = JWKS_TTL_MS }) {
+                            timeoutMs = ISSUER_TIMEOUT_MS, jwksTtlMs = JWKS_TTL_MS,
+                            deleted = memoryDeleted(), onAccountDeleted = () => {} }) {
   // An unset secret (the app's *_CLIENT_SECRET not configured) would be sent
   // as "undefined" and every sign-in would fail at the token endpoint.
   if (typeof clientSecret !== "string" || !clientSecret) {
@@ -120,6 +124,8 @@ export function cidClient({ issuer, clientId, clientSecret, redirectUri, secret,
   function user(ctx) {
     const s = box.verify(ctx.cookies[SESSION_COOKIE]);
     if (s?.typ !== SESSION_TYP || typeof s.sub !== "string" || !s.sub || typeof s.exp !== "number") return null;
+    // The cookie outlives the account: a deleted one is signed out here.
+    if (deleted.has(s.sub)) return null;
     return { sub: s.sub, name: typeof s.name === "string" ? s.name : "", email: typeof s.email === "string" ? s.email : "" };
   }
 
@@ -134,7 +140,42 @@ export function cidClient({ issuer, clientId, clientSecret, redirectUri, secret,
     redirect(res, "/", { "Set-Cookie": cookie(SESSION_COOKIE, "", { maxAge: 0, secure }) });
   }
 
-  return { login, callback, user, logout };
+  /**
+   * Cumulus://ID, server to server: an account was deleted. Only its signed
+   * logout token is trusted. A failure past that check answers 500, and
+   * Cumulus://ID sends the notice again.
+   */
+  async function backchannelLogout(req, res) {
+    const token = (await readBody(req)).logout_token;
+    const check = async force => verifyJwt(token, await jwks(force), { issuer, audience: clientId });
+    let claims;
+    try {
+      try {
+        claims = await check(false);
+      } catch (err) {
+        if (err.message !== "unknown signing key" || Date.now() - jwksFetchedAt < JWKS_REFETCH_MS) throw err;
+        claims = await check(true);
+      }
+    } catch {
+      return json(res, 400, { error: "invalid_request" });
+    }
+    const event = name => !!claims.events && typeof claims.events === "object" && Object.hasOwn(claims.events, name);
+    // A nonce marks an ID token, which must never pass as a logout token.
+    if (claims.nonce !== undefined || typeof claims.sub !== "string" || !claims.sub
+        || !event(LOGOUT_EVENT) || !event(DELETED_EVENT)) {
+      return json(res, 400, { error: "invalid_request" });
+    }
+    deleted.add(claims.sub);
+    await onAccountDeleted(claims.sub);
+    json(res, 200, {});
+  }
+
+  return { login, callback, user, logout, backchannelLogout, isDeleted: sub => deleted.has(sub) };
+}
+
+function memoryDeleted() {
+  const subs = new Set();
+  return { has: sub => subs.has(sub), add: sub => subs.add(sub) };
 }
 
 function page(title, body) {

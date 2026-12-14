@@ -1018,3 +1018,52 @@ test("a sign-in being checked while the account is deleted opens no session", as
   assert.equal((await pending).status, 401);
   assert.equal(late.jar.get("cid_sid"), undefined);
 });
+
+test("deleting an account tells each app that asked, and retries one that can't be reached", async () => {
+  const p = await freePort(), own = `http://localhost:${p}`, dir = fs.mkdtempSync(path.join(os.tmpdir(), "cid-notice-"));
+  const sent = [];
+  let up = false;
+  const service = createCumulusID({ issuer: own, dataDir: dir, log: { warn() {}, error() {} },
+    fetchImpl: async (uri, init) => {
+      sent.push({ uri, token: new URLSearchParams(init.body).get("logout_token"), redirect: init.redirect });
+      return new Response(null, { status: up ? 200 : 503 });
+    },
+    clients: [
+      { client_id: "cndctr", name: "/CNDCTR/", type: "confidential", secret: "s3cret-for-tests-only", redirect_uris: [APP_CB],
+        backchannel_logout_uri: "http://localhost:9998/auth/backchannel-logout" },
+      { client_id: "veil-browser", name: "VEIL", type: "public", redirect_uris: [VEIL_CB] },
+    ] });
+  await new Promise(r => service.server.listen(p, "127.0.0.1", r));
+  try {
+    const b = browser();
+    const form = await (await b.go(`${own}/register`)).text();
+    const password = "correct horse battery";
+    await b.post(`${own}/register`, { csrf: b.field(form, "csrf"), name: "Ada", email: "gone@example.com", password, confirm: password });
+    const sub = service._internal.sessions.get(b.jar.get("cid_sid")).sub;
+    const page = await (await b.go(`${own}/delete-account`)).text();
+    assert.match(page, /cancels your scheduled tasks/);
+    assert.equal((await b.post(`${own}/delete-account`, { csrf: b.field(page, "csrf"), current: password })).status, 200);
+    await service._internal.deliverNotices();
+    const stored = () => Object.values(JSON.parse(fs.readFileSync(path.join(dir, "users.json"), "utf8")).notices);
+    assert.deepEqual(stored().map(n => [n.sub, n.clientId]), [[sub, "cndctr"]]);
+    assert.ok(sent.length >= 1);
+    assert.equal(sent[0].uri, "http://localhost:9998/auth/backchannel-logout");
+    assert.equal(sent[0].redirect, "error");
+    const jwks = await (await fetch(`${own}/jwks.json`)).json();
+    const claims = verifyJwt(sent[0].token, jwks, { issuer: own, audience: "cndctr" });
+    assert.equal(claims.sub, sub);
+    assert.equal(claims.nonce, undefined);
+    assert.ok(Object.hasOwn(claims.events, "urn:infinitum:event:account-deleted"));
+    up = true;
+    await service._internal.deliverNotices();
+    assert.deepEqual(stored(), []);
+  } finally { service.server.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a client's back-channel logout address is checked at start-up", () => {
+  const client = { client_id: "a", type: "public", redirect_uris: [VEIL_CB] };
+  assert.doesNotThrow(() => checkClients([{ ...client, backchannel_logout_uri: "https://a.example/auth/backchannel-logout" }]));
+  for (const bad of ["ftp://a.example/", "not an address", "", ["https://a.example/"]]) {
+    assert.throws(() => checkClients([{ ...client, backchannel_logout_uri: bad }]), /backchannel_logout_uri/);
+  }
+});

@@ -10,6 +10,9 @@
 //   GET|POST /password                       change the password
 //   GET  /                                   account page
 //
+// When an account is deleted, each client with a backchannel_logout_uri is sent
+// a signed logout token (OpenID Connect Back-Channel Logout 1.0).
+//
 // Security choices:
 //  - Passwords are hashed with scrypt; the plain password is never stored.
 //  - Redirect addresses must match a registered address exactly.
@@ -40,7 +43,7 @@ import {
   createApp, html, json, redirect, send, cookie, readBody, escapeHtml, DEFAULT_CSP,
   signer, persistentSecret, jsonStore, randomToken, listen, runMain, clientAddress, addressBucket, hostCookieName,
 } from "../infinitum-common/http.mjs";
-import { loadSigningKey, signJwt } from "../infinitum-common/jwt.mjs";
+import { loadSigningKey, signJwt, LOGOUT_EVENT, DELETED_EVENT } from "../infinitum-common/jwt.mjs";
 import { createAtRest } from "../infinitum-common/store.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -66,6 +69,10 @@ const MAX_SIGNUPS = 20;
 const SIGNUP_WINDOW_MS = 60 * 60 * 1000;
 const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 32 };
 const SWEEP_INTERVAL_MS = 60 * 1000;
+// Telling apps that an account was deleted: each attempt is given up on after
+// NOTICE_TIMEOUT_MS, and an app that stays unreachable is tried for NOTICE_TTL_MS.
+const NOTICE_TIMEOUT_MS = 10 * 1000;
+const NOTICE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 // ---- passwords -----------------------------------------------------------
 
@@ -199,18 +206,22 @@ export function checkClients(clients) {
     urls(c, "redirect_uris", true);
     urls(c, "post_logout_redirect_uris", false);
     urls(c, "allowed_origins", false);
+    if (c.backchannel_logout_uri !== undefined) {
+      urls({ client_id: c.client_id, backchannel_logout_uri: [c.backchannel_logout_uri] }, "backchannel_logout_uri", true);
+    }
   }
 }
 
 /**
  * clients: [{ client_id, name, type: "public"|"confidential", secret?,
  *             redirect_uris: [...], post_logout_redirect_uris?: [...],
- *             allowed_origins?: [...] }]   // CORS for the token endpoint
+ *             allowed_origins?: [...],     // CORS for the token endpoint
+ *             backchannel_logout_uri? }]   // told when an account is deleted
  */
 export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'none'", secure = issuer.startsWith("https:"), demoBanner = false,
                                   maxPasswordWork = MAX_PASSWORD_WORK, maxSignups = MAX_SIGNUPS,
                                   maxAddressFailures = MAX_ADDRESS_FAILURES,
-                                  trustProxy = false, env = k => process.env[k], log = console }) {
+                                  trustProxy = false, env = k => process.env[k], log = console, fetchImpl = fetch }) {
   checkClients(clients);                       // before anything is written to dataDir
   const key = loadSigningKey(dataDir);
   const box = signer(persistentSecret(dataDir, "cookie-secret"));
@@ -226,6 +237,14 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
   const table = store.get().users;
   if (!table || typeof table !== "object" || Array.isArray(table)) {
     throw new Error(`${path.join(dataDir, "users.json")}: "users" is not an object; restore it from backup`);
+  }
+  // Deletion notices not yet accepted by their app: id -> { sub, clientId, at }.
+  // Kept with the accounts, so one save both deletes an account and queues
+  // them. They hold no name or email.
+  if (store.get().notices === undefined) store.get().notices = {};
+  const notices = store.get().notices;
+  if (!notices || typeof notices !== "object" || Array.isArray(notices)) {
+    throw new Error(`${path.join(dataDir, "users.json")}: "notices" is not an object; restore it from backup`);
   }
   const clientById = new Map(clients.map(c => [c.client_id, c]));
   const SID_COOKIE = hostCookieName("cid_sid", secure);
@@ -253,6 +272,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
   function sweep(now = Date.now()) {
     if (now - lastSweep < SWEEP_INTERVAL_MS) return;
     lastSweep = now;
+    deliverNotices();
     for (const m of [sessions, codes, accessTokens]) {
       for (const [k, v] of m) if (v.exp < now) m.delete(k);
     }
@@ -265,6 +285,44 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     for (const [address, list] of addressFailures) {
       if (!list.some(t => now - t < FAILURE_WINDOW_MS)) addressFailures.delete(address);
     }
+  }
+
+  // ---- deletion notices ----
+  async function sendNotice(id, notice) {
+    const uri = clientById.get(notice?.clientId)?.backchannel_logout_uri;
+    // Unsendable (app no longer registered, damaged entry) or too old.
+    if (!uri || typeof notice.sub !== "string" || !(Date.now() - notice.at < NOTICE_TTL_MS)) return true;
+    const now = Math.floor(Date.now() / 1000);
+    const token = signJwt({
+      iss: issuer, sub: notice.sub, aud: notice.clientId, iat: now, exp: now + 120, jti: id,
+      events: { [LOGOUT_EVENT]: {}, [DELETED_EVENT]: {} },
+    }, key);
+    try {
+      const r = await fetchImpl(uri, {
+        method: "POST", redirect: "error", signal: AbortSignal.timeout(NOTICE_TIMEOUT_MS),
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ logout_token: token }).toString(),
+      });
+      await r.body?.cancel();
+      if (r.ok) return true;
+      log.warn?.(`[cumulus-id] ${notice.clientId} refused a deletion notice (${r.status}); will retry`);
+    } catch (err) {
+      log.warn?.(`[cumulus-id] ${notice.clientId} couldn't be told of a deletion (${err?.message || err}); will retry`);
+    }
+    return false;
+  }
+
+  // One pass at a time; a call during a pass runs another after it. Never rejects.
+  let delivery = Promise.resolve();
+  function deliverNotices() {
+    delivery = delivery.then(async () => {
+      const done = await Promise.all(Object.entries(notices).map(async ([id, n]) => await sendNotice(id, n) ? id : null));
+      const sent = done.filter(id => id !== null);
+      if (!sent.length) return;
+      for (const id of sent) delete notices[id];
+      store.save();
+    }).catch(err => log.error?.("[cumulus-id] deletion notices:", err?.message || err));
+    return delivery;
   }
 
   const users = () => store.get().users;
@@ -495,7 +553,9 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     const [body] = layout("Delete account", `
       <h1>Delete your account?</h1>
       <p class="lede">Your Cumulus://ID, with its name, email and password, is removed for good.</p>
-      <p>Apps keep what they saved for you, and may stay signed in for up to 12 hours. /CNDCTR/ tasks keep running, so cancel them there first.</p>
+      <p>${clientById.get("cndctr")?.backchannel_logout_uri
+        ? "Infinitum apps are told to sign you out, and /CNDCTR/ cancels your scheduled tasks. Other things they saved for you are kept."
+        : "Apps keep what they saved for you, and may stay signed in for up to 12 hours. /CNDCTR/ tasks keep running, so cancel them there first."}</p>
       ${errors.length ? `<ul class="error" role="alert">${errors.map(e => `<li>${escapeHtml(e)}</li>`).join("")}</ul>` : ""}
       <form method="post" action="/delete-account">
         <input type="hidden" name="csrf" value="${c.token}">
@@ -557,6 +617,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       subject_types_supported: ["public"], id_token_signing_alg_values_supported: ["RS256"],
       code_challenge_methods_supported: ["S256"], scopes_supported: ["openid", "profile", "email"],
       token_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post", "none"],
+      backchannel_logout_supported: true,
     }) },
     { method: "GET", path: "/jwks.json", handler: (req, res) => json(res, 200, { keys: [key.jwk] }) },
 
@@ -721,14 +782,21 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
         return deletePage(res, ctx, { errors: ["Your password isn't right."], status: 401 });
       }
       delete users()[user.id];
+      const queued = clients.filter(c => c.backchannel_logout_uri).map(c => {
+        const id = randomToken(16);
+        notices[id] = { sub: user.id, clientId: c.client_id, at: Date.now() };
+        return id;
+      });
       try {
         store.save();
       } catch (err) {
         users()[user.id] = record;                  // not on disk, so not deleted
+        for (const id of queued) delete notices[id];
         throw err;
       }
       failures.delete(user.email);
       revokeAccount(user.id);
+      deliverNotices();                             // not awaited: a slow app must not hold the page
       const [page] = layout("Account deleted", `<h1>Account deleted</h1><p>Your Cumulus://ID no longer exists.</p><p><a class="button" href="/">Done</a></p>`);
       html(res, 200, page, { "Set-Cookie": cookie(SID_COOKIE, "", { maxAge: 0, secure }) });
     } },
@@ -835,7 +903,8 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
   const server = createApp({ name: "cumulus-id", routes, csp, staticDir: path.join(HERE, "static"), frameAncestors,
                              https: issuer.startsWith("https:") });
   server.prependListener("request", () => sweep());
-  return { server, issuer, _internal: { sessions, codes, accessTokens, users, failures, signups, addressFailures, sweep } };
+  server.once("listening", () => deliverNotices());   // any left from before a restart
+  return { server, issuer, _internal: { sessions, codes, accessTokens, users, failures, signups, addressFailures, sweep, notices, deliverNotices } };
 }
 
 // Run directly: node cumulus-id/server.mjs  (configure with CID_* environment variables)

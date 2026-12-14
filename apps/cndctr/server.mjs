@@ -136,6 +136,15 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     }
   }
 
+  // The Cumulus://ID account was deleted: nothing of it runs again. Notes and
+  // the activity feed stay.
+  function cancelAll(sub) {
+    const accounts = store.get().accounts;
+    if (!Object.hasOwn(accounts, sub) || !Array.isArray(accounts[sub]?.tasks)) return;
+    accounts[sub].tasks = [];
+    store.save();
+  }
+
   async function perform(acct, task, { mayRetry = false } = {}) {
     // Returns the activity line it logged: a scheduled task may log meanwhile,
     // so acct.activity[0] is not necessarily this task's line. With `mayRetry`,
@@ -213,6 +222,8 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     // notes or activity a hand-edited store made unusable) must not throw
     // the rest of this pass away with it.
     const attempt = async (acct, task, options) => {
+      // Deleted while this pass was waiting on an earlier question.
+      if (app.auth.isDeleted(subOf.get(acct))) return undefined;
       try {
         return await perform(acct, task, options);
       } catch (err) {
@@ -326,7 +337,7 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
 
   const app = createInfinitumApp({
     name: "cndctr", publicUrl, issuer, clientId: "cndctr", clientSecret, dataDir, frameAncestors,
-    staticDir: path.join(HERE, "static"), fetchImpl,
+    staticDir: path.join(HERE, "static"), fetchImpl, onAccountDeleted: cancelAll,
     routes: ({ auth }) => [
       { method: "GET", path: "/api/state", handler: (req, res, ctx) => {
         const user = auth.user(ctx);
@@ -343,6 +354,8 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
           if (!err.status || err.status >= 500) throw err;
           return json(res, err.status, { error: err.status === 413 ? "That command is too long." : "Send a JSON object." });
         }
+        // Deleted while the body arrived: don't make the account again.
+        if (!auth.user(ctx)) return json(res, 401, { error: "Sign in with Cumulus://ID to run commands." });
         const acct = account(user.sub);
         if (typeof body.tz === "string" && body.tz !== acct.tz && validTimeZone(body.tz)) moveZone(acct, body.tz);
         // Text only: String() of an object such as {"toString": 1} throws (a 500).
