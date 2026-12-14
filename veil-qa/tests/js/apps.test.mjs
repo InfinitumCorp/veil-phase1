@@ -701,6 +701,66 @@ test("a question that stays rate-limited is retried a few times, then reported",
   assert.match(acct.activity[0].text, /couldn't answer: Too many questions/);
 });
 
+test("a scheduled question cut off by a restart is reported once, not lost or asked twice", async () => {
+  const dir = tmp();
+  const clock = { t: Date.UTC(2026, 10, 5, 18, 0) };
+  const key = crypto.randomBytes(64).toString("hex");
+  const asked = [];
+  // "quick" is answered; "slow" is still waiting when the service goes away.
+  const fetchImpl = (target, init) => {
+    const q = JSON.parse(init.body).messages[0].content;
+    asked.push(q);
+    return q === "quick" ? Promise.resolve(new Response(JSON.stringify({ reply: "yes" }))) : new Promise(() => {});
+  };
+  const start = (k = key) => createConductor({ publicUrl: "http://localhost:1", issuer: "http://localhost:2", clientSecret: "x",
+    dataDir: dir, tickMs: 0, now: () => clock.t, scalvsUrl: "http://scalvs.test", fetchImpl,
+    env: name => (name === "INF512_MASTER_KEY" ? k : undefined), inf512Log: { warn() {} } });
+  const a = start();
+  await a.run(a.account("user-1"), "in 1 minute ask scalvs slow");
+  await a.run(a.account("user-1"), "in 1 minute ask scalvs quick");
+  clock.t += 60_000;
+  a.tick();                                             // never finishes
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const saved = fs.readFileSync(path.join(dir, "accounts.json"), "utf8");
+  assert.equal(JSON.parse(saved).accounts["user-1"].asking.length, 1);
+  assert.doesNotMatch(saved, /slow/);
+
+  // Under another key it is kept, not reported as garbage or dropped.
+  const original = console.error;
+  console.error = () => {};
+  try { start(crypto.randomBytes(64).toString("hex")); } finally { console.error = original; }
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "accounts.json"), "utf8")).accounts["user-1"].asking.length, 1);
+
+  for (let restart = 0; restart < 2; restart++) {
+    const b = start();
+    await b.tick();
+    assert.deepEqual(b.account("user-1").activity.map(e => e.kind), ["error", "ask"]);
+    assert.equal(b.account("user-1").asking, undefined);
+  }
+  assert.deepEqual(asked.sort(), ["quick", "slow"]);
+});
+
+test("an answered or cancelled scheduled question leaves nothing to report", async () => {
+  let calls = 0;
+  const fetchImpl = async () => (++calls === 1
+    ? new Response(JSON.stringify({ error: "Too many questions." }), { status: 429 })
+    : new Response(JSON.stringify({ reply: "ok" })));
+  const { c, acct, clock } = conductor({ scalvsUrl: "http://scalvs.test", fetchImpl, rateRetryMs: 20 });
+  await c.run(acct, "every day at 9 ask scalvs again");
+  clock.t += 24 * 60 * 60 * 1000;
+  const pass = c.tick();
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(acct.asking.length, 1);                  // waiting out the rate limit
+  await c.run(acct, "cancel 1");
+  await pass;
+  assert.equal(calls, 1);
+  assert.equal(acct.asking, undefined);
+  await c.run(acct, "in 1 minute ask scalvs once");
+  clock.t += 60_000;
+  await c.tick();
+  assert.equal(acct.asking, undefined);
+});
+
 test("\"delete note 2\" deletes the note listed as 2, even after newer notes arrived", async () => {
   const c = createConductor({ publicUrl: "http://localhost:1", issuer: "http://localhost:2", clientSecret: "x", dataDir: tmp(), tickMs: 0 });
   const acct = c.account("ada");
