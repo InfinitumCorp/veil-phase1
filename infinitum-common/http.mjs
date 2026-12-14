@@ -70,9 +70,18 @@ export async function readBody(req) {
   return {};
 }
 
-/** Security headers every response gets. `frameAncestors` controls who may embed pages. */
-function baseHeaders({ csp, frameAncestors }) {
+const HSTS_MAX_AGE_S = 365 * 24 * 60 * 60;
+
+/**
+ * Security headers every response gets. `frameAncestors` controls who may embed
+ * pages; `https` says the service's public address is https.
+ */
+function baseHeaders({ csp, frameAncestors, https }) {
   return {
+    // Served over https: the browser uses only https for this host from now
+    // on, so a typed name or an old http link can't be answered by someone in
+    // between. No includeSubDomains: sibling hosts are not ours to decide for.
+    ...(https ? { "Strict-Transport-Security": `max-age=${HSTS_MAX_AGE_S}` } : {}),
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "Content-Security-Policy": `${csp}; frame-ancestors ${frameAncestors}`,
@@ -82,8 +91,8 @@ function baseHeaders({ csp, frameAncestors }) {
 
 export const DEFAULT_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; object-src 'none'";
 
-export function createApp({ name, csp = DEFAULT_CSP, frameAncestors = "'none'", routes, staticDir = null, log = true }) {
-  const headers = baseHeaders({ csp, frameAncestors });
+export function createApp({ name, csp = DEFAULT_CSP, frameAncestors = "'none'", routes, staticDir = null, log = true, https = false }) {
+  const headers = baseHeaders({ csp, frameAncestors, https });
   const server = http.createServer(async (req, res) => {
     for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
     let url;

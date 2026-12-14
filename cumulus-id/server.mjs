@@ -775,7 +775,8 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
   const returnOrigins = [...new Set(clients.flatMap(c =>
     [...c.redirect_uris, ...(c.post_logout_redirect_uris || [])].map(u => new URL(u).origin)))];
   const csp = DEFAULT_CSP.replace("form-action 'self'", `form-action 'self' ${returnOrigins.join(" ")}`);
-  const server = createApp({ name: "cumulus-id", routes, csp, staticDir: path.join(HERE, "static"), frameAncestors });
+  const server = createApp({ name: "cumulus-id", routes, csp, staticDir: path.join(HERE, "static"), frameAncestors,
+                             https: issuer.startsWith("https:") });
   server.prependListener("request", () => sweep());
   return { server, issuer, _internal: { sessions, codes, accessTokens, users, failures, signups, addressFailures, sweep } };
 }
