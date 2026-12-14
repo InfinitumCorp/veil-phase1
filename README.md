@@ -55,7 +55,8 @@ Needs Node 22 or newer and nothing else. In the prototype:
   `CID_TRUST_PROXY=1` (only then), or everyone shares the proxy's limits.
 - **https:** a service whose public address is https (`CID_ISSUER` for Cumulus://ID,
   `SCALVS_URL`, `CNDCTR_URL`) sends `Strict-Transport-Security` for a year, so
-  browsers stop using plain http for that host name (all its ports).
+  browsers stop using plain http for that host name (all its ports). Its cookies are
+  named `__Host-…`, so a sibling subdomain can't plant a session or form token.
 - **Change password:** on the Cumulus://ID account page; it ends that account's other Cumulus://ID sessions and tokens (apps already signed in keep their own session for up to 12 hours).
 - **/CNDCTR/ notes:** `notes` lists them with numbers and `delete note 2` removes one (the activity feed's earlier "Saved note" line stays until it ages out).
 - **SCALVS.ai** needs a model to answer: set `ANTHROPIC_API_KEY` before `make demo`.

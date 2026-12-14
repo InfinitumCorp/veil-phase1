@@ -909,3 +909,42 @@ test("failed sign-ins sent all at once cannot pass the address limit", async (t)
   const rs = await Promise.all(Array.from({ length: 8 }, (_, i) => signInAs(s, `g${i}@example.com`, "password123")));
   assert.deepEqual(rs.map(r => r.status).sort(), [401, 401, 401, 429, 429, 429, 429, 429]);
 });
+
+// A sibling subdomain can set cookies for the parent domain, but never one
+// whose name starts with "__Host-". So an https Cumulus://ID reads only those.
+test("on an https issuer the cookies are host-only and plain-named ones are ignored", async t => {
+  const own = createCumulusID({ issuer: "https://id.example.test", dataDir: fs.mkdtempSync(path.join(os.tmpdir(), "cid-host-")), clients: [] });
+  await new Promise(r => own.server.listen(0, "127.0.0.1", r));
+  t.after(() => own.server.close());
+  const base = `http://localhost:${own.server.address().port}`;
+  const b = browser();
+
+  const first = await b.go(`${base}/register`);
+  const [csrfCookie] = first.headers.getSetCookie();
+  assert.match(csrfCookie, /^__Host-cid_csrf=[^;]+; Path=\/;/);
+  assert.match(csrfCookie, /; Secure/);
+  assert.doesNotMatch(csrfCookie, /Domain=/i);
+  const csrf = b.field(await first.text(), "csrf");
+  const password = "correct horse battery";
+  const fields = { csrf, name: "Ada", email: "host@example.com", password, confirm: password };
+
+  // A token planted under the plain name is not the form's other half.
+  const planted = browser();
+  planted.jar.set("cid_csrf", csrf);
+  assert.equal((await planted.post(`${base}/register`, fields)).status, 400);
+
+  const done = await b.post(`${base}/register`, fields);
+  assert.equal(done.status, 303);
+  assert.ok(done.headers.getSetCookie().some(c => /^__Host-cid_sid=[^;]+; Path=\/;.*; Secure/.test(c)));
+  const sid = b.jar.get("__Host-cid_sid");
+  assert.match(await (await b.go(`${base}/`)).text(), /Your account/);
+
+  // Someone else's session planted under the plain name signs nobody in.
+  const victim = browser();
+  victim.jar.set("cid_sid", sid);
+  assert.doesNotMatch(await (await victim.go(`${base}/`)).text(), /Your account/);
+
+  const out = await b.go(`${base}/logout`);
+  assert.ok(out.headers.getSetCookie().some(c => /^__Host-cid_sid=;.*Max-Age=0.*; Secure/.test(c)));
+  assert.equal(own._internal.sessions.has(sid), false);
+});

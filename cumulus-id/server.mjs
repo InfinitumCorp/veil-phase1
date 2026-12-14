@@ -22,6 +22,8 @@
 //  - Forms carry a CSRF token (double-submit cookie) and are refused when the
 //    browser says another site or a sibling subdomain sent them; failed
 //    sign-ins are rate-limited per email address and per client address.
+//  - On an https issuer the cookies are named "__Host-…", so a sibling
+//    subdomain can't plant them.
 //  - Sign-ups are limited per client address (per /64 for IPv6).
 //  - Behind a reverse proxy set CID_TRUST_PROXY=1, or everyone shares the
 //    proxy's address limits.
@@ -36,7 +38,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   createApp, html, json, redirect, send, cookie, readBody, escapeHtml, DEFAULT_CSP,
-  signer, persistentSecret, jsonStore, randomToken, listen, runMain, clientAddress, addressBucket,
+  signer, persistentSecret, jsonStore, randomToken, listen, runMain, clientAddress, addressBucket, hostCookieName,
 } from "../infinitum-common/http.mjs";
 import { loadSigningKey, signJwt } from "../infinitum-common/jwt.mjs";
 import { createAtRest } from "../infinitum-common/store.mjs";
@@ -226,6 +228,8 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     throw new Error(`${path.join(dataDir, "users.json")}: "users" is not an object; restore it from backup`);
   }
   const clientById = new Map(clients.map(c => [c.client_id, c]));
+  const SID_COOKIE = hostCookieName("cid_sid", secure);
+  const CSRF_COOKIE = hostCookieName("cid_csrf", secure);
 
   const sessions = new Map();     // sid -> { sub, exp, authTime }
   const codes = new Map();        // code -> { ... }
@@ -279,7 +283,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
 
   // ---- helpers ----
   function currentUser(ctx) {
-    const s = sessions.get(ctx.cookies.cid_sid);
+    const s = sessions.get(ctx.cookies[SID_COOKIE]);
     if (!s || s.exp < Date.now()) return null;
     const u = Object.hasOwn(users(), s.sub) ? users()[s.sub] : null;
     return u && typeof u === "object" ? { ...viewUser(u), authTime: s.authTime } : null;
@@ -289,16 +293,16 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
   // on the server too (signing in as someone else, or again, must not leave
   // the previous session valid for its whole lifetime to whoever holds it).
   function startSession(res, sub, ctx) {
-    if (typeof ctx?.cookies?.cid_sid === "string") sessions.delete(ctx.cookies.cid_sid);
+    if (typeof ctx?.cookies?.[SID_COOKIE] === "string") sessions.delete(ctx.cookies[SID_COOKIE]);
     const sid = randomToken();
     sessions.set(sid, { sub, exp: Date.now() + SESSION_TTL_MS, authTime: Math.floor(Date.now() / 1000) });
-    return cookie("cid_sid", sid, { maxAge: SESSION_TTL_MS / 1000, secure });
+    return cookie(SID_COOKIE, sid, { maxAge: SESSION_TTL_MS / 1000, secure });
   }
 
   function csrf(ctx) {
-    const existing = ctx.cookies.cid_csrf;
+    const existing = ctx.cookies[CSRF_COOKIE];
     const token = existing && /^[A-Za-z0-9_-]{20,}$/.test(existing) ? existing : randomToken(24);
-    return { token, setCookie: existing === token ? null : cookie("cid_csrf", token, { secure }) };
+    return { token, setCookie: existing === token ? null : cookie(CSRF_COOKIE, token, { secure }) };
   }
   // The token must match, and the browser must not say the form came from
   // somewhere else: a sibling subdomain can plant the cookie half for the
@@ -309,7 +313,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     if (site === "same-site" || site === "cross-site") {
       throw Object.assign(new Error("This form was sent from another site. Open the page again and retry."), { status: 400 });
     }
-    const a = Buffer.from(String(ctx.cookies.cid_csrf || ""));
+    const a = Buffer.from(String(ctx.cookies[CSRF_COOKIE] || ""));
     const b = Buffer.from(String(body.csrf || ""));
     if (!a.length || a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
       throw Object.assign(new Error("This form expired. Go back and try again."), { status: 400 });
@@ -501,8 +505,8 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
   }
 
   function signOut(res, ctx, location) {
-    sessions.delete(ctx.cookies.cid_sid);
-    redirect(res, location, { "Set-Cookie": cookie("cid_sid", "", { maxAge: 0, secure }) });
+    sessions.delete(ctx.cookies[SID_COOKIE]);
+    redirect(res, location, { "Set-Cookie": cookie(SID_COOKIE, "", { maxAge: 0, secure }) });
   }
 
   function logoutPage(res, ctx, clientId, target) {
@@ -746,7 +750,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     { method: "GET", path: "/logout", handler: (req, res, ctx) => {
       const clientId = ctx.query.get("client_id");
       const target = logoutTarget(clientId, ctx.query.get("post_logout_redirect_uri"));
-      if (req.headers["sec-fetch-site"] === "cross-site" && sessions.has(ctx.cookies.cid_sid)) {
+      if (req.headers["sec-fetch-site"] === "cross-site" && sessions.has(ctx.cookies[SID_COOKIE])) {
         return logoutPage(res, ctx, clientId, target);
       }
       signOut(res, ctx, target);

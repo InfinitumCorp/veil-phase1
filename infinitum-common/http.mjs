@@ -44,6 +44,15 @@ export function cookie(name, value, { maxAge, path: p = "/", httpOnly = true, sa
   return c;
 }
 
+/**
+ * The name a sign-in cookie goes by. On an https service it carries the
+ * "__Host-" prefix: browsers then accept it only from this very host, with
+ * Secure, Path=/ and no Domain, so a sibling subdomain can't plant its own
+ * session (signing the visitor in as someone else) or CSRF token for the
+ * parent domain. Plain http can't use the prefix.
+ */
+export const hostCookieName = (name, secure) => (secure ? `__Host-${name}` : name);
+
 export async function readBody(req) {
   const chunks = [];
   let size = 0;
