@@ -15,7 +15,8 @@ function page(answers) {
   let send = null;
   let poll = null;
   let onPrompt = null;
-  const el = () => ({ hidden: false, replaceChildren() {}, append() {} });
+  const el = () => ({ hidden: false, items: [], replaceChildren() { this.items = []; }, append(x) { this.items.push(x); } });
+  const stored = {};
   const elements = { feed: el(), tasks: el(), "task-list": el(), who: el(), cmd: el(), q: el() };
   const Infinitum = {
     api: async (p, body) => answers(p, body),
@@ -28,11 +29,11 @@ function page(answers) {
   const context = vm.createContext({
     Infinitum, Intl, Math,
     document: { getElementById: id => elements[id], createElement: () => ({}) },
-    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    sessionStorage: { getItem: k => stored[k] ?? null, setItem: (k, v) => { stored[k] = v; }, removeItem: k => { delete stored[k]; } },
     setInterval: fn => { poll = fn; return 0; },
   });
   vm.runInContext(source, context);
-  return { shown, send: text => send(text), poll: () => poll(), prompt: text => onPrompt(text) };
+  return { shown, stored, elements, send: text => send(text), poll: () => poll(), prompt: text => onPrompt(text) };
 }
 
 const settle = () => new Promise(r => setTimeout(r, 0));
@@ -98,4 +99,37 @@ test("'@cndctr …' while /CNDCTR/ is open runs the command", async () => {
   await settle();
   await p.prompt("list");
   assert.deepEqual(p.shown, ["user: list", "app: ran list"]);
+});
+
+test("a session that ends under an open panel takes its tasks off the screen", async () => {
+  let state = { user: { sub: "u" }, tasks: [{ text: "remind you to stretch every hour" }],
+                activity: [{ at: 1000, kind: "remind", text: "Reminder: old" }] };
+  const p = page(() => state);
+  await settle();
+  assert.equal(p.elements["task-list"].items.length, 1);
+  state = { user: null };
+  await p.poll();
+  await settle();
+  assert.deepEqual(p.elements["task-list"].items, []);
+  assert.equal(p.elements.tasks.hidden, true);
+  // Signed in again (possibly as someone else): their past activity isn't replayed.
+  state = { user: { sub: "v" }, tasks: [], activity: [{ at: 2000, kind: "remind", text: "Reminder: earlier" }] };
+  await p.poll();
+  await settle();
+  assert.deepEqual(p.shown, []);
+});
+
+test("a command refused because the session ended is held until sign-in, not dropped", async () => {
+  const p = page(apiPath => {
+    if (apiPath === "/api/state") return { user: { sub: "u" }, tasks: [{ text: "stretch" }], activity: [] };
+    throw Object.assign(new Error("Sign in with Cumulus://ID to run commands."), { status: 401 });
+  });
+  await settle();
+  await p.send("note pick up the drive");
+  assert.equal(p.stored["cndctr:pending"], "note pick up the drive");
+  assert.deepEqual(p.shown, [
+    "user: note pick up the drive",
+    "notice: Sign in with Cumulus://ID to run this. It will run as soon as you're signed in.",
+  ]);
+  assert.deepEqual(p.elements["task-list"].items, []);
 });

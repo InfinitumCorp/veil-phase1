@@ -34,22 +34,38 @@
     started = true;
   }
 
+  /** Keep a command and run it as soon as sign-in finishes. */
+  function hold(text) {
+    try { sessionStorage.setItem("cndctr:pending", text); } catch { /* storage blocked */ }
+    Infinitum.bubble(feed, "notice", "Sign in with Cumulus://ID to run this. It will run as soon as you're signed in.");
+  }
+
+  /**
+   * The session ended under an open panel (it expired, the password was
+   * changed or the account deleted): its tasks leave the screen, and the next
+   * sign-in, possibly another account's, starts the feed afresh.
+   */
+  function signedOut() {
+    user = null;
+    seen = 0;
+    started = false;
+    showTasks([]);
+    Infinitum.renderWho(document.getElementById("who"), null);
+  }
+
   async function refresh() {
     const s = await Infinitum.api("/api/state");
+    if (!s.user) { signedOut(); return s; }
     user = s.user;
     Infinitum.renderWho(document.getElementById("who"), user);
-    if (user) { showTasks(s.tasks); showNewActivity(s.activity); }
+    showTasks(s.tasks);
+    showNewActivity(s.activity);
     return s;
   }
 
   async function run(text) {
     Infinitum.bubble(feed, "user", text);
-    if (!user) {
-      // Keep the command and run it as soon as sign-in finishes.
-      try { sessionStorage.setItem("cndctr:pending", text); } catch { /* storage blocked */ }
-      Infinitum.bubble(feed, "notice", "Sign in with Cumulus://ID to run this. It will run as soon as you're signed in.");
-      return;
-    }
+    if (!user) { hold(text); return; }
     try {
       const r = await Infinitum.api("/api/command", { text, tz });
       Infinitum.bubble(feed, "app", r.reply);
@@ -58,6 +74,8 @@
       // while) is shown too, not skipped over.
       showNewActivity(r.activity, r.reply);
     } catch (err) {
+      // 401: not run, because the session ended since the last look.
+      if (err.status === 401) { signedOut(); hold(text); return; }
       Infinitum.bubble(feed, "app error", err.message);
     }
   }
