@@ -876,3 +876,24 @@ test("a password-change notice ends only older sessions, is remembered, and canc
     assert.equal((await me(p2, session(2))).sub, sub);
   } finally { again.server.close(); }
 });
+
+test("SCALVS.ai leaves a thinking model room and says when an answer is cut off or declined", async () => {
+  let sent;
+  const ask = body => askModel([{ role: "user", content: "hi" }], { apiKey: "k", model: "m",
+    fetchImpl: async (u, init) => { sent = JSON.parse(init.body); return { ok: true, json: async () => body }; } });
+  const thinking = { type: "thinking", thinking: "", signature: "s" };
+  const text = { type: "text", text: "Tor is" };
+
+  const whole = await ask({ stop_reason: "end_turn", content: [thinking, text] });
+  assert.equal(whole.reply, "Tor is");
+  assert.ok(sent.max_tokens >= 4096, `max_tokens ${sent.max_tokens} leaves no room for thinking`);
+
+  const cut = await ask({ stop_reason: "max_tokens", content: [thinking, text] });
+  assert.match(cut.reply, /^Tor is\n\n\(Cut off at the length limit\./);
+
+  const empty = await ask({ stop_reason: "max_tokens", content: [thinking] });
+  assert.match(empty.reply, /length limit before writing an answer/);
+
+  const declined = await ask({ stop_reason: "refusal", content: [text] });
+  assert.equal(declined.reply, "SCALVS.ai declined to answer that.");
+});

@@ -20,6 +20,9 @@ const RATE = { windowMs: 60_000, max: 20 };
 // A stalled model call must not hold the request (and, for /CNDCTR/, its
 // scheduler) open forever. /CNDCTR/ waits a little longer than this.
 export const MODEL_TIMEOUT_MS = 90_000;
+// Thinking models (the default one thinks unless told not to) spend this on
+// their thinking as well as the answer, so it is well above an answer's length.
+export const MAX_ANSWER_TOKENS = 4096;
 
 export const SYSTEM_PROMPT =
   "You are SCALVS.ai, Infinitum Corporation's research assistant, running in the side panel of the VEIL " +
@@ -53,7 +56,7 @@ export async function askModel(messages, { apiKey, model, fetchImpl = fetch, tim
     r = await fetchImpl("https://api.anthropic.com/v1/messages", {
       method: "POST", signal,
       headers: { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
-      body: JSON.stringify({ model, max_tokens: 1024, system: SYSTEM_PROMPT, messages }),
+      body: JSON.stringify({ model, max_tokens: MAX_ANSWER_TOKENS, system: SYSTEM_PROMPT, messages }),
     });
   } catch {
     throw unavailable("The model service couldn't be reached.");
@@ -66,6 +69,14 @@ export async function askModel(messages, { apiKey, model, fetchImpl = fetch, tim
   if (!data || typeof data !== "object") throw unavailable("The model service sent an unreadable answer.");
   const blocks = Array.isArray(data.content) ? data.content : [];
   const reply = blocks.filter(b => b?.type === "text" && typeof b.text === "string").map(b => b.text).join("\n").trim();
+  // A refusal's partial text is not an answer.
+  if (data.stop_reason === "refusal") return { reply: "SCALVS.ai declined to answer that." };
+  // Cut off at the length limit: never present it as a whole answer.
+  if (data.stop_reason === "max_tokens") {
+    return { reply: reply
+      ? `${reply}\n\n(Cut off at the length limit. Ask SCALVS.ai to continue, or for a shorter answer.)`
+      : "SCALVS.ai reached the length limit before writing an answer. Try a narrower question." };
+  }
   return { reply: reply || "(No answer.)" };
 }
 
