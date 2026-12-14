@@ -874,3 +874,38 @@ test("sign-ups sent all at once cannot pass the limit", async (t) => {
   const rs = await Promise.all(Array.from({ length: 8 }, (_, i) => s.signUp(`burst${i}@example.com`)));
   assert.deepEqual(rs.map(r => r.status).sort(), [303, 303, 303, 429, 429, 429, 429, 429]);
 });
+
+async function signInAs(s, email, password, headers = {}) {
+  const b = browser();
+  const page = await (await b.go(`${s.issuer}/login`)).text();
+  return b.go(`${s.issuer}/login`, { method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", ...headers },
+    body: new URLSearchParams({ csrf: b.field(page, "csrf"), req: "", email, password }).toString() });
+}
+
+test("failed sign-ins from one address are limited across emails", async (t) => {
+  const s = await ownServer({ maxAddressFailures: 3 });
+  t.after(s.close);
+  await s.signUp("own@example.com");
+  assert.equal((await signInAs(s, "v1@example.com", "password123")).status, 401);
+  assert.equal((await signInAs(s, "v2@example.com", "password123")).status, 401);
+  // A correct sign-in is not counted, and does not wipe the earlier guesses.
+  assert.equal((await signInAs(s, "own@example.com", "long enough password")).status, 303);
+  assert.equal((await signInAs(s, "v3@example.com", "password123")).status, 401);
+  for (const [email, password] of [["v4@example.com", "password123"], ["own@example.com", "long enough password"]]) {
+    // Without trustProxy a made-up X-Forwarded-For earns no fresh limit.
+    const r = await signInAs(s, email, password, { "X-Forwarded-For": "203.0.113.9" });
+    assert.equal(r.status, 429);
+    assert.match(await r.text(), /Too many failed sign-ins/);
+  }
+  assert.equal(s._internal.failures.has("v4@example.com"), false);
+  s._internal.sweep(Date.now() + 16 * 60 * 1000);
+  assert.equal(s._internal.addressFailures.size, 0);
+});
+
+test("failed sign-ins sent all at once cannot pass the address limit", async (t) => {
+  const s = await ownServer({ maxAddressFailures: 3 });
+  t.after(s.close);
+  const rs = await Promise.all(Array.from({ length: 8 }, (_, i) => signInAs(s, `g${i}@example.com`, "password123")));
+  assert.deepEqual(rs.map(r => r.status).sort(), [401, 401, 401, 429, 429, 429, 429, 429]);
+});
