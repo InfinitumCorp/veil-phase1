@@ -4,6 +4,14 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+// The `events` of a logout token (OpenID Connect Back-Channel Logout 1.0): the
+// standard one, and Infinitum's own for "this account no longer exists".
+export const LOGOUT_EVENT = "http://schemas.openid.net/event/backchannel-logout";
+export const DELETED_EVENT = "urn:infinitum:event:account-deleted";
+// How many times the account's sessions have been ended (a password change),
+// in ID tokens and logout tokens: a session with a lower number is over.
+export const SESSION_EPOCH = "urn:infinitum:session_epoch";
+
 const b64 = obj => Buffer.from(JSON.stringify(obj)).toString("base64url");
 
 /** Load the signing key from dataDir, creating a 2048-bit RSA key the first time. */

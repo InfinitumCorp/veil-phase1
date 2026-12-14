@@ -5,8 +5,8 @@
 // panel: the popup signs in on Cumulus://ID's own page, then tells the panel
 // to reload and closes itself. The app keeps a signed session cookie.
 import crypto from "node:crypto";
-import { cookie, redirect, html, signer, randomToken, escapeHtml, hostCookieName } from "./http.mjs";
-import { verifyJwt } from "./jwt.mjs";
+import { cookie, redirect, html, json, readBody, signer, randomToken, escapeHtml, hostCookieName } from "./http.mjs";
+import { verifyJwt, LOGOUT_EVENT, DELETED_EVENT, SESSION_EPOCH } from "./jwt.mjs";
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const TX_TTL_MS = 10 * 60 * 1000;
@@ -21,9 +21,13 @@ const ISSUER_TIMEOUT_MS = 15_000;
 // Signing keys are fetched again after this, so a key Cumulus://ID withdraws
 // (rotated out after a leak) stops being trusted without restarting the app.
 const JWKS_TTL_MS = 60 * 60 * 1000;
+// Logout tokens arrive without any sign-in, so made-up key ids may make the
+// app fetch the keys again only this often.
+const JWKS_REFETCH_MS = 60 * 1000;
 
 export function cidClient({ issuer, clientId, clientSecret, redirectUri, secret, secure = false, fetchImpl = fetch,
-                            timeoutMs = ISSUER_TIMEOUT_MS, jwksTtlMs = JWKS_TTL_MS }) {
+                            timeoutMs = ISSUER_TIMEOUT_MS, jwksTtlMs = JWKS_TTL_MS,
+                            revoked = memoryRevoked(), onAccountDeleted = () => {} }) {
   // An unset secret (the app's *_CLIENT_SECRET not configured) would be sent
   // as "undefined" and every sign-in would fail at the token endpoint.
   if (typeof clientSecret !== "string" || !clientSecret) {
@@ -108,7 +112,8 @@ export function cidClient({ issuer, clientId, clientSecret, redirectUri, secret,
     if (typeof claims?.sub !== "string" || !claims.sub) return fail("ID token rejected: no subject");
     // Text claims only: anything else would be stored in the cookie and break user() later.
     const text = v => (typeof v === "string" ? v : "");
-    const session = box.sign({ typ: SESSION_TYP, sub: claims.sub, name: text(claims.name), email: text(claims.email), exp: Date.now() + SESSION_TTL_MS });
+    const session = box.sign({ typ: SESSION_TYP, sub: claims.sub, name: text(claims.name), email: text(claims.email),
+                               epoch: epochOf(claims[SESSION_EPOCH]), exp: Date.now() + SESSION_TTL_MS });
     const cookies = [clear, cookie(SESSION_COOKIE, session, { maxAge: SESSION_TTL_MS / 1000, secure })];
     if (tx.popup) {
       // Tell the panel (window.opener) to reload, then close the popup.
@@ -120,6 +125,9 @@ export function cidClient({ issuer, clientId, clientSecret, redirectUri, secret,
   function user(ctx) {
     const s = box.verify(ctx.cookies[SESSION_COOKIE]);
     if (s?.typ !== SESSION_TYP || typeof s.sub !== "string" || !s.sub || typeof s.exp !== "number") return null;
+    // The cookie outlives the account and the password: after a deletion, or a
+    // password change since this sign-in, it is signed out here.
+    if (revoked.isDeleted(s.sub) || epochOf(s.epoch) < revoked.epoch(s.sub)) return null;
     return { sub: s.sub, name: typeof s.name === "string" ? s.name : "", email: typeof s.email === "string" ? s.email : "" };
   }
 
@@ -134,7 +142,55 @@ export function cidClient({ issuer, clientId, clientSecret, redirectUri, secret,
     redirect(res, "/", { "Set-Cookie": cookie(SESSION_COOKIE, "", { maxAge: 0, secure }) });
   }
 
-  return { login, callback, user, logout };
+  /**
+   * Cumulus://ID, server to server: an account was deleted, or its password
+   * changed. Only its signed logout token is trusted. A failure past that check answers 500, and
+   * Cumulus://ID sends the notice again.
+   */
+  async function backchannelLogout(req, res) {
+    const token = (await readBody(req)).logout_token;
+    const check = async force => verifyJwt(token, await jwks(force), { issuer, audience: clientId });
+    let claims;
+    try {
+      try {
+        claims = await check(false);
+      } catch (err) {
+        if (err.message !== "unknown signing key" || Date.now() - jwksFetchedAt < JWKS_REFETCH_MS) throw err;
+        claims = await check(true);
+      }
+    } catch {
+      return json(res, 400, { error: "invalid_request" });
+    }
+    const event = name => !!claims.events && typeof claims.events === "object" && Object.hasOwn(claims.events, name);
+    // A nonce marks an ID token, which must never pass as a logout token.
+    const gone = event(DELETED_EVENT);
+    if (claims.nonce !== undefined || typeof claims.sub !== "string" || !claims.sub
+        || !event(LOGOUT_EVENT) || !(gone || epochOf(claims[SESSION_EPOCH]))) {
+      return json(res, 400, { error: "invalid_request" });
+    }
+    if (gone) {
+      revoked.delete(claims.sub);
+      await onAccountDeleted(claims.sub);
+    } else {
+      revoked.endBefore(claims.sub, claims[SESSION_EPOCH]);
+    }
+    json(res, 200, {});
+  }
+
+  return { login, callback, user, logout, backchannelLogout, isDeleted: sub => revoked.isDeleted(sub) };
+}
+
+const epochOf = v => (Number.isSafeInteger(v) && v > 0 ? v : 0);
+
+function memoryRevoked() {
+  const gone = new Set();
+  const epochs = new Map();
+  return {
+    isDeleted: sub => gone.has(sub),
+    delete: sub => gone.add(sub),
+    epoch: sub => epochs.get(sub) || 0,
+    endBefore: (sub, epoch) => epochs.set(sub, Math.max(epoch, epochs.get(sub) || 0)),
+  };
 }
 
 function page(title, body) {

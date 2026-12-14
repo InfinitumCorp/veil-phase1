@@ -13,6 +13,8 @@ import url from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "../../..");
 const { createCumulusID, validateRegistration, hashPassword, checkPassword, hashPasswordAsync, checkPasswordAsync, checkClients } = await import(url.pathToFileURL(path.join(root, "cumulus-id/server.mjs")).href);
+const { createConductor } = await import(url.pathToFileURL(path.join(root, "apps/cndctr/server.mjs")).href);
+const { listen } = await import(url.pathToFileURL(path.join(root, "infinitum-common/http.mjs")).href);
 const { CumulusID } = await import(url.pathToFileURL(path.join(root, "veil-browser/src/VeilCumulusID.sys.mjs")).href);
 const { verifyJwt } = await import(url.pathToFileURL(path.join(root, "infinitum-common/jwt.mjs")).href);
 
@@ -947,4 +949,193 @@ test("on an https issuer the cookies are host-only and plain-named ones are igno
   const out = await b.go(`${base}/logout`);
   assert.ok(out.headers.getSetCookie().some(c => /^__Host-cid_sid=;.*Max-Age=0.*; Secure/.test(c)));
   assert.equal(own._internal.sessions.has(sid), false);
+});
+
+const deleteAccount = async (b, current) => {
+  const page = await (await b.go(`${issuer}/delete-account`)).text();
+  return b.post(`${issuer}/delete-account`, { csrf: b.field(page, "csrf"), current });
+};
+
+test("deleting the account removes it from disk and ends its sessions, codes and tokens", async () => {
+  const email = "leaving@example.com", password = "correct horse battery";
+  const mine = browser();
+  await register(mine, { email });
+  const other = (await signIn(email, password)).b;
+  const sid = mine.jar.get("cid_sid");
+  const sub = _internal.sessions.get(sid).sub;
+  _internal.accessTokens.set("tok-leave", { sub, clientId: "scalvs", scope: "openid", exp: Date.now() + 60000 });
+  _internal.codes.set("code-leave", { sub, exp: Date.now() + 60000 });
+  assert.match(await (await mine.go(`${issuer}/`)).text(), /href="\/delete-account"/);
+
+  const r = await deleteAccount(mine, password);
+  assert.equal(r.status, 200);
+  assert.match(await r.text(), /Account deleted/);
+  assert.equal(mine.jar.get("cid_sid"), undefined);
+  assert.equal(Object.hasOwn(_internal.users(), sub), false);
+  assert.equal(Object.hasOwn(JSON.parse(fs.readFileSync(path.join(dataDir, "users.json"), "utf8")).users, sub), false);
+  assert.equal(_internal.sessions.has(sid), false);
+  assert.equal(_internal.sessions.has(other.jar.get("cid_sid")), false);
+  assert.equal(_internal.accessTokens.has("tok-leave"), false);
+  assert.equal(_internal.codes.has("code-leave"), false);
+  assert.equal((await signIn(email, password)).status, 401);
+  // The address is free again, for a new account with a new subject.
+  const again = browser();
+  assert.equal((await register(again, { email })).status, 303);
+  assert.notEqual(_internal.sessions.get(again.jar.get("cid_sid")).sub, sub);
+});
+
+test("deleting the account needs a session, a CSRF token, the password and this site's form", async () => {
+  const anon = browser();
+  const gate = await anon.go(`${issuer}/delete-account`);
+  assert.equal(gate.status, 303);
+  assert.equal(gate.headers.get("location"), "/login");
+
+  const email = "staying@example.com", password = "correct horse battery";
+  const b = browser();
+  await register(b, { email });
+  const sub = _internal.sessions.get(b.jar.get("cid_sid")).sub;
+  assert.equal((await b.post(`${issuer}/delete-account`, { current: password, csrf: "x".repeat(32) })).status, 400);
+  const csrf = b.jar.get("cid_csrf");
+  const sibling = await b.go(`${issuer}/delete-account`, { method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-site" },
+    body: new URLSearchParams({ csrf, current: password }).toString() });
+  assert.equal(sibling.status, 400);
+  for (let i = 0; i < 5; i++) assert.equal((await deleteAccount(b, "wrong password here")).status, 401);
+  assert.equal((await deleteAccount(b, password)).status, 429);
+  assert.ok(Object.hasOwn(_internal.users(), sub), "nothing was deleted");
+  _internal.failures.delete(email);
+});
+
+test("a sign-in being checked while the account is deleted opens no session", async () => {
+  const email = "racing@example.com", password = "correct horse battery";
+  const b = browser();
+  await register(b, { email });
+  const sub = _internal.sessions.get(b.jar.get("cid_sid")).sub;
+  const late = browser();
+  const page = await (await late.go(`${issuer}/login`)).text();
+  const pending = late.post(`${issuer}/login`, { csrf: late.field(page, "csrf"), email, password });
+  // The attempt is recorded just before the password check starts.
+  while (!_internal.failures.get(email)?.length) await new Promise(r => setImmediate(r));
+  delete _internal.users()[sub];
+  assert.equal((await pending).status, 401);
+  assert.equal(late.jar.get("cid_sid"), undefined);
+});
+
+test("deleting an account tells each app that asked, and retries one that can't be reached", async () => {
+  const p = await freePort(), own = `http://localhost:${p}`, dir = fs.mkdtempSync(path.join(os.tmpdir(), "cid-notice-"));
+  const sent = [];
+  let up = false;
+  const service = createCumulusID({ issuer: own, dataDir: dir, log: { warn() {}, error() {} },
+    fetchImpl: async (uri, init) => {
+      sent.push({ uri, token: new URLSearchParams(init.body).get("logout_token"), redirect: init.redirect });
+      return new Response(null, { status: up ? 200 : 503 });
+    },
+    clients: [
+      { client_id: "cndctr", name: "/CNDCTR/", type: "confidential", secret: "s3cret-for-tests-only", redirect_uris: [APP_CB],
+        backchannel_logout_uri: "http://localhost:9998/auth/backchannel-logout" },
+      { client_id: "veil-browser", name: "VEIL", type: "public", redirect_uris: [VEIL_CB] },
+    ] });
+  await new Promise(r => service.server.listen(p, "127.0.0.1", r));
+  try {
+    const b = browser();
+    const form = await (await b.go(`${own}/register`)).text();
+    const password = "correct horse battery";
+    await b.post(`${own}/register`, { csrf: b.field(form, "csrf"), name: "Ada", email: "gone@example.com", password, confirm: password });
+    const sub = service._internal.sessions.get(b.jar.get("cid_sid")).sub;
+    const page = await (await b.go(`${own}/delete-account`)).text();
+    assert.match(page, /cancels your scheduled tasks/);
+    assert.equal((await b.post(`${own}/delete-account`, { csrf: b.field(page, "csrf"), current: password })).status, 200);
+    await service._internal.deliverNotices();
+    const stored = () => Object.values(JSON.parse(fs.readFileSync(path.join(dir, "users.json"), "utf8")).notices);
+    assert.deepEqual(stored().map(n => [n.sub, n.clientId]), [[sub, "cndctr"]]);
+    assert.ok(sent.length >= 1);
+    assert.equal(sent[0].uri, "http://localhost:9998/auth/backchannel-logout");
+    assert.equal(sent[0].redirect, "error");
+    const jwks = await (await fetch(`${own}/jwks.json`)).json();
+    const claims = verifyJwt(sent[0].token, jwks, { issuer: own, audience: "cndctr" });
+    assert.equal(claims.sub, sub);
+    assert.equal(claims.nonce, undefined);
+    assert.ok(Object.hasOwn(claims.events, "urn:infinitum:event:account-deleted"));
+    up = true;
+    await service._internal.deliverNotices();
+    assert.deepEqual(stored(), []);
+  } finally { service.server.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a client's back-channel logout address is checked at start-up", () => {
+  const client = { client_id: "a", type: "public", redirect_uris: [VEIL_CB] };
+  assert.doesNotThrow(() => checkClients([{ ...client, backchannel_logout_uri: "https://a.example/auth/backchannel-logout" }]));
+  for (const bad of ["ftp://a.example/", "not an address", "", ["https://a.example/"]]) {
+    assert.throws(() => checkClients([{ ...client, backchannel_logout_uri: bad }]), /backchannel_logout_uri/);
+  }
+});
+
+test("changing the password signs the account out of the apps, keeps their tasks, and a new sign-in works", async () => {
+  const p = await freePort(), appPort = await freePort();
+  const own = `http://localhost:${p}`, appUrl = `http://localhost:${appPort}`;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cid-epoch-")), appData = fs.mkdtempSync(path.join(os.tmpdir(), "cid-epoch-app-"));
+  const service = createCumulusID({ issuer: own, dataDir: dir, clients: [
+    { client_id: "cndctr", name: "/CNDCTR/", type: "confidential", secret: "s3cret-for-tests-only", redirect_uris: [`${appUrl}/auth/callback`],
+      backchannel_logout_uri: `${appUrl}/auth/backchannel-logout` },
+  ] });
+  await new Promise(r => service.server.listen(p, "127.0.0.1", r));
+  const app = createConductor({ publicUrl: appUrl, issuer: own, clientSecret: "s3cret-for-tests-only", dataDir: appData, tickMs: 0 });
+  await listen(app.server, appPort);
+  const stored = () => JSON.parse(fs.readFileSync(path.join(dir, "users.json"), "utf8"));
+  try {
+    const b = browser();
+    const form = await (await b.go(`${own}/register`)).text();
+    const password = "correct horse battery";
+    await b.post(`${own}/register`, { csrf: b.field(form, "csrf"), name: "Ada", email: "epoch@example.com", password, confirm: password });
+    const appSignIn = async () => {
+      const toCid = await b.go(`${appUrl}/auth/login`);
+      const back = await b.go(toCid.headers.get("location"));
+      assert.equal((await b.go(back.headers.get("location"))).status, 303);
+      return b.jar.get("app_session_cndctr");
+    };
+    const me = async session => (await (await fetch(`${appUrl}/api/me`, { headers: { Cookie: `app_session_cndctr=${session}` } })).json()).user;
+    const before = await appSignIn();
+    const { sub } = await me(before);
+    await app.run(app.account(sub), "every day at 9 remind me to stretch");
+
+    const page = await (await b.go(`${own}/password`)).text();
+    assert.match(page, /apps are told to sign you out/);
+    const next = "a brand new passphrase";
+    assert.equal((await b.post(`${own}/password`, { csrf: b.field(page, "csrf"), current: password, password: next, confirm: next })).status, 200);
+    await service._internal.deliverNotices();
+    assert.deepEqual(Object.values(stored().notices), []);
+    assert.equal(await me(before), null);
+    assert.equal(app.account(sub).tasks.length, 1);
+
+    const after = await appSignIn();
+    assert.equal((await me(after)).sub, sub);
+    assert.equal(await me(before), null);
+  } finally {
+    service.server.close(); app.server.close(); app.stop();
+    fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(appData, { recursive: true, force: true });
+  }
+});
+
+test("a password-change notice is given up on once no app session from before can be left", async () => {
+  const p = await freePort(), own = `http://localhost:${p}`, dir = fs.mkdtempSync(path.join(os.tmpdir(), "cid-old-notice-"));
+  const hour = 60 * 60 * 1000;
+  fs.writeFileSync(path.join(dir, "users.json"), JSON.stringify({ users: {}, notices: {
+    stale: { sub: "a", clientId: "cndctr", at: Date.now() - 14 * hour, epoch: 1 },
+    fresh: { sub: "b", clientId: "cndctr", at: Date.now() - hour, epoch: 1 },
+    deletion: { sub: "c", clientId: "cndctr", at: Date.now() - 14 * hour },
+  } }));
+  const sent = [];
+  const service = createCumulusID({ issuer: own, dataDir: dir, log: { warn() {}, error() {} },
+    fetchImpl: async (uri, init) => {
+      sent.push(new URLSearchParams(init.body).get("logout_token"));
+      return new Response(null, { status: 503 });
+    },
+    clients: [{ client_id: "cndctr", name: "/CNDCTR/", type: "confidential", secret: "s3cret-for-tests-only", redirect_uris: [APP_CB],
+      backchannel_logout_uri: "http://localhost:9998/auth/backchannel-logout" }] });
+  try {
+    await service._internal.deliverNotices();
+    const left = JSON.parse(fs.readFileSync(path.join(dir, "users.json"), "utf8")).notices;
+    assert.deepEqual(Object.keys(left).sort(), ["deletion", "fresh"]);
+    assert.equal(sent.length, 2);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

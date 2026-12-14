@@ -12,7 +12,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "../../..");
 const { createScalvs, cleanMessages, askModel, tokenMatches, createRateLimiter, clientKey } = await import(url.pathToFileURL(path.join(root, "apps/scalvs/server.mjs")).href);
 const { createConductor } = await import(url.pathToFileURL(path.join(root, "apps/cndctr/server.mjs")).href);
-const { listen } = await import(url.pathToFileURL(path.join(root, "infinitum-common/http.mjs")).href);
+const { listen, signer } = await import(url.pathToFileURL(path.join(root, "infinitum-common/http.mjs")).href);
+const { signJwt } = await import(url.pathToFileURL(path.join(root, "infinitum-common/jwt.mjs")).href);
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "app-"));
 
@@ -718,4 +719,100 @@ test("\"delete note 2\" deletes the note listed as 2, even after newer notes arr
   assert.match(await c.run(acct, "delete note 9"), /There's no note 9/);
   assert.match(await c.run(acct, "delete note 0"), /There's no note 0/);
   assert.equal(await c.run(acct, "notes"), "1. fourth\n2. third");
+});
+
+test("a signed deletion notice signs the account out and cancels its /CNDCTR/ tasks; others are refused", async () => {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const key = { privateKey, kid: "k1" };
+  const jwks = { keys: [{ ...publicKey.export({ format: "jwk" }), kid: "k1", alg: "RS256", use: "sig" }] };
+  const issuer = "http://cid.test", dataDir = tmp();
+  const make = () => createConductor({ publicUrl: "http://localhost:1", issuer, clientSecret: "x", dataDir, tickMs: 0,
+    fetchImpl: async () => ({ ok: true, json: async () => jwks }) });
+  const conductor = make();
+  const sub = "user-1";
+  const acct = conductor.account(sub);
+  await conductor.run(acct, "every day at 9 remind me to stretch");
+  await conductor.run(acct, "note keep me");
+  await conductor.run(conductor.account("user-2"), "every day at 9 remind me to stretch");
+  const secret = fs.readFileSync(path.join(dataDir, "cookie-secret"), "utf8").trim();
+  const session = signer(secret).sign({ typ: "app_session", sub, name: "Ada", email: "", exp: Date.now() + 60_000 });
+  const port = await listen(conductor.server, 0);
+  const base = `http://127.0.0.1:${port}`;
+  const me = async () => (await (await fetch(`${base}/api/me`, { headers: { Cookie: `app_session_cndctr=${session}` } })).json()).user;
+  const now = Math.floor(Date.now() / 1000);
+  const events = { "http://schemas.openid.net/event/backchannel-logout": {}, "urn:infinitum:event:account-deleted": {} };
+  const claims = { iss: issuer, aud: "cndctr", sub, iat: now, exp: now + 120, events };
+  const post = token => fetch(`${base}/auth/backchannel-logout`, { method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ logout_token: token }).toString() });
+  try {
+    assert.equal((await me()).sub, sub);
+    const other = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey;
+    const bad = [
+      "", "not.a.token",
+      signJwt(claims, { privateKey: other, kid: "k1" }),
+      signJwt({ ...claims, aud: "scalvs" }, key),
+      signJwt({ ...claims, iss: "http://evil.test" }, key),
+      signJwt({ ...claims, exp: now - 600 }, key),
+      signJwt({ ...claims, nonce: "n" }, key),
+      signJwt({ ...claims, events: undefined }, key),
+      signJwt({ ...claims, sub: undefined }, key),
+    ];
+    for (const token of bad) assert.equal((await post(token)).status, 400);
+    assert.equal(conductor.account(sub).tasks.length, 1);
+    assert.equal((await me()).sub, sub);
+
+    assert.equal((await post(signJwt(claims, key))).status, 200);
+    assert.equal(await me(), null);
+    const saved = JSON.parse(fs.readFileSync(path.join(dataDir, "accounts.json"), "utf8")).accounts;
+    assert.equal(saved[sub].tasks.length, 0);
+    assert.equal(saved[sub].notes.length, 1);
+    assert.equal(saved["user-2"].tasks.length, 1);
+  } finally { conductor.server.close(); }
+
+  // Remembered across a restart.
+  const again = make();
+  const p2 = await listen(again.server, 0);
+  try {
+    const r = await (await fetch(`http://127.0.0.1:${p2}/api/me`, { headers: { Cookie: `app_session_cndctr=${session}` } })).json();
+    assert.equal(r.user, null);
+  } finally { again.server.close(); }
+});
+
+test("a password-change notice ends only older sessions, is remembered, and cancels nothing", async () => {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const key = { privateKey, kid: "k1" };
+  const jwks = { keys: [{ ...publicKey.export({ format: "jwk" }), kid: "k1", alg: "RS256", use: "sig" }] };
+  const issuer = "http://cid.test", dataDir = tmp(), sub = "user-1";
+  // A file written before password changes were recorded.
+  fs.writeFileSync(path.join(dataDir, "deleted-accounts.json"), JSON.stringify({ subs: {} }));
+  const make = () => createConductor({ publicUrl: "http://localhost:1", issuer, clientSecret: "x", dataDir, tickMs: 0,
+    fetchImpl: async () => ({ ok: true, json: async () => jwks }) });
+  const service = make();
+  await service.run(service.account(sub), "every day at 9 remind me to stretch");
+  const secret = fs.readFileSync(path.join(dataDir, "cookie-secret"), "utf8").trim();
+  const session = epoch => signer(secret).sign({ typ: "app_session", sub, name: "", email: "", exp: Date.now() + 60_000,
+                                                 ...(epoch === undefined ? {} : { epoch }) });
+  const port = await listen(service.server, 0);
+  const me = async (p, s) => (await (await fetch(`http://127.0.0.1:${p}/api/me`, { headers: { Cookie: `app_session_cndctr=${s}` } })).json()).user;
+  const now = Math.floor(Date.now() / 1000);
+  const post = epoch => fetch(`http://127.0.0.1:${port}/auth/backchannel-logout`, { method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ logout_token: signJwt({ iss: issuer, aud: "cndctr", sub, iat: now, exp: now + 120,
+      events: { "http://schemas.openid.net/event/backchannel-logout": {} }, "urn:infinitum:session_epoch": epoch }, key) }).toString() });
+  try {
+    for (const bad of [undefined, 0, "2", 1.5]) assert.equal((await post(bad)).status, 400, String(bad));
+    assert.equal((await me(port, session())).sub, sub);
+    assert.equal((await post(2)).status, 200);
+    assert.equal((await post(1)).status, 200);             // delivered late: doesn't lower the bar
+    for (const old of [undefined, 1]) assert.equal(await me(port, session(old)), null, String(old));
+    assert.equal((await me(port, session(2))).sub, sub);
+    assert.equal(service.account(sub).tasks.length, 1);
+  } finally { service.server.close(); }
+
+  const again = make();
+  const p2 = await listen(again.server, 0);
+  try {
+    assert.equal(await me(p2, session(1)), null);
+    assert.equal((await me(p2, session(2))).sub, sub);
+  } finally { again.server.close(); }
 });
