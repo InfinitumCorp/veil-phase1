@@ -197,3 +197,11 @@ test("weeks are calendar weeks, keeping the clock time across a DST change", () 
   const before = Date.UTC(2026, 9, 30, 13, 0);              // Fri 09:00, clocks go back 1 Nov
   assert.equal(local(C.parseCommand("in 1w note x", before, ny).schedule.at, ny), "2026-11-6 9:00 friday");
 });
+
+test("deleting a note is its own command, apart from cancelling a task", () => {
+    assert.deepEqual(C.parseCommand("delete note 2", NOW, TZ), { kind: "delete-note", n: 2 });
+  assert.deepEqual(C.parseCommand("Remove note #3", NOW, TZ), { kind: "delete-note", n: 3 });
+  assert.deepEqual(C.parseCommand("delete 2", NOW, TZ), { kind: "cancel", n: 2 });
+  assert.equal(C.parseCommand("note delete note 2", NOW, TZ).action.type, "note");
+  assert.equal(C.parseCommand("every day delete note 1", NOW, TZ).kind, "error");
+});
