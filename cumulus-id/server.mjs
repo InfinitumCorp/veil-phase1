@@ -10,8 +10,8 @@
 //   GET|POST /password                       change the password
 //   GET  /                                   account page
 //
-// When an account is deleted, each client with a backchannel_logout_uri is sent
-// a signed logout token (OpenID Connect Back-Channel Logout 1.0).
+// When an account is deleted or its password changes, each client with a
+// backchannel_logout_uri is sent a signed logout token (OpenID Connect Back-Channel Logout 1.0).
 //
 // Security choices:
 //  - Passwords are hashed with scrypt; the plain password is never stored.
@@ -31,7 +31,8 @@
 //  - Behind a reverse proxy set CID_TRUST_PROXY=1, or everyone shares the
 //    proxy's address limits.
 //  - Changing the password needs the current one (rate-limited like sign-in)
-//    and ends the account's other sessions, codes and access tokens.
+//    and ends the account's other sessions, codes and access tokens, and tells
+//    the apps to end theirs.
 //  - At most MAX_PASSWORD_WORK password checks and hashes queue at once;
 //    past that, sign-in and sign-up answer 503 (busy) instead of waiting.
 //  - Pages cannot be framed, except by origins listed in frameAncestors
@@ -43,7 +44,7 @@ import {
   createApp, html, json, redirect, send, cookie, readBody, escapeHtml, DEFAULT_CSP,
   signer, persistentSecret, jsonStore, randomToken, listen, runMain, clientAddress, addressBucket, hostCookieName,
 } from "../infinitum-common/http.mjs";
-import { loadSigningKey, signJwt, LOGOUT_EVENT, DELETED_EVENT } from "../infinitum-common/jwt.mjs";
+import { loadSigningKey, signJwt, LOGOUT_EVENT, DELETED_EVENT, SESSION_EPOCH } from "../infinitum-common/jwt.mjs";
 import { createAtRest } from "../infinitum-common/store.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -73,6 +74,8 @@ const SWEEP_INTERVAL_MS = 60 * 1000;
 // NOTICE_TIMEOUT_MS, and an app that stays unreachable is tried for NOTICE_TTL_MS.
 const NOTICE_TIMEOUT_MS = 10 * 1000;
 const NOTICE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// A password-change notice only ends app sessions, and those last 12 hours.
+const SESSION_NOTICE_TTL_MS = 13 * 60 * 60 * 1000;
 
 // ---- passwords -----------------------------------------------------------
 
@@ -216,7 +219,7 @@ export function checkClients(clients) {
  * clients: [{ client_id, name, type: "public"|"confidential", secret?,
  *             redirect_uris: [...], post_logout_redirect_uris?: [...],
  *             allowed_origins?: [...],     // CORS for the token endpoint
- *             backchannel_logout_uri? }]   // told when an account is deleted
+ *             backchannel_logout_uri? }]   // told of deletions and password changes
  */
 export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'none'", secure = issuer.startsWith("https:"), demoBanner = false,
                                   maxPasswordWork = MAX_PASSWORD_WORK, maxSignups = MAX_SIGNUPS,
@@ -238,8 +241,9 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
   if (!table || typeof table !== "object" || Array.isArray(table)) {
     throw new Error(`${path.join(dataDir, "users.json")}: "users" is not an object; restore it from backup`);
   }
-  // Deletion notices not yet accepted by their app: id -> { sub, clientId, at }.
-  // Kept with the accounts, so one save both deletes an account and queues
+  // Notices not yet accepted by their app: id -> { sub, clientId, at, epoch? };
+  // with an epoch the password changed, without one the account was deleted.
+  // Kept with the accounts, so one save both makes the change and queues
   // them. They hold no name or email.
   if (store.get().notices === undefined) store.get().notices = {};
   const notices = store.get().notices;
@@ -287,15 +291,18 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     }
   }
 
-  // ---- deletion notices ----
+  // ---- logout notices ----
   async function sendNotice(id, notice) {
     const uri = clientById.get(notice?.clientId)?.backchannel_logout_uri;
     // Unsendable (app no longer registered, damaged entry) or too old.
-    if (!uri || typeof notice.sub !== "string" || !(Date.now() - notice.at < NOTICE_TTL_MS)) return true;
+    const deletion = notice?.epoch === undefined;
+    const ttl = deletion ? NOTICE_TTL_MS : SESSION_NOTICE_TTL_MS;
+    if (!uri || typeof notice.sub !== "string" || !(Date.now() - notice.at < ttl)) return true;
     const now = Math.floor(Date.now() / 1000);
     const token = signJwt({
       iss: issuer, sub: notice.sub, aud: notice.clientId, iat: now, exp: now + 120, jti: id,
-      events: { [LOGOUT_EVENT]: {}, [DELETED_EVENT]: {} },
+      events: { [LOGOUT_EVENT]: {}, ...(deletion ? { [DELETED_EVENT]: {} } : {}) },
+      ...(deletion ? {} : { [SESSION_EPOCH]: notice.epoch }),
     }, key);
     try {
       const r = await fetchImpl(uri, {
@@ -305,9 +312,9 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       });
       await r.body?.cancel();
       if (r.ok) return true;
-      log.warn?.(`[cumulus-id] ${notice.clientId} refused a deletion notice (${r.status}); will retry`);
+      log.warn?.(`[cumulus-id] ${notice.clientId} refused a logout notice (${r.status}); will retry`);
     } catch (err) {
-      log.warn?.(`[cumulus-id] ${notice.clientId} couldn't be told of a deletion (${err?.message || err}); will retry`);
+      log.warn?.(`[cumulus-id] ${notice.clientId} couldn't be sent a logout notice (${err?.message || err}); will retry`);
     }
     return false;
   }
@@ -321,11 +328,17 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       if (!sent.length) return;
       for (const id of sent) delete notices[id];
       store.save();
-    }).catch(err => log.error?.("[cumulus-id] deletion notices:", err?.message || err));
+    }).catch(err => log.error?.("[cumulus-id] logout notices:", err?.message || err));
     return delivery;
   }
 
   const users = () => store.get().users;
+  // One notice for every client that wants them; returns their ids.
+  const queueNotices = (sub, extra = {}) => clients.filter(c => c.backchannel_logout_uri).map(c => {
+    const id = randomToken(16);
+    notices[id] = { sub, clientId: c.client_id, at: Date.now(), ...extra };
+    return id;
+  });
   // Sealed fields are opened on the way out; legacy plaintext passes through.
   const viewUser = u => u && ({ ...u,
     name: atRest.open("account-name", u.id, u.name),
@@ -535,7 +548,8 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     const c = csrf(ctx);
     const [body] = layout("Change password", `
       <h1>Change password</h1>
-      <p class="lede">You'll be signed out of Cumulus://ID everywhere else.</p>
+      <p class="lede">You'll be signed out of Cumulus://ID everywhere else${
+        clients.some(c => c.backchannel_logout_uri) ? ", and Infinitum apps are told to sign you out" : ""}.</p>
       ${errors.length ? `<ul class="error" role="alert">${errors.map(e => `<li>${escapeHtml(e)}</li>`).join("")}</ul>` : ""}
       <form method="post" action="/password">
         <input type="hidden" name="csrf" value="${c.token}">
@@ -748,15 +762,21 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       if (!hash || record.password !== old || users()[user.id] !== record) {
         return passwordPage(res, ctx, { errors: ["Your current password isn't right."], status: 401 });
       }
+      const epoch = record.sessionEpoch;
       record.password = hash;
+      record.sessionEpoch = (Number.isSafeInteger(epoch) ? epoch : 0) + 1;
+      const queued = queueNotices(user.id, { epoch: record.sessionEpoch });
       try {
         store.save();
       } catch (err) {
         record.password = old;                      // not on disk, so unchanged
+        record.sessionEpoch = epoch;
+        for (const id of queued) delete notices[id];
         throw err;
       }
       failures.delete(user.email);
       revokeAccount(user.id);
+      deliverNotices();
       const [page] = layout("Password changed", `<h1>Password changed</h1><p>Use the new password the next time you sign in.</p><p><a class="button" href="/">Your account</a></p>`);
       html(res, 200, page, { "Set-Cookie": startSession(res, user.id, ctx) });
     } },
@@ -782,11 +802,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
         return deletePage(res, ctx, { errors: ["Your password isn't right."], status: 401 });
       }
       delete users()[user.id];
-      const queued = clients.filter(c => c.backchannel_logout_uri).map(c => {
-        const id = randomToken(16);
-        notices[id] = { sub: user.id, clientId: c.client_id, at: Date.now() };
-        return id;
-      });
+      const queued = queueNotices(user.id);
       try {
         store.save();
       } catch (err) {
@@ -849,6 +865,7 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       const idToken = signJwt({
         iss: issuer, sub: user.id, aud: client.client_id, iat: now, exp: now + TOKEN_TTL_S, auth_time: entry.authTime,
         ...(entry.nonce ? { nonce: entry.nonce } : {}),
+        ...(user.sessionEpoch ? { [SESSION_EPOCH]: user.sessionEpoch } : {}),
         ...(scopes.includes("profile") ? { name: user.name } : {}),
         ...(scopes.includes("email") ? { email: user.email } : {}),
       }, key);

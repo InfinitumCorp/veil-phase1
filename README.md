@@ -57,7 +57,7 @@ Needs Node 22 or newer and nothing else. In the prototype:
   `SCALVS_URL`, `CNDCTR_URL`) sends `Strict-Transport-Security` for a year, so
   browsers stop using plain http for that host name (all its ports). Its cookies are
   named `__Host-…`, so a sibling subdomain can't plant a session or form token.
-- **Change password:** on the Cumulus://ID account page; it ends that account's other Cumulus://ID sessions and tokens (apps already signed in keep their own session for up to 12 hours).
+- **Change password:** on the Cumulus://ID account page; it ends that account's other Cumulus://ID sessions and tokens. Apps with a `backchannel_logout_uri` (below) are told to sign the account out (retried for 13 hours while Cumulus://ID is in use; `/CNDCTR/` tasks keep running); other apps keep their session for up to 12 hours.
 - **Delete account:** on the Cumulus://ID account page, confirmed with the password. It removes the
   name, email and password hash and ends that account's Cumulus://ID sessions and tokens. A client
   registered in `CID_CLIENTS` with a `backchannel_logout_uri` (for the Infinitum apps,

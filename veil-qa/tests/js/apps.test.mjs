@@ -777,3 +777,42 @@ test("a signed deletion notice signs the account out and cancels its /CNDCTR/ ta
     assert.equal(r.user, null);
   } finally { again.server.close(); }
 });
+
+test("a password-change notice ends only older sessions, is remembered, and cancels nothing", async () => {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const key = { privateKey, kid: "k1" };
+  const jwks = { keys: [{ ...publicKey.export({ format: "jwk" }), kid: "k1", alg: "RS256", use: "sig" }] };
+  const issuer = "http://cid.test", dataDir = tmp(), sub = "user-1";
+  // A file written before password changes were recorded.
+  fs.writeFileSync(path.join(dataDir, "deleted-accounts.json"), JSON.stringify({ subs: {} }));
+  const make = () => createConductor({ publicUrl: "http://localhost:1", issuer, clientSecret: "x", dataDir, tickMs: 0,
+    fetchImpl: async () => ({ ok: true, json: async () => jwks }) });
+  const service = make();
+  await service.run(service.account(sub), "every day at 9 remind me to stretch");
+  const secret = fs.readFileSync(path.join(dataDir, "cookie-secret"), "utf8").trim();
+  const session = epoch => signer(secret).sign({ typ: "app_session", sub, name: "", email: "", exp: Date.now() + 60_000,
+                                                 ...(epoch === undefined ? {} : { epoch }) });
+  const port = await listen(service.server, 0);
+  const me = async (p, s) => (await (await fetch(`http://127.0.0.1:${p}/api/me`, { headers: { Cookie: `app_session_cndctr=${s}` } })).json()).user;
+  const now = Math.floor(Date.now() / 1000);
+  const post = epoch => fetch(`http://127.0.0.1:${port}/auth/backchannel-logout`, { method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ logout_token: signJwt({ iss: issuer, aud: "cndctr", sub, iat: now, exp: now + 120,
+      events: { "http://schemas.openid.net/event/backchannel-logout": {} }, "urn:infinitum:session_epoch": epoch }, key) }).toString() });
+  try {
+    for (const bad of [undefined, 0, "2", 1.5]) assert.equal((await post(bad)).status, 400, String(bad));
+    assert.equal((await me(port, session())).sub, sub);
+    assert.equal((await post(2)).status, 200);
+    assert.equal((await post(1)).status, 200);             // delivered late: doesn't lower the bar
+    for (const old of [undefined, 1]) assert.equal(await me(port, session(old)), null, String(old));
+    assert.equal((await me(port, session(2))).sub, sub);
+    assert.equal(service.account(sub).tasks.length, 1);
+  } finally { service.server.close(); }
+
+  const again = make();
+  const p2 = await listen(again.server, 0);
+  try {
+    assert.equal(await me(p2, session(1)), null);
+    assert.equal((await me(p2, session(2))).sub, sub);
+  } finally { again.server.close(); }
+});

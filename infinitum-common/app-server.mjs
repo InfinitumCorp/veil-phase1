@@ -18,7 +18,7 @@ export function createInfinitumApp({ name, publicUrl, issuer, clientId, clientSe
   const auth = cidClient({
     issuer, clientId, clientSecret, redirectUri: `${publicUrl}/auth/callback`,
     secret: persistentSecret(dataDir, "cookie-secret"), secure: publicUrl.startsWith("https:"), fetchImpl,
-    deleted: deletedAccounts(path.join(dataDir, "deleted-accounts.json")), onAccountDeleted,
+    revoked: revocations(path.join(dataDir, "deleted-accounts.json")), onAccountDeleted,
   });
   const all = [
     { method: "GET", path: "/", handler: (req, res) => serveStatic(res, staticDir, "index.html") },
@@ -34,20 +34,30 @@ export function createInfinitumApp({ name, publicUrl, issuer, clientId, clientSe
   return { server, auth };
 }
 
-// Longer than an app session lasts: after this no session for the account is
-// left, so its id need not be remembered.
-const DELETED_KEEP_MS = 13 * 60 * 60 * 1000;
+// Longer than an app session lasts: after this no session from before is
+// left, so it need not be remembered.
+const REVOKED_KEEP_MS = 13 * 60 * 60 * 1000;
 
-/** Deleted accounts' ids, on disk so a restart doesn't revive their sessions. */
-function deletedAccounts(file) {
-  const store = jsonStore(file, { subs: {} });
-  const subs = () => store.get().subs;
+/**
+ * Deleted accounts, and the session number each password change requires, on
+ * disk so a restart doesn't revive the sessions they ended.
+ */
+function revocations(file) {
+  const store = jsonStore(file, { subs: {}, epochs: {} });
+  store.get().epochs ??= {};                       // a file from before password changes
+  const { subs, epochs } = store.get();
+  const own = (table, sub) => (Object.hasOwn(table, sub) ? table[sub] : undefined);
+  const put = (table, sub, value) => {
+    for (const t of [subs, epochs]) {
+      for (const [k, v] of Object.entries(t)) if (Date.now() - (v?.at ?? v) >= REVOKED_KEEP_MS) delete t[k];
+    }
+    Object.defineProperty(table, sub, { value, enumerable: true, writable: true, configurable: true });
+    store.save();
+  };
   return {
-    has: sub => Object.hasOwn(subs(), sub),
-    add(sub) {
-      for (const [k, at] of Object.entries(subs())) if (Date.now() - at >= DELETED_KEEP_MS) delete subs()[k];
-      Object.defineProperty(subs(), sub, { value: Date.now(), enumerable: true, writable: true, configurable: true });
-      store.save();
-    },
+    isDeleted: sub => Object.hasOwn(subs, sub),
+    delete: sub => put(subs, sub, Date.now()),
+    epoch: sub => own(epochs, sub)?.epoch || 0,
+    endBefore: (sub, epoch) => put(epochs, sub, { epoch: Math.max(epoch, own(epochs, sub)?.epoch || 0), at: Date.now() }),
   };
 }

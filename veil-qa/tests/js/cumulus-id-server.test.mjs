@@ -13,6 +13,8 @@ import url from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "../../..");
 const { createCumulusID, validateRegistration, hashPassword, checkPassword, hashPasswordAsync, checkPasswordAsync, checkClients } = await import(url.pathToFileURL(path.join(root, "cumulus-id/server.mjs")).href);
+const { createConductor } = await import(url.pathToFileURL(path.join(root, "apps/cndctr/server.mjs")).href);
+const { listen } = await import(url.pathToFileURL(path.join(root, "infinitum-common/http.mjs")).href);
 const { CumulusID } = await import(url.pathToFileURL(path.join(root, "veil-browser/src/VeilCumulusID.sys.mjs")).href);
 const { verifyJwt } = await import(url.pathToFileURL(path.join(root, "infinitum-common/jwt.mjs")).href);
 
@@ -1066,4 +1068,74 @@ test("a client's back-channel logout address is checked at start-up", () => {
   for (const bad of ["ftp://a.example/", "not an address", "", ["https://a.example/"]]) {
     assert.throws(() => checkClients([{ ...client, backchannel_logout_uri: bad }]), /backchannel_logout_uri/);
   }
+});
+
+test("changing the password signs the account out of the apps, keeps their tasks, and a new sign-in works", async () => {
+  const p = await freePort(), appPort = await freePort();
+  const own = `http://localhost:${p}`, appUrl = `http://localhost:${appPort}`;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cid-epoch-")), appData = fs.mkdtempSync(path.join(os.tmpdir(), "cid-epoch-app-"));
+  const service = createCumulusID({ issuer: own, dataDir: dir, clients: [
+    { client_id: "cndctr", name: "/CNDCTR/", type: "confidential", secret: "s3cret-for-tests-only", redirect_uris: [`${appUrl}/auth/callback`],
+      backchannel_logout_uri: `${appUrl}/auth/backchannel-logout` },
+  ] });
+  await new Promise(r => service.server.listen(p, "127.0.0.1", r));
+  const app = createConductor({ publicUrl: appUrl, issuer: own, clientSecret: "s3cret-for-tests-only", dataDir: appData, tickMs: 0 });
+  await listen(app.server, appPort);
+  const stored = () => JSON.parse(fs.readFileSync(path.join(dir, "users.json"), "utf8"));
+  try {
+    const b = browser();
+    const form = await (await b.go(`${own}/register`)).text();
+    const password = "correct horse battery";
+    await b.post(`${own}/register`, { csrf: b.field(form, "csrf"), name: "Ada", email: "epoch@example.com", password, confirm: password });
+    const appSignIn = async () => {
+      const toCid = await b.go(`${appUrl}/auth/login`);
+      const back = await b.go(toCid.headers.get("location"));
+      assert.equal((await b.go(back.headers.get("location"))).status, 303);
+      return b.jar.get("app_session_cndctr");
+    };
+    const me = async session => (await (await fetch(`${appUrl}/api/me`, { headers: { Cookie: `app_session_cndctr=${session}` } })).json()).user;
+    const before = await appSignIn();
+    const { sub } = await me(before);
+    await app.run(app.account(sub), "every day at 9 remind me to stretch");
+
+    const page = await (await b.go(`${own}/password`)).text();
+    assert.match(page, /apps are told to sign you out/);
+    const next = "a brand new passphrase";
+    assert.equal((await b.post(`${own}/password`, { csrf: b.field(page, "csrf"), current: password, password: next, confirm: next })).status, 200);
+    await service._internal.deliverNotices();
+    assert.deepEqual(Object.values(stored().notices), []);
+    assert.equal(await me(before), null);
+    assert.equal(app.account(sub).tasks.length, 1);
+
+    const after = await appSignIn();
+    assert.equal((await me(after)).sub, sub);
+    assert.equal(await me(before), null);
+  } finally {
+    service.server.close(); app.server.close(); app.stop();
+    fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(appData, { recursive: true, force: true });
+  }
+});
+
+test("a password-change notice is given up on once no app session from before can be left", async () => {
+  const p = await freePort(), own = `http://localhost:${p}`, dir = fs.mkdtempSync(path.join(os.tmpdir(), "cid-old-notice-"));
+  const hour = 60 * 60 * 1000;
+  fs.writeFileSync(path.join(dir, "users.json"), JSON.stringify({ users: {}, notices: {
+    stale: { sub: "a", clientId: "cndctr", at: Date.now() - 14 * hour, epoch: 1 },
+    fresh: { sub: "b", clientId: "cndctr", at: Date.now() - hour, epoch: 1 },
+    deletion: { sub: "c", clientId: "cndctr", at: Date.now() - 14 * hour },
+  } }));
+  const sent = [];
+  const service = createCumulusID({ issuer: own, dataDir: dir, log: { warn() {}, error() {} },
+    fetchImpl: async (uri, init) => {
+      sent.push(new URLSearchParams(init.body).get("logout_token"));
+      return new Response(null, { status: 503 });
+    },
+    clients: [{ client_id: "cndctr", name: "/CNDCTR/", type: "confidential", secret: "s3cret-for-tests-only", redirect_uris: [APP_CB],
+      backchannel_logout_uri: "http://localhost:9998/auth/backchannel-logout" }] });
+  try {
+    await service._internal.deliverNotices();
+    const left = JSON.parse(fs.readFileSync(path.join(dir, "users.json"), "utf8")).notices;
+    assert.deepEqual(Object.keys(left).sort(), ["deletion", "fresh"]);
+    assert.equal(sent.length, 2);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
