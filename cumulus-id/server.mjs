@@ -490,6 +490,22 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
     html(res, status, body, c.setCookie ? { "Set-Cookie": c.setCookie } : {});
   }
 
+  function deletePage(res, ctx, { errors = [], status = 200 } = {}) {
+    const c = csrf(ctx);
+    const [body] = layout("Delete account", `
+      <h1>Delete your account?</h1>
+      <p class="lede">Your Cumulus://ID, with its name, email and password, is removed for good.</p>
+      <p>Apps keep what they saved for you, and may stay signed in for up to 12 hours. /CNDCTR/ tasks keep running, so cancel them there first.</p>
+      ${errors.length ? `<ul class="error" role="alert">${errors.map(e => `<li>${escapeHtml(e)}</li>`).join("")}</ul>` : ""}
+      <form method="post" action="/delete-account">
+        <input type="hidden" name="csrf" value="${c.token}">
+        <label>Password<input name="current" type="password" autocomplete="current-password" required></label>
+        <button type="submit">Delete account</button>
+      </form>
+      <p class="alt"><a href="/">Keep my account</a></p>`);
+    html(res, status, body, c.setCookie ? { "Set-Cookie": c.setCookie } : {});
+  }
+
   // Whoever had the old password may hold a session, an unused code or an
   // access token: all of them end with it.
   function revokeAccount(sub) {
@@ -593,7 +609,9 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       const hash = found ? found.password : DUMMY_HASH;
       // The record is compared again afterwards: a password changed while this
       // one was being checked must not still open a session.
-      const ok = await passwordJob(() => checkPasswordAsync(String(body.password || ""), hash)) && found?.password === hash;
+      // An account deleted meanwhile doesn't open one either.
+      const ok = await passwordJob(() => checkPasswordAsync(String(body.password || ""), hash))
+        && found?.password === hash && users()[found.id] === found;
       if (!ok) {
         return signInPage(res, ctx, { req: body.req, email, appName, status: 401, error: "That email and password don't match." });
       }
@@ -664,8 +682,9 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       const record = users()[user.id];
       const old = record.password;
       const hash = await passwordJob(async () => await checkPasswordAsync(current, old) ? hashPasswordAsync(next) : null);
-      // record.password moved on: another change finished first.
-      if (!hash || record.password !== old) {
+      // record.password moved on: another change finished first. The record
+      // itself is gone if the account was deleted meanwhile.
+      if (!hash || record.password !== old || users()[user.id] !== record) {
         return passwordPage(res, ctx, { errors: ["Your current password isn't right."], status: 401 });
       }
       record.password = hash;
@@ -679,6 +698,39 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       revokeAccount(user.id);
       const [page] = layout("Password changed", `<h1>Password changed</h1><p>Use the new password the next time you sign in.</p><p><a class="button" href="/">Your account</a></p>`);
       html(res, 200, page, { "Set-Cookie": startSession(res, user.id, ctx) });
+    } },
+
+    { method: "GET", path: "/delete-account", handler: (req, res, ctx) => currentUser(ctx) ? deletePage(res, ctx) : redirect(res, "/login") },
+    { method: "POST", path: "/delete-account", handler: async (req, res, ctx) => {
+      const body = textFields(await readBody(req));
+      checkCsrf(req, ctx, body);
+      const user = currentUser(ctx);
+      if (!user) return redirect(res, "/login");
+      // A borrowed session alone must not destroy an account, nor be a way to
+      // guess its password: the same limit as sign-in.
+      if (tooManyFailures(user.email)) {
+        return deletePage(res, ctx, { errors: ["Too many attempts for this account. Wait 15 minutes and try again."], status: 429 });
+      }
+      if (passwordBusy()) return deletePage(res, ctx, { errors: [BUSY], status: 503 });
+      failures.get(user.email).push(Date.now());
+      const record = users()[user.id];
+      const old = record.password;
+      const ok = await passwordJob(() => checkPasswordAsync(String(body.current || ""), old));
+      // Changed or deleted while the password was being checked.
+      if (!ok || record.password !== old || users()[user.id] !== record) {
+        return deletePage(res, ctx, { errors: ["Your password isn't right."], status: 401 });
+      }
+      delete users()[user.id];
+      try {
+        store.save();
+      } catch (err) {
+        users()[user.id] = record;                  // not on disk, so not deleted
+        throw err;
+      }
+      failures.delete(user.email);
+      revokeAccount(user.id);
+      const [page] = layout("Account deleted", `<h1>Account deleted</h1><p>Your Cumulus://ID no longer exists.</p><p><a class="button" href="/">Done</a></p>`);
+      html(res, 200, page, { "Set-Cookie": cookie(SID_COOKIE, "", { maxAge: 0, secure }) });
     } },
 
     { method: "OPTIONS", path: "/token", handler: (req, res) => preflight(req, res, "POST", "Content-Type, Accept") },
@@ -766,7 +818,8 @@ export function createCumulusID({ issuer, dataDir, clients, frameAncestors = "'n
       const [body] = user
         ? layout("Your account", `<h1>${escapeHtml(user.name)}</h1><p class="lede">${escapeHtml(user.email)}</p>
             <p>You're signed in to Cumulus://ID. VEIL, SCALVS.ai and /CNDCTR/ use this account.</p>
-            <p><a class="button" href="/logout">Sign out</a> <a class="button quiet" href="/password">Change password</a></p>`)
+            <p><a class="button" href="/logout">Sign out</a> <a class="button quiet" href="/password">Change password</a></p>
+            <p class="alt"><a href="/delete-account">Delete account</a></p>`)
         : layout("Cumulus://ID", `<h1>Cumulus://ID</h1><p class="lede">One account for everything Infinitum.</p>
             <p><a class="button" href="/login">Sign in</a> <a class="button quiet" href="/register">Create account</a></p>`);
       html(res, 200, body);

@@ -948,3 +948,73 @@ test("on an https issuer the cookies are host-only and plain-named ones are igno
   assert.ok(out.headers.getSetCookie().some(c => /^__Host-cid_sid=;.*Max-Age=0.*; Secure/.test(c)));
   assert.equal(own._internal.sessions.has(sid), false);
 });
+
+const deleteAccount = async (b, current) => {
+  const page = await (await b.go(`${issuer}/delete-account`)).text();
+  return b.post(`${issuer}/delete-account`, { csrf: b.field(page, "csrf"), current });
+};
+
+test("deleting the account removes it from disk and ends its sessions, codes and tokens", async () => {
+  const email = "leaving@example.com", password = "correct horse battery";
+  const mine = browser();
+  await register(mine, { email });
+  const other = (await signIn(email, password)).b;
+  const sid = mine.jar.get("cid_sid");
+  const sub = _internal.sessions.get(sid).sub;
+  _internal.accessTokens.set("tok-leave", { sub, clientId: "scalvs", scope: "openid", exp: Date.now() + 60000 });
+  _internal.codes.set("code-leave", { sub, exp: Date.now() + 60000 });
+  assert.match(await (await mine.go(`${issuer}/`)).text(), /href="\/delete-account"/);
+
+  const r = await deleteAccount(mine, password);
+  assert.equal(r.status, 200);
+  assert.match(await r.text(), /Account deleted/);
+  assert.equal(mine.jar.get("cid_sid"), undefined);
+  assert.equal(Object.hasOwn(_internal.users(), sub), false);
+  assert.equal(Object.hasOwn(JSON.parse(fs.readFileSync(path.join(dataDir, "users.json"), "utf8")).users, sub), false);
+  assert.equal(_internal.sessions.has(sid), false);
+  assert.equal(_internal.sessions.has(other.jar.get("cid_sid")), false);
+  assert.equal(_internal.accessTokens.has("tok-leave"), false);
+  assert.equal(_internal.codes.has("code-leave"), false);
+  assert.equal((await signIn(email, password)).status, 401);
+  // The address is free again, for a new account with a new subject.
+  const again = browser();
+  assert.equal((await register(again, { email })).status, 303);
+  assert.notEqual(_internal.sessions.get(again.jar.get("cid_sid")).sub, sub);
+});
+
+test("deleting the account needs a session, a CSRF token, the password and this site's form", async () => {
+  const anon = browser();
+  const gate = await anon.go(`${issuer}/delete-account`);
+  assert.equal(gate.status, 303);
+  assert.equal(gate.headers.get("location"), "/login");
+
+  const email = "staying@example.com", password = "correct horse battery";
+  const b = browser();
+  await register(b, { email });
+  const sub = _internal.sessions.get(b.jar.get("cid_sid")).sub;
+  assert.equal((await b.post(`${issuer}/delete-account`, { current: password, csrf: "x".repeat(32) })).status, 400);
+  const csrf = b.jar.get("cid_csrf");
+  const sibling = await b.go(`${issuer}/delete-account`, { method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-site" },
+    body: new URLSearchParams({ csrf, current: password }).toString() });
+  assert.equal(sibling.status, 400);
+  for (let i = 0; i < 5; i++) assert.equal((await deleteAccount(b, "wrong password here")).status, 401);
+  assert.equal((await deleteAccount(b, password)).status, 429);
+  assert.ok(Object.hasOwn(_internal.users(), sub), "nothing was deleted");
+  _internal.failures.delete(email);
+});
+
+test("a sign-in being checked while the account is deleted opens no session", async () => {
+  const email = "racing@example.com", password = "correct horse battery";
+  const b = browser();
+  await register(b, { email });
+  const sub = _internal.sessions.get(b.jar.get("cid_sid")).sub;
+  const late = browser();
+  const page = await (await late.go(`${issuer}/login`)).text();
+  const pending = late.post(`${issuer}/login`, { csrf: late.field(page, "csrf"), email, password });
+  // The attempt is recorded just before the password check starts.
+  while (!_internal.failures.get(email)?.length) await new Promise(r => setImmediate(r));
+  delete _internal.users()[sub];
+  assert.equal((await pending).status, 401);
+  assert.equal(late.jar.get("cid_sid"), undefined);
+});
