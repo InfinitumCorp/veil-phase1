@@ -142,6 +142,7 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     const accounts = store.get().accounts;
     if (!Object.hasOwn(accounts, sub) || !Array.isArray(accounts[sub]?.tasks)) return;
     accounts[sub].tasks = [];
+    delete accounts[sub].asking;
     store.save();
   }
 
@@ -178,6 +179,39 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
   const trySave = () => {
     try { store.save(); } catch (err) { console.error("[cndctr] couldn't save:", err?.message || err); }
   };
+
+  // A scheduled question stays in its account's `asking` list until its answer
+  // (or error) is logged. A one-off task has already left the task list by
+  // then, so without this a restart while SCALVS.ai was answering lost the
+  // question without a word.
+  const answered = (acct, entry) => {
+    const at = Array.isArray(acct.asking) ? acct.asking.indexOf(entry) : -1;
+    if (at >= 0) acct.asking.splice(at, 1);
+    if (!acct.asking?.length) delete acct.asking;
+  };
+  // At start-up, whatever is still listed was cut off: tell its owner. It is
+  // not asked again, as no task runs twice.
+  function reportUnanswered() {
+    let changed = false;
+    for (const acct of Object.values(store.get().accounts)) {
+      if (!acct || typeof acct !== "object" || !Array.isArray(acct.asking)) continue;
+      if (!Array.isArray(acct.activity)) acct.activity = [];
+      for (const entry of [...acct.asking]) {
+        let question;
+        try { question = openText("task-text", entry.id, entry.text); } catch (err) {
+          // Kept until the right key is back, like a sealed task.
+          if (err?.code === "INF512_OPEN") { console.error("[cndctr] kept an unanswered question:", err.message); continue; }
+        }
+        if (typeof question === "string") {
+          log(acct, `/CNDCTR/ restarted before SCALVS.ai answered, so ask again if you still need it: ${question}`, "error");
+        }
+        answered(acct, entry);
+        changed = true;
+      }
+    }
+    if (changed) trySave();
+  }
+  reportUnanswered();
   async function runDue() {
     const t = now();
     // Take every due task and advance its schedule first, all at once, and
@@ -213,7 +247,13 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
           continue;
         }
         if (task.next === null) acct.tasks = acct.tasks.filter(x => x !== task);
-        due.push({ acct, task });
+        const job = { acct, task };
+        if (task.action.type === "ask") {
+          job.entry = { id: task.id, text: task.action.text };
+          if (!Array.isArray(acct.asking)) acct.asking = [];
+          acct.asking.push(job.entry);
+        }
+        due.push(job);
       }
     }
     if (!due.length) return;
@@ -244,16 +284,24 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
       const refused = [];
       const worker = async () => {
         for (let job = asks.shift(); job; job = asks.shift()) {
-          if (await attempt(job.acct, job.task, { mayRetry: round < RATE_RETRIES }) === null) refused.push(job);
+          if (await attempt(job.acct, job.task, { mayRetry: round < RATE_RETRIES }) === null) { refused.push(job); continue; }
+          // Saved with its answer, not after the whole round: a restart while
+          // another question waits must not lose this one.
+          answered(job.acct, job.entry);
+          trySave();
         }
       };
       await Promise.all(Array.from({ length: Math.min(ASK_CONCURRENCY, asks.length) }, worker));
-      trySave();
       if (!refused.length) break;
       await new Promise(resolve => setTimeout(resolve, rateRetryMs));
       // A recurring task cancelled during the wait is not asked. (A one-off
       // left the list when it came due.)
-      asks = refused.filter(({ acct, task }) => task.next === null || acct.tasks.includes(task));
+      asks = [];
+      for (const job of refused) {
+        if (job.task.next === null || job.acct.tasks.includes(job.task)) asks.push(job);
+        else answered(job.acct, job.entry);
+      }
+      if (!asks.length) trySave();
     }
   }
 

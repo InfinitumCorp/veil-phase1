@@ -3,6 +3,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { createDurably, syncDir } from "./http.mjs";
 
 // The `events` of a logout token (OpenID Connect Back-Channel Logout 1.0): the
 // standard one, and Infinitum's own for "this account no longer exists".
@@ -39,7 +40,7 @@ export function loadSigningKey(dataDir) {
     // Fresh tmp only: `mode` applies on creation, so a stale 0644 tmp left by
     // a crashed process with the same pid must not receive the private key.
     fs.rmSync(tmp, { force: true });
-    fs.writeFileSync(tmp, privateKey.export({ type: "pkcs8", format: "pem" }), { mode: 0o600, flag: "wx" });
+    createDurably(tmp, privateKey.export({ type: "pkcs8", format: "pem" }));
     try {
       try {
         fs.linkSync(tmp, file);
@@ -53,6 +54,7 @@ export function loadSigningKey(dataDir) {
     } finally {
       fs.rmSync(tmp, { force: true });
     }
+    syncDir(dataDir);
     pem = fs.readFileSync(file, "utf8");
   }
   const privateKey = crypto.createPrivateKey(pem);

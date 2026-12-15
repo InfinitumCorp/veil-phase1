@@ -366,3 +366,29 @@ test("an https service tells browsers to keep using https; an http one does not"
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a saved store is on disk before it takes the old one's place", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inf-sync-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "users.json");
+  const store = jsonStore(file, { n: 1 });
+  const steps = [];
+  const { fsyncSync, renameSync } = fs;
+  t.mock.method(fs, "fsyncSync", fd => { steps.push(fs.fstatSync(fd).isDirectory() ? "sync folder" : "sync file"); fsyncSync(fd); });
+  t.mock.method(fs, "renameSync", (from, to) => { steps.push("rename"); renameSync(from, to); });
+  store.save();
+  assert.deepEqual(steps, process.platform === "win32" ? ["sync file", "rename"] : ["sync file", "rename", "sync folder"]);
+});
+
+test("a save that can't reach the disk fails and keeps the old store", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inf-sync-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "users.json");
+  const store = jsonStore(file, { n: 1 });
+  store.save();
+  store.get().n = 2;
+  t.mock.method(fs, "fsyncSync", () => { throw Object.assign(new Error("I/O error"), { code: "EIO" }); });
+  assert.throws(() => store.save(), { code: "EIO" });
+  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).n, 1);
+  assert.deepEqual(fs.readdirSync(dir), ["users.json"]);
+});

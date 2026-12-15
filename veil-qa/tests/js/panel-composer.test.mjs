@@ -140,3 +140,12 @@ test("a prompt on a page VEIL opened runs", () => {
   const performance = { getEntriesByType: () => [{ serverTiming: [] }] };
   assert.equal(load({ location, performance }).takePrompt(), "list");
 });
+
+test("a refused request's error carries the server's reason and status", async () => {
+  const context = vm.createContext({
+    window: new Target(), location: { origin: "http://app.test" }, BroadcastChannel: class { set onmessage(_) {} },
+    fetch: async () => ({ ok: false, status: 401, json: async () => ({ error: "Sign in first." }) }),
+  });
+  vm.runInContext(`${source}\nthis.Infinitum = Infinitum;`, context);
+  await assert.rejects(context.Infinitum.api("/api/command", { text: "list" }), { message: "Sign in first.", status: 401 });
+});
