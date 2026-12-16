@@ -345,7 +345,9 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     }
   }
 
-  async function run(acct, text) {
+  // `extra.hint` is set apart from the reply: the panel matches the reply against
+  // the activity feed, so as not to show a reminder twice.
+  async function run(acct, text, extra = {}) {
     const c = parseCommand(text, now(), acct.tz);
     if (c.kind === "help") return HELP;
     if (c.kind === "error") return c.message;
@@ -394,6 +396,7 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     const task = sealTaskAction({ id: randomToken(9), schedule: c.schedule, action: c.action, created: now(),
                                   next: c.schedule.type === "once" ? c.schedule.at : nextRun(c.schedule, now(), acct.tz) });
     if (c.schedule.type === "once" && c.schedule.at <= now()) {
+      if (c.hint) extra.hint = c.hint;
       return perform(acct, task);
     }
     if (acct.tasks.length >= MAX_TASKS) return `You have ${MAX_TASKS} tasks already. Cancel one first.`;
@@ -425,9 +428,10 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
         const acct = account(user.sub);
         if (typeof body.tz === "string" && body.tz !== acct.tz && validTimeZone(body.tz)) moveZone(acct, body.tz);
         // Text only: String() of an object such as {"toString": 1} throws (a 500).
-        const reply = await run(acct, typeof body.text === "string" ? body.text : "");
+        const extra = {};
+        const reply = await run(acct, typeof body.text === "string" ? body.text : "", extra);
         store.save();
-        json(res, 200, { reply, ...view(acct) });
+        json(res, 200, { reply, ...extra, ...view(acct) });
       } },
     ],
   });

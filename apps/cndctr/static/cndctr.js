@@ -69,6 +69,7 @@
     try {
       const r = await Infinitum.api("/api/command", { text, tz });
       Infinitum.bubble(feed, "app", r.reply);
+      if (r.hint) Infinitum.bubble(feed, "notice", r.hint);
       showTasks(r.tasks);
       // A reminder that fired while this command ran (an "ask" can take a
       // while) is shown too, not skipped over.

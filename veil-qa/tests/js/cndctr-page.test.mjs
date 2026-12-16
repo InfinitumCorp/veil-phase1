@@ -133,3 +133,17 @@ test("a command refused because the session ended is held until sign-in, not dro
   ]);
   assert.deepEqual(p.elements["task-list"].items, []);
 });
+
+test("a hint is shown after the reply, and the reminder's line only once", async () => {
+  const user = { sub: "u", name: "U" };
+  const p = page(apiPath => apiPath === "/api/state" ? { user, tasks: [], activity: [] }
+    : { reply: "Reminder: call Sam at 5pm", hint: "Put the time first.", tasks: [],
+        activity: [{ at: 1000, kind: "remind", text: "Reminder: call Sam at 5pm" }] });
+  await settle();
+  await p.send("remind me to call Sam at 5pm");
+  assert.deepEqual(p.shown, [
+    "user: remind me to call Sam at 5pm",
+    "app: Reminder: call Sam at 5pm",
+    "notice: Put the time first.",
+  ]);
+});

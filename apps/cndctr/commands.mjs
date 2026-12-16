@@ -119,6 +119,25 @@ const WHEN_INSIDE = new RegExp(String.raw`^remind me (?<when>now|in \d{1,4} ?(?:
   + String.raw`|(?:today|tomorrow|(?:on|next) (?:${DAY_RE})|every day|daily|every weekday|every (?:${DAY_RE}))(?:,? at ${TIME_RE})?)`
   + String.raw`,? to (?<what>.+)$`, "i");
 
+// "remind me to call Sam at 5pm": a time written at the end is part of the text,
+// so the reminder runs at once. The reply then suggests the command with the
+// time first. A time may stand before or after the day ("at 5pm tomorrow").
+const WHEN_AT_END = new RegExp(String.raw`^(?<what>.+?),? (?:(?<delay>in \d{1,4} ?(?:minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|wks?|w)|every hour|hourly)`
+  + String.raw`|(?:at (?<early>${TIME_RE}) )?(?<day>today|tomorrow|(?:on|next) (?:${DAY_RE})|every day|daily|every weekday|every (?:${DAY_RE}))(?:,? at (?<late>${TIME_RE}))?`
+  + String.raw`|at (?<time>${TIME_RE}))$`, "i");
+
+function timeFirstHint(text, now, tz) {
+  const g = WHEN_AT_END.exec(text)?.groups;
+  if (!g || (g.early && g.late)) return null;
+  const time = g.early || g.late || g.time;
+  const when = g.delay || [g.day, time && `at ${time}`].filter(Boolean).join(" ");
+  const suggestion = `${when} remind me to ${g.what}`;
+  // Only a command that would really wait: not a bad or already passed time.
+  const c = parseCommand(suggestion, now, tz);
+  if (c.kind !== "task" || (c.schedule.type === "once" && !(c.schedule.at > now))) return null;
+  return `That reminder ran now. To get it later, put the time first: ${suggestion}`;
+}
+
 export function parseAction(text) {
   const t = text.trim().replace(/\s+/g, " ");
   let m;
@@ -153,7 +172,7 @@ export function parseCommand(input, now, tz) {
   const inside = WHEN_INSIDE.exec(text);
   const line = inside ? `${inside.groups.when} remind me to ${inside.groups.what}` : text;
 
-  let schedule = null, rest = line;
+  let schedule = null, rest = line, untimed = false;
   const once = at => ({ type: "once", at });
 
   if ((m = /^now,? (.+)$/i.exec(line))) {
@@ -221,14 +240,15 @@ export function parseCommand(input, now, tz) {
     else schedule = { type: "daily", time };
     rest = t[2];
   } else {
-    schedule = once(now);
+    schedule = once(now); untimed = true;
   }
 
   const action = parseAction(rest);
   if (!action) {
     return { kind: "error", message: `I don't know how to "${rest}". Try "remind me to …", "note …" or "ask scalvs …", or type help.` };
   }
-  return { kind: "task", schedule, action };
+  const hint = untimed && action.type === "remind" ? timeFirstHint(action.text, now, tz) : null;
+  return { kind: "task", schedule, action, ...(hint && { hint }) };
 }
 
 export function describeSchedule(s, tz) {

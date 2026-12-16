@@ -120,6 +120,14 @@ test("a command with no schedule runs at once", async () => {
   assert.equal(acct.tasks.length, 0);
 });
 
+test("the time-first hint stays apart from the reply, which matches the activity line", async () => {
+  const { c, acct } = conductor();
+  const extra = {};
+  assert.equal(await c.run(acct, "remind me to call Sam at 11pm", extra), "Reminder: call Sam at 11pm");
+  assert.equal(extra.hint, "That reminder ran now. To get it later, put the time first: at 11pm remind me to call Sam");
+  assert.equal(acct.tasks.length, 0);
+});
+
 test("scheduled tasks run when due, then once-only tasks disappear", async () => {
   const { c, acct, clock } = conductor();
   assert.match(await c.run(acct, "in 10 minutes note buy milk"), /^Scheduled: I'll save the note "buy milk" on 2026-11-05 at 21:10\.$/);

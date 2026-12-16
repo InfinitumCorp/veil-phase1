@@ -227,3 +227,38 @@ test("words after 'remind me' that are not a whole time stay the reminder", () =
   }
   assert.match(C.parseCommand("remind me at 25 to sleep", NOW, TZ).message, /don't understand the time "25"/);
 });
+
+test("a reminder with its time at the end still runs now, and suggests the time-first command", () => {
+  for (const [typed, suggestion] of [
+    ["remind me to call Sam at 11pm", "at 11pm remind me to call Sam"],
+    ["remind me to call Sam tomorrow at 8am", "tomorrow at 8am remind me to call Sam"],
+    ["remind me to call Sam at 5pm tomorrow", "tomorrow at 5pm remind me to call Sam"],
+    ["remind me to stretch in 10 minutes", "in 10 minutes remind me to stretch"],
+    ["remind me to back up the drive, on friday", "on friday remind me to back up the drive"],
+    ["remind me to check the board every weekday at 9", "every weekday at 9 remind me to check the board"],
+  ]) {
+    const c = C.parseCommand(typed, NOW, TZ);
+    assert.equal(c.schedule.at, NOW, typed);
+    assert.equal(c.action.text, typed.slice("remind me to ".length), typed);
+    assert.equal(c.hint, `That reminder ran now. To get it later, put the time first: ${suggestion}`, typed);
+    // The suggested command is one that really waits.
+    const s = C.parseCommand(suggestion, NOW, TZ).schedule;
+    assert.ok(s.type !== "once" || s.at > NOW, suggestion);
+  }
+});
+
+test("no time-first hint without a usable time at the end", () => {
+  for (const typed of [
+    "remind me to call Sam",
+    "remind me to look at the logs",
+    "remind me to call Sam at 99",
+    "remind me to file the report today",             // "today" alone is now
+    "remind me to call Sam today at 8am",             // already passed at 21:00
+    "remind me to stretch in 0 minutes",
+    "now remind me to call Sam at 11pm",              // asked for now
+    "at 11pm remind me to call Sam at home",
+    "note call Sam at 11pm",
+  ]) {
+    assert.equal(C.parseCommand(typed, NOW, TZ).hint, undefined, typed);
+  }
+});
