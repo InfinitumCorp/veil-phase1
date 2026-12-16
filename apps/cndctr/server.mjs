@@ -18,6 +18,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MAX_TASKS = 50;
 const MAX_ACTIVITY = 50;
 const MAX_NOTES = 200;
+const NOTES_PAGE = 20;
 // Longer than SCALVS.ai's own model deadline (90 s), so its answer or its error
 // normally arrives first; a SCALVS.ai that stops answering still can't hold the
 // scheduler (one pass at a time) or a command request open forever.
@@ -153,9 +154,13 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
     const a = openTask(task).action;
     if (a.type === "remind") return log(acct, `Reminder: ${a.text}`, "remind");
     if (a.type === "note") {
+      // Full: the new note is refused, never an old one silently erased. The
+      // line keeps its text, as a scheduled task is gone once it has run.
+      if (acct.notes.length >= MAX_NOTES) {
+        return log(acct, `Not saved, you have ${MAX_NOTES} notes already. Delete one ("notes", then "delete note 1") and try again: ${a.text}`, "error");
+      }
       const id = entryId();
       acct.notes.unshift({ id, at: now(), text: atRest.seal("note-text", id, a.text) });
-      acct.notes.length = Math.min(acct.notes.length, MAX_NOTES);
       return log(acct, `Saved note: ${a.text}`, "note");
     }
     if (a.type === "ask") {
@@ -316,8 +321,9 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
   const remember = acct => shown.set(acct, acct.tasks.map(t => t?.id));
   // The same for notes, newest first: a note saved since the person last typed
   // "notes" (by a scheduled task, say) shifts every position by one, and a
-  // deletion can't be undone, so only the numbers they saw count.
-  const shownNotes = new WeakMap();                  // account -> [note id]
+  // deletion can't be undone, so only the numbers they saw count. "notes" takes
+  // the numbering; "notes 2" and on show older notes under that same numbering.
+  const shownNotes = new WeakMap();                  // account -> {ids, seen: Set of numbers}
 
   const view = acct => (remember(acct), {
     tz: acct.tz,
@@ -349,14 +355,26 @@ export function createConductor({ publicUrl, issuer, clientSecret, dataDir, fram
       return acct.tasks.map((t, i) => `${i + 1}. ${describeAction(openTask(t).action)}, ${describeSchedule(t.schedule, acct.tz)}`).join("\n");
     }
     if (c.kind === "notes") {
-      const listed = acct.notes.slice(0, 20);
-      shownNotes.set(acct, listed.map(n => n.id));
-      return listed.length ? listed.map((n, i) => `${i + 1}. ${openNoteEntry(n).text}`).join("\n") : "No notes yet.";
+      let list = shownNotes.get(acct);
+      if (c.page === 1 || !list) shownNotes.set(acct, list = { ids: acct.notes.map(n => n.id), seen: new Set() });
+      if (!list.ids.length) return "No notes yet.";
+      const pages = Math.ceil(list.ids.length / NOTES_PAGE);
+      if (c.page < 1 || c.page > pages) return `There's no page ${c.page} of notes. Type "notes" to see them.`;
+      const byId = new Map(acct.notes.map(n => [n.id, n]));
+      const lines = [];
+      for (let i = (c.page - 1) * NOTES_PAGE; i < Math.min(c.page * NOTES_PAGE, list.ids.length); i++) {
+        const note = byId.get(list.ids[i]);
+        if (!note) continue;                          // deleted since it was numbered
+        list.seen.add(i + 1);
+        lines.push(`${i + 1}. ${openNoteEntry(note).text}`);
+      }
+      if (c.page < pages) lines.push(`Older notes: type "notes ${c.page + 1}".`);
+      return lines.join("\n") || "Those notes were deleted.";
     }
     if (c.kind === "delete-note") {
-      const ids = shownNotes.get(acct);
-      if (!ids) return `Type "notes" first, so you can see which note is ${c.n}.`;
-      const id = ids[c.n - 1];
+      const list = shownNotes.get(acct);
+      if (!list) return `Type "notes" first, so you can see which note is ${c.n}.`;
+      const id = list.seen.has(c.n) ? list.ids[c.n - 1] : undefined;
       const at = id === undefined ? -1 : acct.notes.findIndex(n => n.id === id);
       if (at < 0) return `There's no note ${c.n}. Type "notes" to see them.`;
       const [note] = acct.notes.splice(at, 1);

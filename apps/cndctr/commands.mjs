@@ -1,6 +1,6 @@
 // /CNDCTR/ command language: plain-English commands and schedules.
 //
-//   help · list · notes · cancel 2 · delete note 2
+//   help · list · notes · notes 2 · cancel 2 · delete note 2
 //   [when] <action>
 //
 // when:   now · in 10 minutes · in 2 hours · in 3 days · in 2 weeks · at 9 · at 9:30pm
@@ -133,8 +133,8 @@ export function parseCommand(input, now, tz) {
   const lower = text.toLowerCase();
   if (lower === "help" || lower === "?") return { kind: "help" };
   if (lower === "list" || lower === "tasks") return { kind: "list" };
-  if (lower === "notes") return { kind: "notes" };
   let m;
+  if ((m = /^notes(?: (\d{1,4}))?$/.exec(lower))) return { kind: "notes", page: m[1] === undefined ? 1 : +m[1] };
   if ((m = /^(?:cancel|delete|stop) (?:task )?#?(\d+)$/i.exec(text))) return { kind: "cancel", n: +m[1] };
 
   if ((m = /^(?:delete|remove) note #?(\d+)$/i.exec(text))) return { kind: "delete-note", n: +m[1] };
@@ -239,5 +239,5 @@ export const HELP = [
   "  on friday at 4pm remind me to back up the drive",
   "  every weekday at 9 remind me to check the board",
   "  every monday at 10 ask scalus summarize this week's AI news",
-  "Manage them with: list · notes · cancel 2 · delete note 2 · help",
+  "Manage them with: list · notes · notes 2 (older) · cancel 2 · delete note 2 · help",
 ].join("\n");
