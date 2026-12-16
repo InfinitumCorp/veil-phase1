@@ -7,6 +7,7 @@
 //         at noon · today at 6pm · tomorrow [at 8am] · on friday [at 5pm]
 //         next monday [at 9] · every day|daily [at 9] · every weekday [at 9]
 //         every monday [at 9] · every hour|hourly
+//         Also as "remind me <when> to <text>".
 // action: remind me to <text> · note <text> · ask scalvs|scalus <question>
 //
 // A comma may follow the when part ("every monday, remind me to ...").
@@ -110,6 +111,14 @@ const TIME_RE = String.raw`(noon|midnight|\d{1,2}(?::\d{2})?\s*(?:am|pm)?)`;
 const AT = new RegExp(String.raw`^at\s+${TIME_RE},?\s+(.*)$`, "i");
 const AT_TAIL = new RegExp(String.raw`^(?:at\s+${TIME_RE},?\s+)?(.*)$`, "i");
 
+// "remind me in 10 minutes to stretch": the when between "remind me" and "to".
+// Only a whole when clause counts, so "remind me in person to …" stays text.
+const DAY_RE = DAYS.join("|");
+const WHEN_INSIDE = new RegExp(String.raw`^remind me (?<when>now|in \d{1,4} ?(?:minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|wks?|w)`
+  + String.raw`|at ${TIME_RE}|every hour|hourly`
+  + String.raw`|(?:today|tomorrow|(?:on|next) (?:${DAY_RE})|every day|daily|every weekday|every (?:${DAY_RE}))(?:,? at ${TIME_RE})?)`
+  + String.raw`,? to (?<what>.+)$`, "i");
+
 export function parseAction(text) {
   const t = text.trim().replace(/\s+/g, " ");
   let m;
@@ -139,12 +148,17 @@ export function parseCommand(input, now, tz) {
 
   if ((m = /^(?:delete|remove) note #?(\d+)$/i.exec(text))) return { kind: "delete-note", n: +m[1] };
 
-  let schedule = null, rest = text;
+  // Read as "<when> remind me to <text>"; left alone, it ran at once with the
+  // time words as the reminder.
+  const inside = WHEN_INSIDE.exec(text);
+  const line = inside ? `${inside.groups.when} remind me to ${inside.groups.what}` : text;
+
+  let schedule = null, rest = line;
   const once = at => ({ type: "once", at });
 
-  if ((m = /^now,? (.+)$/i.exec(text))) {
+  if ((m = /^now,? (.+)$/i.exec(line))) {
     schedule = once(now); rest = m[1];
-  } else if ((m = /^in (\d{1,4}) ?(minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|wks?|w),? (.+)$/i.exec(text))) {
+  } else if ((m = /^in (\d{1,4}) ?(minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|wks?|w),? (.+)$/i.exec(line))) {
     const u = m[2][0].toLowerCase();
     const n = +m[1];
     if (n < 1) return { kind: "error", message: "Use a time at least 1 minute from now." };
@@ -160,11 +174,11 @@ export function parseCommand(input, now, tz) {
       schedule = once(now + n * (u === "m" ? MS.minute : MS.hour));
     }
     rest = m[3];
-  } else if ((m = AT.exec(text))) {
+  } else if ((m = AT.exec(line))) {
     const time = parseTime(m[1]);
     if (!time) return { kind: "error", message: `I don't understand the time "${m[1]}".` };
     schedule = once(nextRun({ type: "daily", time }, now, tz)); rest = m[2];
-  } else if ((m = /^tomorrow,? (.+)$/i.exec(text))) {
+  } else if ((m = /^tomorrow,? (.+)$/i.exec(line))) {
     const t = AT_TAIL.exec(m[1]);
     const time = t[1] ? parseTime(t[1]) : "09:00";
     if (!time) return { kind: "error", message: `I don't understand the time "${t[1]}".` };
@@ -172,7 +186,7 @@ export function parseCommand(input, now, tz) {
     const day = new Date(Date.UTC(p.y, p.m - 1, p.d + 1));
     const [hh, mm] = time.split(":").map(Number);
     schedule = once(zonedToUtc(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), hh, mm, tz)); rest = t[2];
-  } else if ((m = /^today,? (.+)$/i.exec(text))) {
+  } else if ((m = /^today,? (.+)$/i.exec(line))) {
     const t = AT_TAIL.exec(m[1]);
     let at = now;                                     // "today remind me ..." is now
     if (t[1]) {
@@ -185,7 +199,7 @@ export function parseCommand(input, now, tz) {
       if (at <= now) return { kind: "error", message: `${time} has already passed today. Try "tomorrow at ${time} …".` };
     }
     schedule = once(at); rest = t[2];
-  } else if ((m = /^(on|next) (sunday|monday|tuesday|wednesday|thursday|friday|saturday),? (.+)$/i.exec(text))) {
+  } else if ((m = /^(on|next) (sunday|monday|tuesday|wednesday|thursday|friday|saturday),? (.+)$/i.exec(line))) {
     const t = AT_TAIL.exec(m[3]);
     const time = t[1] ? parseTime(t[1]) : "09:00";
     if (!time) return { kind: "error", message: `I don't understand the time "${t[1]}".` };
@@ -196,14 +210,14 @@ export function parseCommand(input, now, tz) {
       after = zonedToUtc(p.y, p.m, p.d, 23, 59, tz);
     }
     schedule = once(nextRun({ type: "weekly", day: DAYS.indexOf(m[2].toLowerCase()), time }, after, tz)); rest = t[2];
-  } else if ((m = /^(?:every hour|hourly),? (.+)$/i.exec(text))) {
+  } else if ((m = /^(?:every hour|hourly),? (.+)$/i.exec(line))) {
     schedule = { type: "hourly", minute: 0 }; rest = m[1];
-  } else if ((m = /^(?:every day|daily|every weekday|every (sunday|monday|tuesday|wednesday|thursday|friday|saturday)),? (.+)$/i.exec(text))) {
+  } else if ((m = /^(?:every day|daily|every weekday|every (sunday|monday|tuesday|wednesday|thursday|friday|saturday)),? (.+)$/i.exec(line))) {
     const t = AT_TAIL.exec(m[2]);
     const time = t[1] ? parseTime(t[1]) : "09:00";
     if (!time) return { kind: "error", message: `I don't understand the time "${t[1]}".` };
     if (m[1]) schedule = { type: "weekly", day: DAYS.indexOf(m[1].toLowerCase()), time };
-    else if (/^every weekday/i.test(text)) schedule = { type: "weekdays", time };
+    else if (/^every weekday/i.test(line)) schedule = { type: "weekdays", time };
     else schedule = { type: "daily", time };
     rest = t[2];
   } else {
@@ -239,5 +253,6 @@ export const HELP = [
   "  on friday at 4pm remind me to back up the drive",
   "  every weekday at 9 remind me to check the board",
   "  every monday at 10 ask scalus summarize this week's AI news",
+  "  remind me in 2 hours to check the oven (the time can follow \"remind me\")",
   "Manage them with: list · notes · notes 2 (older) · cancel 2 · delete note 2 · help",
 ].join("\n");

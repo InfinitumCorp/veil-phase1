@@ -205,3 +205,25 @@ test("deleting a note is its own command, apart from cancelling a task", () => {
   assert.equal(C.parseCommand("note delete note 2", NOW, TZ).action.type, "note");
   assert.equal(C.parseCommand("every day delete note 1", NOW, TZ).kind, "error");
 });
+
+test("the time can follow 'remind me': remind me <when> to <text>", () => {
+  for (const when of ["now", "in 10 minutes", "in 2h", "in 3 days", "at 9", "at 9:30 pm", "at noon", "today", "today at 11pm",
+                      "tomorrow", "tomorrow at 8am", "tomorrow, at 8", "on friday", "next monday at 5pm", "every hour", "hourly",
+                      "every day at 9", "daily", "every weekday at 9", "every monday"]) {
+    const after = C.parseCommand(`Remind me ${when} to call Sam`, NOW, TZ);
+    assert.deepEqual(after, C.parseCommand(`${when} remind me to call Sam`, NOW, TZ), when);
+    assert.deepEqual(after.action, { type: "remind", text: "call Sam" }, when);
+  }
+  assert.equal(C.parseCommand("remind me in 10 minutes, to stretch", NOW, TZ).schedule.at, NOW + 10 * 60_000);
+  assert.equal(C.parseCommand("remind me every weekday at 9 to check the board", NOW, TZ).schedule.type, "weekdays");
+});
+
+test("words after 'remind me' that are not a whole time stay the reminder", () => {
+  for (const text of ["remind me to call Sam at 5pm", "remind me in person to sign", "remind me at the desk to sign",
+                      "remind me tomorrow about the board", "remind me every time to lock up"]) {
+    const c = C.parseCommand(text, NOW, TZ);
+    assert.deepEqual(c.schedule, { type: "once", at: NOW }, text);
+    assert.equal(c.action.text, text.replace(/^remind me (to )?/, ""), text);
+  }
+  assert.match(C.parseCommand("remind me at 25 to sleep", NOW, TZ).message, /don't understand the time "25"/);
+});
