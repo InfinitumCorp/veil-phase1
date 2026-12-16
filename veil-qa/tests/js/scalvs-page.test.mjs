@@ -46,6 +46,20 @@ test("a long conversation keeps fitting in a request, so the chat never gets stu
   assert.ok(last.every(m => m.content.length <= 4000));
 });
 
+test("a long answer is sent back with its start and its end, so 'continue' knows where it stopped", async () => {
+  // The emoji straddle both cuts.
+  const answer = "START" + "😀".repeat(3000) + "a".repeat(5000) + "😀".repeat(1500) + "THE END";
+  const { sent, ask } = load(() => answer);
+  await ask("tell me everything");
+  await ask("continue");
+  const kept = sent.at(-1).messages[1].content;
+  assert.ok(kept.length <= 4000 && kept.length > 3990);
+  assert.ok(kept.startsWith("START😀"));
+  assert.ok(kept.endsWith("😀THE END"));
+  assert.ok(kept.includes("[…]"));
+  assert.ok(kept.isWellFormed(), "no half of an emoji");
+});
+
 test("a short conversation is sent whole", async () => {
   const { sent, ask } = load(() => "ok");
   await ask("one");

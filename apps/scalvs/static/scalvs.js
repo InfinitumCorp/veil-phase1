@@ -10,8 +10,19 @@
   // long answers, be refused as "too long" on every question from then on.
   const MAX_MESSAGES = 20, MAX_CHARS = 4000, MAX_BYTES = 60 * 1024;
   const size = messages => new TextEncoder().encode(JSON.stringify({ messages })).length;
+  // A cut must not leave half of an emoji (a lone surrogate) behind.
+  const head = (text, n) => text.slice(0, n).replace(/[\uD800-\uDBFF]$/, "");
+  const tail = (text, n) => text.slice(-n).replace(/^[\uDC00-\uDFFF]/, "");
+  // A long answer keeps its start and its end: "continue" has to see where
+  // it stopped, which the first 4000 characters alone don't show.
+  const GAP = "\n[…]\n", HEAD_CHARS = 1500;
+  function fit({ role, content }) {
+    if (content.length <= MAX_CHARS) return content;
+    if (role !== "assistant") return head(content, MAX_CHARS);
+    return head(content, HEAD_CHARS) + GAP + tail(content, MAX_CHARS - HEAD_CHARS - GAP.length);
+  }
   function recent() {
-    const messages = history.slice(-MAX_MESSAGES).map(m => ({ role: m.role, content: m.content.slice(0, MAX_CHARS) }));
+    const messages = history.slice(-MAX_MESSAGES).map(m => ({ role: m.role, content: fit(m) }));
     while (messages.length > 1 && (messages[0].role !== "user" || size(messages) > MAX_BYTES)) messages.shift();
     return messages;
   }
