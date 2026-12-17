@@ -65,8 +65,9 @@ Needs Node 22 or newer and nothing else. In the prototype:
   account out and /CNDCTR/ cancels its scheduled tasks (notes and activity are kept). An app that
   can't be reached is retried while Cumulus://ID is in use, for 7 days. Apps without the address
   are not told.
+- **/CNDCTR/ times:** the time goes before the command ("in 20 minutes remind me to stretch") or right after "remind me" ("remind me in 20 minutes to stretch"). A time written at the end of a reminder is part of its text: it runs at once, and the reply suggests the command with the time first.
 - **/CNDCTR/ restarts:** a scheduled question still waiting on SCALVS.ai is not asked again; the activity feed says it went unanswered.
-- **/CNDCTR/ notes:** `notes` lists them with numbers and `delete note 2` removes one (the activity feed's earlier "Saved note" line stays until it ages out).
+- **/CNDCTR/ notes:** `notes` lists the newest 20 with numbers, `notes 2` the next 20, and `delete note 2` removes one. An account holds 200 notes; past that a new one is refused, not an old one erased (the activity feed's earlier "Saved note" line stays until it ages out).
 - **SCALVS.ai** needs a model to answer: set `ANTHROPIC_API_KEY` before `make demo`.
   Without one it says so instead of answering. An answer that hits the length
   limit (4096 tokens, thinking included) is marked as cut off. Anonymous questions are limited

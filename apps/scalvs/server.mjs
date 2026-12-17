@@ -35,7 +35,8 @@ export function cleanMessages(input) {
   const messages = input.slice(-MAX_MESSAGES).map(m => ({
     role: m && m.role === "assistant" ? "assistant" : "user",
     // Text only: String() of an object such as {"toString": 1} throws (a 500).
-    content: (typeof m?.content === "string" ? m.content : "").slice(0, MAX_CHARS),
+    // A cut must not leave half of an emoji (a lone surrogate) behind.
+    content: (typeof m?.content === "string" ? m.content : "").slice(0, MAX_CHARS).replace(/[\uD800-\uDBFF]$/, ""),
   })).filter(m => m.content.trim());
   if (!messages.length || messages.at(-1).role !== "user") return { error: "Ask a question." };
   while (messages.length && messages[0].role !== "user") messages.shift();
