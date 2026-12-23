@@ -1,7 +1,7 @@
 PY ?= python3
 WORK ?= work
 
-.PHONY: patches test lint js-test apple-logic preview demo clean
+.PHONY: patches test lint js-test apple-logic preview demo mcp clean
 
 ## Run every check that does not need a built browser.
 test: lint js-test apple-logic
@@ -25,6 +25,10 @@ lint:
 ## Set ANTHROPIC_API_KEY first for real SCALVS.ai answers.
 demo:
 	node veil-prototype/run-demo.mjs
+
+## Start the VEIL://Browser headless AI-agent MCP stdio server.
+mcp:
+	node veil-browser/agent/cli.mjs mcp
 
 ## Build a local preview of the dashboards, signed with a throwaway dev key.
 ## Open $(WORK)/preview/home/home.html.
