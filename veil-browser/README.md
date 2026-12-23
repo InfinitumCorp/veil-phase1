@@ -100,3 +100,7 @@ the patch's `From:` and `Date:` headers, so two builders that apply the same
 series to the same upstream get the same commit ids. Those ids are recorded
 in `pin.lock` and compared by `compare_builds.py`. If a patch does not apply,
 the checkout goes back to where it was before the series.
+
+## Headless AI-Agent MCP Mode
+
+`veil-browser/agent/` provides a lightweight, privacy-first headless browser engine and MCP JSON-RPC 2.0 stdio server (`./veil-browser/bin/veil-browser mcp` or `make mcp`) for Claude Desktop, OpenClaw, and other MCP clients without Chromium overhead or external dependencies. See [`agent/README.md`](agent/README.md) for tool documentation and `mcpServers` configuration.
