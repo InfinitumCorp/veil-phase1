@@ -12,7 +12,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const SRC = readFileSync(path.join(here, "../../../apps/scalvs/static/scalvs.js"), "utf8");
 
 function load(reply) {
-  const sent = [];
+  const sent = [], bubbles = [];
   let onSend, onPrompt;
   const node = () => ({ classList: { add() {} }, remove() {} });
   const Infinitum = {
@@ -21,7 +21,7 @@ function load(reply) {
       sent.push(JSON.parse(JSON.stringify(body)));
       return { reply: await reply(body) };
     },
-    bubble: () => node(),
+    bubble: (_feed, kind, text) => { bubbles.push([kind, text]); return node(); },
     composer: (_form, _ta, fn) => { onSend = fn; },
     renderWho() {},
     takePrompt: () => "",
@@ -29,7 +29,7 @@ function load(reply) {
   };
   vm.runInContext(SRC, vm.createContext({ document: { getElementById: () => node() }, Infinitum, TextEncoder }));
   const ask = async text => { assert.equal(onSend(text), true); await new Promise(r => setTimeout(r, 0)); };
-  return { sent, ask, prompt: text => onPrompt(text) };
+  return { sent, bubbles, ask, prompt: text => onPrompt(text) };
 }
 
 test("a long conversation keeps fitting in a request, so the chat never gets stuck on 'too long'", async () => {
@@ -83,4 +83,15 @@ test("'@scalvs …' while SCALVS.ai is open is asked, and one that comes mid-ans
   await new Promise(r => setTimeout(r, 0));
   await new Promise(r => setTimeout(r, 0));
   assert.deepEqual(slow.sent.map(b => b.messages.at(-1).content), ["one", "two"]);
+});
+
+test("a question over 4000 characters says that only the first 4000 are read", async () => {
+  const { sent, bubbles, ask } = load(() => "ok");
+  await ask("short");
+  assert.equal(bubbles.filter(([k]) => k === "notice").length, 0);
+  await ask("q".repeat(4001));
+  const notices = bubbles.filter(([k]) => k === "notice");
+  assert.equal(notices.length, 1);
+  assert.match(notices[0][1], /4001 characters.*first 4000/);
+  assert.equal(sent.at(-1).messages.at(-1).content.length, 4000);
 });
