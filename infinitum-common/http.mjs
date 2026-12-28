@@ -147,6 +147,12 @@ export function createApp({ name, csp = DEFAULT_CSP, frameAncestors = "'none'", 
       else if (!res.writableEnded) res.destroy();
     }
   });
+  // Slow-client limits, set explicitly rather than left to Node's defaults
+  // (60 s for headers, 300 s for a request): a client that trickles bytes
+  // can't hold a connection open for minutes. Bodies are capped at 64 KB.
+  server.headersTimeout = 10_000;
+  server.requestTimeout = 30_000;
+  server.keepAliveTimeout = 5_000;
   return server;
 }
 
