@@ -79,6 +79,8 @@ export async function readBody(req) {
   return {};
 }
 
+export const PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), interest-cohort=()";
+
 const HSTS_MAX_AGE_S = 365 * 24 * 60 * 60;
 
 /**
@@ -93,6 +95,9 @@ function baseHeaders({ csp, frameAncestors, https }) {
     ...(https ? { "Strict-Transport-Security": `max-age=${HSTS_MAX_AGE_S}` } : {}),
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
+    // None of the services needs the camera, microphone, location, payment or
+    // USB prompts; denying them keeps an injected script or a frame from asking.
+    "Permissions-Policy": PERMISSIONS_POLICY,
     "Content-Security-Policy": `${csp}; frame-ancestors ${frameAncestors}`,
     "Cache-Control": "no-store",
   };
