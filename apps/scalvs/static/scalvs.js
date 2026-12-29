@@ -32,9 +32,6 @@
     busy = true;
     Infinitum.bubble(feed, "user", text);
     history.push({ role: "user", content: text });
-    // The server reads only the first 4000 characters of a message; say so
-    // instead of answering a cut question as if it were whole.
-    if (text.length > MAX_CHARS) Infinitum.bubble(feed, "notice", `Your question is ${text.length} characters long. SCALVS.ai reads only the first ${MAX_CHARS}.`);
     const waiting = Infinitum.bubble(feed, "app", "Thinking…");
     waiting.classList.add("thinking");
     try {
