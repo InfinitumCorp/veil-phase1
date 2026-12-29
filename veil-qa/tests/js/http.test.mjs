@@ -465,19 +465,3 @@ test("redirect refuses a location containing CR/LF (response splitting)", () => 
   redirect({ writeHead(c, h) { got = [c, h.Location]; }, end() {} }, "/fine");
   assert.deepEqual(got, [303, "/fine"]);
 });
-
-test("createApp answers HEAD for a static file with its headers and no body", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "static-head-"));
-  fs.writeFileSync(path.join(dir, "a.js"), "console.log(1);");
-  const server = createApp({ name: "t", log: false, routes: [], staticDir: dir });
-  const port = await listen(server, 0);
-  try {
-    const r = await fetch(`http://127.0.0.1:${port}/static/a.js`, { method: "HEAD" });
-    assert.equal(r.status, 200);
-    assert.match(r.headers.get("content-type"), /javascript/);
-    assert.equal(await r.text(), "");
-  } finally {
-    server.close();
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});

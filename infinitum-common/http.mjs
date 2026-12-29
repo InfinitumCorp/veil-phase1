@@ -146,7 +146,7 @@ export function createApp({ name, csp = DEFAULT_CSP, frameAncestors = "'none'", 
         return;
       }
       if (url.pathname === "/favicon.ico") return send(res, 204, "");
-      if (staticDir && (req.method === "GET" || req.method === "HEAD") && url.pathname.startsWith("/static/")) {
+      if (staticDir && req.method === "GET" && url.pathname.startsWith("/static/")) {
         return serveStatic(res, staticDir, url.pathname.slice("/static/".length));
       }
       send(res, 404, "Not found");
