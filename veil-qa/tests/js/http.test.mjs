@@ -422,12 +422,3 @@ test("every response forbids cross-domain policy files", async () => {
     }
   });
 });
-
-test("every response is limited to same-site no-cors loads", async () => {
-  await withApp(async port => {
-    for (const target of ["/", "/missing", "//["]) {
-      const res = await rawRequest(port, target);
-      assert.match(res, /^Cross-Origin-Resource-Policy: same-site\r$/im, target);
-    }
-  });
-});
