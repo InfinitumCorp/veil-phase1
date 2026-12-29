@@ -6,7 +6,7 @@
 // when:   now · in 10 minutes · in 2 hours · in 3 days · in 2 weeks · at 9 · at 9:30pm
 //         at noon · today at 6pm · tomorrow [at 8am] · on friday [at 5pm]
 //         next monday [at 9] · every day|daily [at 9] · every weekday [at 9]
-//         every monday [at 9] · every hour|hourly
+//         every monday [at 9] · every hour|hourly · every 30 minutes · every 2 hours
 //         Also as "remind me <when> to <text>".
 // action: remind me to <text> · note <text> · ask scalvs|scalus <question>
 //
@@ -61,6 +61,7 @@ export function zonedToUtc(y, m, d, h, mi, tz) {
 /** Next run strictly after `after` (ms) for a schedule. */
 export function nextRun(schedule, after, tz) {
   if (schedule.type === "once") return schedule.at > after ? schedule.at : null;
+  if (schedule.type === "interval") return after + schedule.every;
   if (schedule.type === "hourly") {
     // The minute is local: in UTC+5:30 or +5:45 the top of the hour is not
     // the top of a UTC hour. Every zone offset is a whole number of quarter
@@ -115,7 +116,7 @@ const AT_TAIL = new RegExp(String.raw`^(?:at\s+${TIME_RE},?\s+)?(.*)$`, "i");
 // Only a whole when clause counts, so "remind me in person to …" stays text.
 const DAY_RE = DAYS.join("|");
 const WHEN_INSIDE = new RegExp(String.raw`^remind me (?<when>now|in \d{1,4} ?(?:minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|wks?|w)`
-  + String.raw`|at ${TIME_RE}|every hour|hourly`
+  + String.raw`|at ${TIME_RE}|every hour|hourly|every \d{1,4} ?(?:minutes?|mins?|m|hours?|hrs?|h)`
   + String.raw`|(?:today|tomorrow|(?:on|next) (?:${DAY_RE})|every day|daily|every weekday|every (?:${DAY_RE}))(?:,? at ${TIME_RE})?)`
   + String.raw`,? to (?<what>.+)$`, "i");
 
@@ -229,6 +230,11 @@ export function parseCommand(input, now, tz) {
       after = zonedToUtc(p.y, p.m, p.d, 23, 59, tz);
     }
     schedule = once(nextRun({ type: "weekly", day: DAYS.indexOf(m[2].toLowerCase()), time }, after, tz)); rest = t[2];
+  } else if ((m = /^every (\d{1,4}) ?(minutes?|mins?|m|hours?|hrs?|h),? (.+)$/i.exec(line))) {
+    const every = +m[1] * (m[2][0].toLowerCase() === "m" ? MS.minute : MS.hour);
+    if (every < 5 * MS.minute) return { kind: "error", message: "Repeat at most every 5 minutes." };
+    if (every > 7 * MS.day) return { kind: "error", message: "Repeat at least once a week, or use \"every monday …\"." };
+    schedule = { type: "interval", every }; rest = m[3];
   } else if ((m = /^(?:every hour|hourly),? (.+)$/i.exec(line))) {
     schedule = { type: "hourly", minute: 0 }; rest = m[1];
   } else if ((m = /^(?:every day|daily|every weekday|every (sunday|monday|tuesday|wednesday|thursday|friday|saturday)),? (.+)$/i.exec(line))) {
@@ -258,6 +264,11 @@ export function describeSchedule(s, tz) {
     return `on ${p.y}-${two(p.m)}-${two(p.d)} at ${two(p.h)}:${two(p.mi)}`;
   }
   if (s.type === "hourly") return "every hour";
+  if (s.type === "interval") {
+    const h = s.every / MS.hour;
+    if (Number.isInteger(h)) return h === 1 ? "every hour" : `every ${h} hours`;
+    return `every ${s.every / MS.minute} minutes`;
+  }
   if (s.type === "daily") return `every day at ${s.time}`;
   if (s.type === "weekdays") return `every weekday at ${s.time}`;
   return `every ${DAYS[s.day][0].toUpperCase()}${DAYS[s.day].slice(1)} at ${s.time}`;
@@ -272,6 +283,7 @@ export const HELP = [
   "  today at 5pm remind me to send the report",
   "  on friday at 4pm remind me to back up the drive",
   "  every weekday at 9 remind me to check the board",
+  "  every 2 hours note stand up and stretch",
   "  every monday at 10 ask scalus summarize this week's AI news",
   "  remind me in 2 hours to check the oven (the time can follow \"remind me\")",
   "Manage them with: list · notes · notes 2 (older) · cancel 2 · delete note 2 · help",

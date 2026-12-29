@@ -262,3 +262,18 @@ test("no time-first hint without a usable time at the end", () => {
     assert.equal(C.parseCommand(typed, NOW, TZ).hint, undefined, typed);
   }
 });
+
+test("every N minutes/hours repeats at that interval, within limits", () => {
+  const c = C.parseCommand("every 30 minutes note ping", NOW, TZ);
+  assert.equal(c.kind, "task");
+  assert.deepEqual(c.schedule, { type: "interval", every: 30 * 60_000 });
+  assert.equal(C.nextRun(c.schedule, NOW, TZ), NOW + 30 * 60_000);
+  assert.equal(C.describeSchedule(c.schedule, TZ), "every 30 minutes");
+  const h = C.parseCommand("remind me every 2 hours to stretch", NOW, TZ);
+  assert.deepEqual(h.schedule, { type: "interval", every: 2 * 3_600_000 });
+  assert.equal(h.action.text, "stretch");
+  assert.equal(C.describeSchedule(h.schedule, TZ), "every 2 hours");
+  assert.equal(C.parseCommand("every 2 minutes note x", NOW, TZ).kind, "error");
+  assert.equal(C.parseCommand("every 200 hours note x", NOW, TZ).kind, "error");
+  assert.equal(C.parseCommand("every hour note x", NOW, TZ).schedule.type, "hourly");
+});
