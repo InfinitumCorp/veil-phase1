@@ -16,21 +16,14 @@ export function escapeHtml(value) {
 // (longer Path, older) cookie first: a cookie a sibling subdomain plants for
 // the parent domain must not replace this site's session. "__proto__" is an
 // ordinary name here (null-prototype object), never the object's prototype.
-export const MAX_COOKIE_HEADER = 16 * 1024;
-export const MAX_COOKIES = 100;
-
 export function parseCookies(header) {
   const out = Object.create(null);
-  // Bound the work a hostile Cookie header can cause: parse only the first
-  // MAX_COOKIE_HEADER characters and at most MAX_COOKIES cookies.
-  let n = 0;
-  for (const part of String(header || "").slice(0, MAX_COOKIE_HEADER).split(";")) {
-    if (n >= MAX_COOKIES) break;
+  for (const part of String(header || "").split(";")) {
     const i = part.indexOf("=");
     if (i < 1) continue;
     const k = part.slice(0, i).trim();
     if (!k || Object.hasOwn(out, k)) continue;
-    try { out[k] = decodeURIComponent(part.slice(i + 1).trim()); n++; } catch { /* skip bad cookie */ }
+    try { out[k] = decodeURIComponent(part.slice(i + 1).trim()); } catch { /* skip bad cookie */ }
   }
   return out;
 }
