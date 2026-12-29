@@ -171,7 +171,11 @@ export function parseCommand(input, now, tz) {
   // Read as "<when> remind me to <text>"; left alone, it ran at once with the
   // time words as the reminder.
   const inside = WHEN_INSIDE.exec(text);
-  const line = inside ? `${inside.groups.when} remind me to ${inside.groups.what}` : text;
+  let line = inside ? `${inside.groups.when} remind me to ${inside.groups.what}` : text;
+
+  // "in an hour", "in half an hour": same as "in 1 hour", "in 30 minutes".
+  line = line.replace(/^in (?:(an?) (minute|hour|day|week)|half an hour),? /i,
+    (_, a, unit) => (a ? `in 1 ${unit} ` : "in 30 minutes "));
 
   let schedule = null, rest = line, untimed = false;
   const once = at => ({ type: "once", at });
@@ -278,6 +282,7 @@ export const HELP = [
   "Commands run now, or on a schedule you write in plain English:",
   "  remind me to call Sam",
   "  in 20 minutes remind me to stretch",
+  "  in an hour note check the build   (also: in half an hour)",
   "  at 6pm note pick up the drive",
   "  tomorrow at 8am ask scalvs what happened in markets overnight",
   "  today at 5pm remind me to send the report",
