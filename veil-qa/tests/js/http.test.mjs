@@ -9,7 +9,7 @@ import path from "node:path";
 import url from "node:url";
 
 const root = path.join(path.dirname(url.fileURLToPath(import.meta.url)), "../../..");
-const { createApp, send, signer, readBody, json, jsonStore, persistentSecret, listen } = await import(url.pathToFileURL(path.join(root, "infinitum-common/http.mjs")).href);
+const { redirect, createApp, send, signer, readBody, json, jsonStore, persistentSecret, listen } = await import(url.pathToFileURL(path.join(root, "infinitum-common/http.mjs")).href);
 
 /** Send one raw request line (Node's client would refuse these) and return the response text. */
 function rawRequest(port, target) {
@@ -447,4 +447,12 @@ test("clientAddress ignores a forwarded entry that isn't an IP address", async (
   assert.equal(clientAddress(req("1.2.3.4, evil<script>"), true), "10.0.0.1");
   assert.equal(clientAddress(req("2001:db8::1"), true), "2001:db8::1");
   assert.equal(clientAddress(req("203.0.113.9"), false), "10.0.0.1");
+});
+
+test("redirect refuses a location containing CR/LF (response splitting)", () => {
+  const res = { writeHead() { throw new Error("must not write"); }, end() {} };
+  assert.throws(() => redirect(res, "/ok\r\nSet-Cookie: x=1"), /invalid location/);
+  let got;
+  redirect({ writeHead(c, h) { got = [c, h.Location]; }, end() {} }, "/fine");
+  assert.deepEqual(got, [303, "/fine"]);
 });
