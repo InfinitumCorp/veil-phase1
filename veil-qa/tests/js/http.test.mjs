@@ -413,3 +413,12 @@ test("every response, errors included, denies camera, microphone, location and s
     }
   });
 });
+
+test("every response forbids cross-domain policy files", async () => {
+  await withApp(async port => {
+    for (const target of ["/", "/missing", "//["]) {
+      const res = await rawRequest(port, target);
+      assert.match(res, /^X-Permitted-Cross-Domain-Policies: none\r$/im, target);
+    }
+  });
+});

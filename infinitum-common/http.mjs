@@ -95,6 +95,9 @@ function baseHeaders({ csp, frameAncestors, https }) {
     ...(https ? { "Strict-Transport-Security": `max-age=${HSTS_MAX_AGE_S}` } : {}),
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
+    // Flash/PDF clients must not read policy files from here to allow
+    // cross-domain access to the service's responses.
+    "X-Permitted-Cross-Domain-Policies": "none",
     // None of the services needs the camera, microphone, location, payment or
     // USB prompts; denying them keeps an injected script or a frame from asking.
     "Permissions-Policy": PERMISSIONS_POLICY,
