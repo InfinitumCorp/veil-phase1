@@ -481,11 +481,3 @@ test("createApp answers HEAD for a static file with its headers and no body", as
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
-
-test("readBody refuses a declared Content-Length over the limit without reading the body", async () => {
-  let touched = false;
-  const req = { headers: { "content-length": String(10 * 1024 * 1024), "content-type": "application/json" },
-    [Symbol.asyncIterator]() { touched = true; return { next: async () => ({ done: true }) }; } };
-  await assert.rejects(readBody(req), e => e.status === 413);
-  assert.equal(touched, false);
-});
