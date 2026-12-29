@@ -173,8 +173,6 @@ export function json(res, status, obj, extra = {}) {
   send(res, status, JSON.stringify(obj), { "Content-Type": "application/json", ...extra });
 }
 export function redirect(res, location, extra = {}) {
-  // A control character in the target would split the header (response splitting).
-  if (/[\x00-\x1f\x7f]/.test(String(location))) throw new Error("redirect: invalid location");
   res.writeHead(303, { Location: location, ...extra });
   res.end();
 }
