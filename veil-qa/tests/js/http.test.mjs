@@ -415,3 +415,15 @@ test("/static/ never follows a symlink out of the static folder", async () => {
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test("cookie() refuses a name, path or Max-Age that would break the Set-Cookie header", async () => {
+  const { cookie } = await import(url.pathToFileURL(path.join(root, "infinitum-common/http.mjs")).href);
+  assert.match(cookie("sid", "a b", { maxAge: 60.7 }), /^sid=a%20b; Path=\/; SameSite=Lax; Max-Age=60; HttpOnly$/);
+  assert.throws(() => cookie("sid; Domain=evil.example", "x"), TypeError);
+  assert.throws(() => cookie("a\r\nSet-Cookie: b", "x"), TypeError);
+  assert.throws(() => cookie("", "x"), TypeError);
+  assert.throws(() => cookie("sid", "x", { path: "/; Domain=evil.example" }), TypeError);
+  assert.throws(() => cookie("sid", "x", { path: "no-slash" }), TypeError);
+  assert.throws(() => cookie("sid", "x", { maxAge: NaN }), TypeError);
+  assert.throws(() => cookie("sid", "x", { maxAge: Infinity }), TypeError);
+});
