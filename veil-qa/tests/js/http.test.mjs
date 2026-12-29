@@ -439,3 +439,12 @@ test("parseCookies stops at 100 cookies and ignores text past 16 KB", async () =
   assert.equal(parseCookies(late).late, undefined);
   assert.equal(parseCookies(late).a, "1");
 });
+
+test("clientAddress ignores a forwarded entry that isn't an IP address", async () => {
+  const { clientAddress } = await import("../../../infinitum-common/http.mjs");
+  const req = xff => ({ headers: { "x-forwarded-for": xff }, socket: { remoteAddress: "10.0.0.1" } });
+  assert.equal(clientAddress(req("1.2.3.4, 203.0.113.9"), true), "203.0.113.9");
+  assert.equal(clientAddress(req("1.2.3.4, evil<script>"), true), "10.0.0.1");
+  assert.equal(clientAddress(req("2001:db8::1"), true), "2001:db8::1");
+  assert.equal(clientAddress(req("203.0.113.9"), false), "10.0.0.1");
+});
