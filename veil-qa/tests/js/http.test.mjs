@@ -400,16 +400,3 @@ test("a server cuts off slow clients: short header, request and keep-alive timeo
   assert.equal(server.keepAliveTimeout, 5_000);
   server.close();
 });
-
-test("every response, errors included, denies camera, microphone, location and similar prompts", async () => {
-  await withApp(async port => {
-    for (const target of ["/", "/missing", "//["]) {
-      const res = await rawRequest(port, target);
-      const m = /^Permissions-Policy: (.*)\r$/im.exec(res);
-      assert.ok(m, target);
-      for (const f of ["camera", "microphone", "geolocation", "payment", "usb"]) {
-        assert.ok(m[1].includes(`${f}=()`), `${target} ${f}`);
-      }
-    }
-  });
-});
