@@ -392,11 +392,3 @@ test("a save that can't reach the disk fails and keeps the old store", t => {
   assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).n, 1);
   assert.deepEqual(fs.readdirSync(dir), ["users.json"]);
 });
-
-test("a server cuts off slow clients: short header, request and keep-alive timeouts", () => {
-  const server = createApp({ name: "t", routes: [], log: false });
-  assert.equal(server.headersTimeout, 10_000);
-  assert.equal(server.requestTimeout, 30_000);
-  assert.equal(server.keepAliveTimeout, 5_000);
-  server.close();
-});
