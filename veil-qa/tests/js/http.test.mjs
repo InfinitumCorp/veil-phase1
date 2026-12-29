@@ -427,3 +427,15 @@ test("cookie() refuses a name, path or Max-Age that would break the Set-Cookie h
   assert.throws(() => cookie("sid", "x", { maxAge: NaN }), TypeError);
   assert.throws(() => cookie("sid", "x", { maxAge: Infinity }), TypeError);
 });
+
+test("parseCookies stops at 100 cookies and ignores text past 16 KB", async () => {
+  const { parseCookies, MAX_COOKIES, MAX_COOKIE_HEADER } = await import(url.pathToFileURL(path.join(root, "infinitum-common/http.mjs")).href);
+  const many = Array.from({ length: MAX_COOKIES + 50 }, (_, i) => `c${i}=v`).join("; ");
+  const c = parseCookies(many);
+  assert.equal(Object.keys(c).length, MAX_COOKIES);
+  assert.equal(c.c0, "v");
+  assert.equal(c[`c${MAX_COOKIES}`], undefined);
+  const late = "a=1; " + "x".repeat(MAX_COOKIE_HEADER) + "; late=2";
+  assert.equal(parseCookies(late).late, undefined);
+  assert.equal(parseCookies(late).a, "1");
+});
