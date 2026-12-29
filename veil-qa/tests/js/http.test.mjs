@@ -61,6 +61,15 @@ test("signed values with extra dot-separated parts are rejected", () => {
   assert.equal(s.verify("nodot"), null);
 });
 
+test("signer.verify only returns signed objects and refuses oversized tokens", () => {
+  const s = signer("k");
+  assert.equal(s.verify(s.sign(5)), null);
+  assert.equal(s.verify(s.sign([1])), null);
+  assert.equal(s.verify(s.sign(null)), null);
+  assert.deepEqual(s.verify(s.sign({ ok: true })), { ok: true });
+  assert.equal(s.verify(s.sign({ pad: "x".repeat(9000) })), null);
+});
+
 test("a JSON body must be an object: null, numbers and arrays are a 400, not a handler crash", async () => {
   const server = createApp({ name: "t", log: false, routes: [
     { method: "POST", path: "/echo", handler: async (req, res) => {

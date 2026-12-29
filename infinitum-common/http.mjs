@@ -215,7 +215,8 @@ export function signer(secret) {
       return `${v}.${mac(v)}`;
     },
     verify(token) {
-      if (typeof token !== "string") return null;
+      // A cookie is at most a few KB; refuse anything larger before hashing it.
+      if (typeof token !== "string" || token.length > 8192) return null;
       const parts = token.split(".");
       if (parts.length !== 2) return null;
       const [v, m] = parts;
@@ -225,6 +226,8 @@ export function signer(secret) {
       if (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) return null;
       try {
         const obj = JSON.parse(Buffer.from(v, "base64url").toString());
+        // Only a signed object is a session; a signed number or array is not.
+        if (obj === null || typeof obj !== "object" || Array.isArray(obj)) return null;
         if (obj.exp && obj.exp < Date.now()) return null;
         return obj;
       } catch { return null; }
