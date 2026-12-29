@@ -35,11 +35,6 @@ export function parseCookies(header) {
 const CROSS_SITE = process.env.INFINITUM_CROSS_SITE_COOKIES === "1";
 
 export function cookie(name, value, { maxAge, path: p = "/", httpOnly = true, sameSite = "Lax", secure = false } = {}) {
-  // Callers pass literals, but a ";" or line break in any of these would add
-  // attributes or headers: refuse rather than emit a malformed Set-Cookie.
-  if (!/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(String(name))) throw new TypeError("bad cookie name");
-  if (!/^\/[\x21-\x3a\x3c-\x7e]*$/.test(String(p))) throw new TypeError("bad cookie path");
-  if (maxAge !== undefined && !Number.isFinite(maxAge)) throw new TypeError("bad cookie Max-Age");
   if (CROSS_SITE) { sameSite = "None"; secure = true; }
   let c = `${name}=${encodeURIComponent(value)}; Path=${p}; SameSite=${sameSite}`;
   if (maxAge !== undefined) c += `; Max-Age=${Math.floor(maxAge)}`;
