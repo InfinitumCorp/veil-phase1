@@ -355,9 +355,7 @@ export const randomToken = (bytes = 32) => crypto.randomBytes(bytes).toString("b
 export function clientAddress(req, trustProxy = false) {
   if (trustProxy) {
     const forwarded = String(req.headers?.["x-forwarded-for"] || "").split(",").map(s => s.trim()).filter(Boolean);
-    // A proxy only ever appends an address; anything else (a name, junk, an
-    // empty value) is not one, and would be a bucket key the client picked.
-    if (forwarded.length && net.isIP(forwarded.at(-1))) return forwarded.at(-1);
+    if (forwarded.length) return forwarded.at(-1);
   }
   return req.socket?.remoteAddress || "";
 }
