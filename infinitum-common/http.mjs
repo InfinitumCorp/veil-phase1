@@ -66,6 +66,11 @@ export function cookie(name, value, { maxAge, path: p = "/", httpOnly = true, sa
 export const hostCookieName = (name, secure) => (secure ? `__Host-${name}` : name);
 
 export async function readBody(req) {
+  // A declared length over the limit is refused before reading a byte.
+  const declared = Number(req.headers["content-length"]);
+  if (Number.isFinite(declared) && declared > MAX_BODY) {
+    throw Object.assign(new Error("body too large"), { status: 413 });
+  }
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
