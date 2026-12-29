@@ -98,6 +98,10 @@ function baseHeaders({ csp, frameAncestors, https }) {
     // Flash/PDF clients must not read policy files from here to allow
     // cross-domain access to the service's responses.
     "X-Permitted-Cross-Domain-Policies": "none",
+    // Other sites can't pull our pages, scripts or images in with no-cors
+    // tags (a Spectre-style read of the bytes). CORS fetches, which cumulus-id
+    // allows by origin, are unaffected; sibling hosts of ours stay same-site.
+    "Cross-Origin-Resource-Policy": "same-site",
     // None of the services needs the camera, microphone, location, payment or
     // USB prompts; denying them keeps an injected script or a frame from asking.
     "Permissions-Policy": PERMISSIONS_POLICY,
