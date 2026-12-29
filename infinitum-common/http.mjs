@@ -179,9 +179,16 @@ export function serveStatic(res, root, rel) {
   const base = path.resolve(root);
   const file = path.resolve(base, rel);
   if (file !== base && !file.startsWith(base + path.sep)) return send(res, 404, "Not found");
-  fs.readFile(file, (err, data) => {
-    if (err) return send(res, 404, "Not found");
-    send(res, 200, data, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream" });
+  // A symlink inside the folder must not lead out of it: check the real path.
+  fs.realpath(file, (rerr, real) => {
+    if (rerr) return send(res, 404, "Not found");
+    fs.realpath(base, (berr, realBase) => {
+      if (berr || (real !== realBase && !real.startsWith(realBase + path.sep))) return send(res, 404, "Not found");
+      fs.readFile(real, (err, data) => {
+        if (err) return send(res, 404, "Not found");
+        send(res, 200, data, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream" });
+      });
+    });
   });
 }
 

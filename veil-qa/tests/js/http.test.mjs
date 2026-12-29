@@ -392,3 +392,26 @@ test("a save that can't reach the disk fails and keeps the old store", t => {
   assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).n, 1);
   assert.deepEqual(fs.readdirSync(dir), ["users.json"]);
 });
+
+test("/static/ never follows a symlink out of the static folder", async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "static-link-"));
+  const dir = path.join(base, "static");
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(base, "outside.txt"), "SECRET_OUTSIDE");
+  fs.writeFileSync(path.join(dir, "ok.css"), "body{}");
+  fs.symlinkSync(path.join(base, "outside.txt"), path.join(dir, "leak.txt"));
+  fs.symlinkSync(base, path.join(dir, "up"));
+  const server = createApp({ name: "t", routes: [], staticDir: dir, log: false });
+  const port = await listen(server, 0);
+  try {
+    assert.match(await rawRequest(port, "/static/ok.css"), /^HTTP\/1\.1 200[\s\S]*body\{\}/);
+    for (const target of ["/static/leak.txt", "/static/up/outside.txt"]) {
+      const out = await rawRequest(port, target);
+      assert.doesNotMatch(out, /SECRET/, target);
+      assert.match(out, /^HTTP\/1\.1 404/, target);
+    }
+  } finally {
+    server.close();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
