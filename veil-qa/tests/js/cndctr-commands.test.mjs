@@ -277,3 +277,10 @@ test("every N minutes/hours repeats at that interval, within limits", () => {
   assert.equal(C.parseCommand("every 200 hours note x", NOW, TZ).kind, "error");
   assert.equal(C.parseCommand("every hour note x", NOW, TZ).schedule.type, "hourly");
 });
+
+test("\"in an hour\" and \"in half an hour\" are read as times", () => {
+  assert.equal(C.parseCommand("in an hour note x", NOW, TZ).schedule.at, NOW + 3_600_000);
+  assert.equal(C.parseCommand("In half an hour remind me to stretch", NOW, TZ).schedule.at, NOW + 30 * 60_000);
+  assert.equal(C.parseCommand("in a minute note x", NOW, TZ).schedule.at, NOW + 60_000);
+  assert.deepEqual(C.parseCommand("in an hour note x", NOW, TZ).action, { type: "note", text: "x" });
+});
