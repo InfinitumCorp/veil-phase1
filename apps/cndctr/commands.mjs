@@ -5,7 +5,7 @@
 //
 // when:   now · in 10 minutes · in 2 hours · in 3 days · in 2 weeks · at 9 · at 9:30pm
 //         at noon · today at 6pm · tomorrow [at 8am] · on friday [at 5pm]
-//         next monday [at 9] · every day|daily [at 9] · every weekday [at 9]
+//         next monday [at 9] · every day|daily [at 9] · every weekday|weekend [at 9]
 //         every monday [at 9] · every hour|hourly · every 30 minutes · every 2 hours
 //         Also as "remind me <when> to <text>".
 // action: remind me to <text> · note <text> · ask scalvs|scalus <question>
@@ -84,6 +84,7 @@ export function nextRun(schedule, after, tz) {
     const wd = day.getUTCDay();
     if (schedule.type === "daily") return t;
     if (schedule.type === "weekdays" && wd >= 1 && wd <= 5) return t;
+    if (schedule.type === "weekends" && (wd === 0 || wd === 6)) return t;
     if (schedule.type === "weekly" && wd === schedule.day) return t;
   }
   return null;
@@ -117,14 +118,14 @@ const AT_TAIL = new RegExp(String.raw`^(?:at\s+${TIME_RE},?\s+)?(.*)$`, "i");
 const DAY_RE = DAYS.join("|");
 const WHEN_INSIDE = new RegExp(String.raw`^remind me (?<when>now|in \d{1,4} ?(?:minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|wks?|w)`
   + String.raw`|at ${TIME_RE}|every hour|hourly|every \d{1,4} ?(?:minutes?|mins?|m|hours?|hrs?|h)`
-  + String.raw`|(?:today|tomorrow|(?:on|next) (?:${DAY_RE})|every day|daily|every weekday|every (?:${DAY_RE}))(?:,? at ${TIME_RE})?)`
+  + String.raw`|(?:today|tomorrow|(?:on|next) (?:${DAY_RE})|every day|daily|every weekday|every weekend|every (?:${DAY_RE}))(?:,? at ${TIME_RE})?)`
   + String.raw`,? to (?<what>.+)$`, "i");
 
 // "remind me to call Sam at 5pm": a time written at the end is part of the text,
 // so the reminder runs at once. The reply then suggests the command with the
 // time first. A time may stand before or after the day ("at 5pm tomorrow").
 const WHEN_AT_END = new RegExp(String.raw`^(?<what>.+?),? (?:(?<delay>in \d{1,4} ?(?:minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|wks?|w)|every hour|hourly)`
-  + String.raw`|(?:at (?<early>${TIME_RE}) )?(?<day>today|tomorrow|(?:on|next) (?:${DAY_RE})|every day|daily|every weekday|every (?:${DAY_RE}))(?:,? at (?<late>${TIME_RE}))?`
+  + String.raw`|(?:at (?<early>${TIME_RE}) )?(?<day>today|tomorrow|(?:on|next) (?:${DAY_RE})|every day|daily|every weekday|every weekend|every (?:${DAY_RE}))(?:,? at (?<late>${TIME_RE}))?`
   + String.raw`|at (?<time>${TIME_RE}))$`, "i");
 
 function timeFirstHint(text, now, tz) {
@@ -241,12 +242,13 @@ export function parseCommand(input, now, tz) {
     schedule = { type: "interval", every }; rest = m[3];
   } else if ((m = /^(?:every hour|hourly),? (.+)$/i.exec(line))) {
     schedule = { type: "hourly", minute: 0 }; rest = m[1];
-  } else if ((m = /^(?:every day|daily|every weekday|every (sunday|monday|tuesday|wednesday|thursday|friday|saturday)),? (.+)$/i.exec(line))) {
+  } else if ((m = /^(?:every day|daily|every weekday|every weekend|every (sunday|monday|tuesday|wednesday|thursday|friday|saturday)),? (.+)$/i.exec(line))) {
     const t = AT_TAIL.exec(m[2]);
     const time = t[1] ? parseTime(t[1]) : "09:00";
     if (!time) return { kind: "error", message: `I don't understand the time "${t[1]}".` };
     if (m[1]) schedule = { type: "weekly", day: DAYS.indexOf(m[1].toLowerCase()), time };
     else if (/^every weekday/i.test(line)) schedule = { type: "weekdays", time };
+    else if (/^every weekend/i.test(line)) schedule = { type: "weekends", time };
     else schedule = { type: "daily", time };
     rest = t[2];
   } else {
@@ -275,6 +277,7 @@ export function describeSchedule(s, tz) {
   }
   if (s.type === "daily") return `every day at ${s.time}`;
   if (s.type === "weekdays") return `every weekday at ${s.time}`;
+  if (s.type === "weekends") return `every weekend at ${s.time}`;
   return `every ${DAYS[s.day][0].toUpperCase()}${DAYS[s.day].slice(1)} at ${s.time}`;
 }
 
@@ -288,6 +291,7 @@ export const HELP = [
   "  today at 5pm remind me to send the report",
   "  on friday at 4pm remind me to back up the drive",
   "  every weekday at 9 remind me to check the board",
+  "  every weekend at 10 remind me to water the plants",
   "  every 2 hours note stand up and stretch",
   "  every monday at 10 ask scalus summarize this week's AI news",
   "  remind me in 2 hours to check the oven (the time can follow \"remind me\")",

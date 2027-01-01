@@ -218,6 +218,18 @@ test("the time can follow 'remind me': remind me <when> to <text>", () => {
   assert.equal(C.parseCommand("remind me every weekday at 9 to check the board", NOW, TZ).schedule.type, "weekdays");
 });
 
+test("every weekend runs on Saturday and Sunday only", () => {
+  const r = C.parseCommand("every weekend at 10 remind me to water the plants", NOW, TZ);
+  assert.equal(r.kind, "task");
+  assert.deepEqual(r.schedule, { type: "weekends", time: "10:00" });
+  assert.equal(C.describeSchedule(r.schedule, TZ), "every weekend at 10:00");
+  let t = NOW;
+  for (let i = 0; i < 6; i++) {
+    t = C.nextRun(r.schedule, t, TZ);
+    assert.ok([0, 6].includes(new Date(t + 3 * 3600_000).getUTCDay()), new Date(t).toISOString());  // Moscow is UTC+3
+  }
+});
+
 test("words after 'remind me' that are not a whole time stay the reminder", () => {
   for (const text of ["remind me to call Sam at 5pm", "remind me in person to sign", "remind me at the desk to sign",
                       "remind me tomorrow about the board", "remind me every time to lock up"]) {
