@@ -101,7 +101,7 @@ def test_veil_prototype_end_to_end(demo):
 
         # Start page: two panel apps at the bottom; Mail and Apps at the top.
         start.locator("#launcher .app-link >> nth=1").wait_for()
-        assert start.locator("#launcher .app-link").all_inner_texts() == [":\\ARCHITECT\\™", "SCALVS.ai™"]
+        assert start.locator("#launcher .app-link").all_inner_texts() == ["/CNDCTR/™", "SCALVS.ai™"]
         assert start.locator("#footer-links a").all_inner_texts() == ["FabriC++™"]
         assert start.locator("#mail").is_visible()
         start.locator("#apps-button").click()
